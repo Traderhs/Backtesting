@@ -152,11 +152,36 @@ class BACKTESTING_API PercentageSlippage final : public Slippage {
 /// - Garman-Klass (1980): OHLC 변동성 추정
 ///
 /// 시장 충격 모델: slippage_bps = spread/2 + k*σ*(Q/V)^β
-/// - β = 0.5 (제곱근 시장 충격, 학계 표준)
-/// - Q = 주문 크기
-/// - V = 롤링 윈도우 거래량
-/// - σ = OHLC 기반 변동성
-/// - k = 시장 충격 계수
+/// - Q = 주문 크기 (같은 봉 안 누적)
+/// - V = 롤링 윈도우 평균 거래량
+/// - σ = OHLC(Garman-Klass) 기반 변동성
+/// - k = 시장 충격 계수 (코드에서는 impact_coefficient_ × 10)
+/// - β = 시장 충격 지수
+///
+/// 상수 k = 0.0757(×10 = 0.757), β = 0.729 의 근거와 의도:
+/// - 구조(σ·(Q/V)^β, 입력: 최근 10개 봉 σ와 거래량, 봉 안 누적 수량)는
+///   학술 기반(제곱근 시장 충격, Almgren 외 2005 / Kyle–Obizhaeva 2016 계열)
+///   그대로 두고, 상수 두 개만 실측에 맞춰 다시 정했다.
+/// - 실측: Binance USDT-M 선물 6심볼(BTC·ETH·SOL·LTC·DOGE·XMR),
+///   2020–2026, 약 100만 건.
+///   (1) 실제 호가 걷기 비용: Binance bookDepth, Tardis 25호가·전체 호가
+///   (2) 실제 시장가 체결 비용: aggTrades에서 복원한 스윕
+///   두 자료원을 같은 비중으로 합쳐 log(예측/실제)의 중앙이 0이 되게
+///   적합했다. 따라서 스트레스 1 = 실제 비용의 중앙(기대값)이다.
+/// - 일반화값이다. 심볼·전략·기간별 상수가 없는 공통 한 식이다.
+///   남는 편차(심볼 0.7–1.2배, 분기 평균 수준 p10–p90 0.6–1.5배)는
+///   상수로 흡수하지 않고 stress_multiplier_로 시험한다.
+/// - 기존 β = 0.5(k = 1.0)는 메타오더(쪼개 체결) 평균에 대한 법칙이다.
+///   시장가 한 번 체결에 쓰면 작은 주문을 약 2.4배 과대 추정하고,
+///   $10M 초과 주문은 약 1.6배 과소 추정했다. 크기에 따라 틀리는 방향이
+///   달라 스트레스 계수로는 고칠 수 없었으므로 지수를 바꿨다.
+/// - 알려진 한계: $10M 초과 주문은 이 식도 실제의 약 1/1.35로 과소
+///   추정한다(스트레스 1.5 안에 들어감). 6심볼 밖의 심볼은 따로 검증하지
+///   않았다.
+/// - 권장 스트레스 계수(분기×심볼 평균 수준 실측 분포 기준):
+///   1.0 기대값, 1.5 ≈ p90, 2.0 ≈ 2020–22 p95, 2.5 ≈ 관측 최악.
+/// - 검증 기록: Backtesting-Strategies/Research/PositionSizing/Docs/
+///   04_Slippage_Validation.md
 ///
 /// 모든 타임프레임 지원: 1분봉부터 일봉, 주봉까지 동일하게 작동
 class BACKTESTING_API MarketImpactSlippage final : public Slippage {
@@ -166,16 +191,17 @@ class BACKTESTING_API MarketImpactSlippage final : public Slippage {
   /// 자동 설정값:
   /// - EDGE 스프레드 추정 (모든 타임프레임에서 강건)
   /// - Garman-Klass 변동성 (효율적이고 정확)
-  /// - 시장 충격 계수 0.1 (표준값)
+  /// - 시장 충격 계수 0.0757, 지수 0.729 (실측 중앙 무편향 일반화값,
+  ///   근거는 클래스 주석 참고)
   /// - 롤링 윈도우 10 (범용적)
   /// - 틱 플로어 1 bps (기본 최소값)
   /// - 수수료는 Config 설정 사용 (테이커/메이커 모두 양수)
   /// - 스프레드 EMA 스무딩 알파 0.3 (15분 이하 고빈도 데이터만)
   explicit MarketImpactSlippage(const double stress_multiplier)
-      : impact_coefficient_(0.1),
+      : impact_coefficient_(0.0757),  // ×10 = 0.757, 실측 중앙 무편향
         rolling_window_(10),
         tick_floor_bps_(1.0),
-        impact_exponent_(0.5),
+        impact_exponent_(0.729),  // 시장가 한 번 체결 실측 지수 (0.5 아님)
         spread_ema_alpha_(0.3),  // 스프레드 EMA 스무딩 알파
         epsilon_(1e-10),
         stress_multiplier_(stress_multiplier),
@@ -206,7 +232,7 @@ class BACKTESTING_API MarketImpactSlippage final : public Slippage {
   double impact_coefficient_;      // k 계수
   size_t rolling_window_;          // 롤링 윈도우 크기
   mutable double tick_floor_bps_;  // 상대적 심볼 틱 플로어 크기 (bps)
-  double impact_exponent_;         // β (기본 0.5)
+  double impact_exponent_;         // β (기본 0.729)
   double spread_ema_alpha_;        // 스프레드 EMA 스무딩 알파 (기본 0.3)
   double epsilon_;                 // 0으로 나누기 방지
   double stress_multiplier_;       // 스트레스 테스트 용도 슬리피지 틱 계수

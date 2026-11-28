@@ -260,10 +260,12 @@ double MarketImpactSlippage::CalculateSlippagePrice(
   }
 
   // 4. 시장 충격 계산: c * σ * (Q/V)^β
-  // 원래 학술 모델의 기본 계수(k=0.1)는 장기 분할 주문 TWAP에 교정된 값
-  // 따라서 백테스팅에서 단기 봉에 시장가를 일시적으로 쓸어 담는 상황에서는
-  // 기본 모델이 극도로 과소평가 됨
-  // 상식적인 오더북 슬리피지를 위해 단기 스윕에 맞게 계수를 보정
+  // 학술 구조(σ·(Q/V)^β)는 유지하고, 상수는 시장가 한 번 체결(호가 걷기)
+  // 실측에 맞춘 일반화값을 쓴다: c = impact_coefficient_ × 10 = 0.757,
+  // β = 0.729 (실측 중앙 무편향, 스트레스 1 = 기대값).
+  // 제곱근(β = 0.5)은 쪼개 체결하는 메타오더 평균의 법칙이라, 단일 시장가
+  // 스윕에는 작은 주문 과대 / 큰 주문 과소로 모양이 틀렸다.
+  // 근거와 한계는 Slippage.hpp 의 MarketImpactSlippage 클래스 주석 참고.
   double participation_rate =
       intra_bar_cumulative_size_[symbol_idx] / safe_volume;
 
