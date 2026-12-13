@@ -1310,7 +1310,18 @@ extern "C" {
         }
 
         // nlohmann Include
-        const nlohmannInclude = staticDir ? path.join(staticDir, 'nlohmann') : null;
+        // EXE: resources/nlohmann (electron-builder 가 Bundles/nlohmann 을 복사)
+        // DEV: 프로젝트 BackBoard/nlohmann 이 없으면 저장소의 Bundles/nlohmann 사용
+        let nlohmannInclude = staticDir ? path.join(staticDir, 'nlohmann') : null;
+        if (nlohmannInclude && isDev) {
+            const bundled = path.join(__dirname, '..', 'Bundles', 'nlohmann');
+            try {
+                await fsPromises.access(path.join(nlohmannInclude, 'json.hpp'), fs.constants.F_OK);
+            } catch (e) {
+                nlohmannInclude = bundled;
+            }
+        }
+
         if (!nlohmannInclude) {
             broadcastLog("ERROR", "정적 리소스 폴더가 설정되어 있지 않습니다.");
 
@@ -1332,6 +1343,12 @@ extern "C" {
 
         // Include 경로 설정
         let includeFlags = `/I"${mainIncludeDir}" /I"${staticDir}"`;
+
+        // <nlohmann/json.hpp> 가 staticDir 밖(DEV 의 Bundles)에 있으면 그 부모 폴더도 포함
+        const nlohmannParent = path.dirname(nlohmannInclude);
+        if (path.resolve(nlohmannParent) !== path.resolve(staticDir)) {
+            includeFlags += ` /I"${nlohmannParent}"`;
+        }
 
         // 전략 폴더 및 전략 폴더의 상위 경로를 Include에 추가
         includeFlags += ` /I"${strategyHeaderDir}"`;
