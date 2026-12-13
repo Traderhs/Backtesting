@@ -4,6 +4,7 @@ const path = require("path");
 const {exec} = require("child_process");
 const express = require("express");
 const {Server: WebSocketServer} = require("ws");
+const LogIndex = require("./LogIndex");
 const net = require("net");
 const {
     handleLoadChartData, handleLoadChartMeta, buildChartDataBinary, getChartMeta, initializeFallbackImage, findLogoUrl, downloadAndSaveImage

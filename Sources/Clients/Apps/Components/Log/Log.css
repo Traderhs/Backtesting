@@ -1,0 +1,354 @@
+/* =================================================================
+   백테스팅 로그 — 줄 모양은 전략 에디터 로그와 공용 (Common/LogLine.css)
+   ================================================================= */
+
+.lg-root {
+    position: relative;
+    height: 100%;
+    overflow: auto;
+    font-family: var(--bb-font);
+    container-name: lg;
+    container-type: inline-size;
+}
+
+/* 위 도구 줄 + 로그 카드가 화면 높이를 다 씀 (페이지가 아니라 로그 안에서 스크롤) */
+.lg-page {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    min-width: 320px;
+    height: 100%;
+    padding: 20px 32px 24px;
+}
+
+@container lg (max-width: 600px) {
+    .lg-page {
+        padding-inline: 16px;
+    }
+}
+
+/* 도구 줄: 레벨 탭(왼쪽) · 검색(오른쪽). 백테스팅 설정 위 탭과 같은 높이 · 밑줄 */
+.lg-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 16px;
+    box-sizing: content-box;
+    height: 40px;
+    margin-bottom: 20px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--bb-line);
+}
+
+.lg-levels {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow: auto hidden;
+}
+
+.lg-levels::-webkit-scrollbar {
+    height: 0;
+}
+
+/* 심볼 거르기: 검색 칸과 같은 높이 · 테두리 */
+.lg-sym {
+    flex: none;
+}
+
+.lg-sym-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    height: 34px;
+    padding: 0 10px 0 12px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 8px;
+    background: var(--bb-inp);
+    color: var(--bb-t1);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.lg-sym-btn:hover {
+    background: var(--bb-ghost-hover);
+}
+
+.lg-sym-btn .logo {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-left: -2px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.lg-sym-btn .sym {
+    text-box: trim-both cap alphabetic;
+}
+
+.lg-sym-btn .chev {
+    flex: none;
+    color: var(--bb-t3);
+}
+
+.lg-search {
+    display: flex;
+    flex: 0 1 380px;
+    align-items: center;
+    gap: 2px;
+    box-sizing: border-box;
+    min-width: 200px;
+    height: 34px;
+    padding: 0 4px 0 10px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 8px;
+    background: var(--bb-inp);
+    color: var(--bb-t3);
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.lg-search:hover {
+    border-color: rgb(255 255 255 / 20%);
+}
+
+/* 포커스: 앱 공통 입력칸과 같게 (금색 테두리 + 바깥 1px 옅은 금색, 바탕 한 단계 밝게) */
+.lg-search:focus-within {
+    border-color: rgb(233 184 78 / 55%);
+    background-color: #111115;
+    box-shadow: 0 0 0 1px rgb(233 184 78 / 18%);
+}
+
+.lg-search > svg {
+    flex: none;
+    margin-right: 6px;
+}
+
+.lg-search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--bb-t1);
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+}
+
+.lg-search input::placeholder {
+    color: var(--bb-t4);
+}
+
+.lg-scount {
+    flex: none;
+    margin: 0 4px;
+    color: var(--bb-t3);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.lg-search .lg-sb {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    color: var(--bb-t3);
+}
+
+.lg-search .lg-sb:hover:not(:disabled) {
+    color: var(--bb-t1);
+}
+
+.lg-search .lg-sb.on,
+.lg-search .lg-sb.on:hover {
+    background: var(--bb-sel);
+    color: var(--bb-gold2);
+}
+
+/* 로그 카드 */
+.lg-card {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--bb-line);
+    border-radius: 12px;
+    background: var(--bb-card);
+    container-name: se-log;
+    container-type: inline-size;
+}
+
+.lg-body {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden auto;
+    font-family: var(--bb-mono);
+    font-size: 12.5px;
+    line-height: 22px;
+    outline: none;
+    overflow-anchor: none;
+}
+
+/* 보이는 창: 스크롤바가 움직여도 제자리 (안의 줄 묶음만 옮김) */
+.lg-port {
+    position: sticky;
+    top: 0;
+    overflow: hidden;
+}
+
+.lg-strip {
+    will-change: transform;
+}
+
+/* 줄 하나 (앞 구분선의 바깥 여백까지 높이에 들어가게) */
+.lg-item {
+    display: flow-root;
+}
+
+.lg-item.first {
+    padding-top: 6px;
+}
+
+.lg-item.last {
+    padding-bottom: 12px;
+}
+
+/* 아직 받지 않은 줄 */
+.lg-wait {
+    height: 24px;
+}
+
+/* 검색 결과가 든 줄 · 지금 결과 줄 */
+.lg-item .se-log-row.hit {
+    background: rgb(233 184 78 / 6%);
+}
+
+.lg-item .se-log-row.hit:hover {
+    background: rgb(233 184 78 / 10%);
+}
+
+.lg-item .se-log-row.cur,
+.lg-item .se-log-row.cur:hover {
+    background: rgb(233 184 78 / 16%);
+}
+
+.lg-item mark {
+    border-radius: 2px;
+    background: rgb(233 184 78 / 32%);
+    color: inherit;
+    cursor: pointer;
+}
+
+.lg-item .cur mark {
+    background: var(--bb-gold);
+    color: #17130a;
+}
+
+/* 스크롤바 옆 검색 결과 표시 */
+.lg-marks {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    width: 10px;
+    opacity: 0.85;
+    pointer-events: none;
+}
+
+/* 아래 상태 줄: 보이는 마지막 줄 / 전체 · 맨 위 · 맨 아래 */
+.lg-foot {
+    display: flex;
+    flex: none;
+    justify-content: space-between;
+    align-items: center;
+    height: 36px;
+    padding: 0 6px 0 20px;
+    border-top: 1px solid var(--bb-line);
+    color: var(--bb-t2);
+    font-size: 12px;
+}
+
+.lg-foot-act {
+    display: flex;
+    gap: 2px;
+}
+
+.lg-foot-act .bb-ib {
+    width: 28px;
+    height: 28px;
+    color: var(--bb-t3);
+}
+
+.lg-foot-act .bb-ib:hover:not(:disabled) {
+    color: var(--bb-t1);
+}
+
+.lg-empty {
+    display: flex;
+    flex: 1;
+    justify-content: center;
+    align-items: center;
+    height: 100%;
+    color: var(--bb-t3);
+    font-family: var(--bb-font);
+    font-size: 13px;
+}
+
+/* 한 줄 글자: 글자 높이 기준 세로 중앙 */
+.lg-scount,
+.lg-foot > span:first-child,
+.lg-empty > span {
+    text-box: trim-both cap alphabetic;
+}
+
+/* 좁으면 도구 줄을 두 줄로: 레벨 탭(모자라면 줄바꿈 — 가려지는 탭 없게) 위, 심볼 · 검색 칸은 아래 */
+@container lg (max-width: 1160px) {
+    .lg-bar {
+        flex-wrap: wrap;
+        row-gap: 10px;
+        height: auto;
+    }
+
+    .lg-levels {
+        flex-wrap: wrap;
+        flex-basis: 100%;
+        overflow: visible;
+    }
+
+    .lg-search {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+}
+
+@container lg (max-width: 520px) {
+    .lg-search {
+        flex-basis: 100%;
+    }
+}
+
+/* 창이 낮으면 로그 카드가 몇 줄도 안 남으므로 최소 높이를 지키고 화면이 아래로 스크롤 */
+.lg-card {
+    flex-shrink: 0;
+    min-height: 260px;
+}
+
+/* 아래 여백: 카드가 화면보다 길어져도 남게 패딩 대신 빈 칸으로 */
+.lg-page {
+    padding-bottom: 0;
+}
+
+.lg-page::after {
+    flex: none;
+    height: 24px;
+    content: '';
+}
