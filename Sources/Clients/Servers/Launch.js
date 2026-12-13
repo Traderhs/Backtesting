@@ -430,6 +430,49 @@ app.get('/api/config', async (req, res) => {
     }
 });
 
+// /api/funding-extremes?path=펀딩 비율 파일(.json): 최고 · 최저 펀딩 비율이 나온 시각 (config.json 에는 값만 있음)
+//   시각은 UTC 'YYYY-MM-DD HH:MM:SS' (config.json 의 데이터 기간과 같은 형식), 같은 값이 여러 번이면 첫 시각과 횟수
+const fundingExtremesCache = new Map();
+app.get('/api/funding-extremes', async (req, res) => {
+    const p = req.query && req.query.path;
+    if (!p || typeof p !== 'string' || !/\.json$/i.test(p)) {
+        return res.status(400).json({error: 'path (.json) query parameter is required'});
+    }
+    try {
+        const stat = await fsPromises.stat(p);
+        const key = `${path.resolve(p)}|${stat.mtimeMs}|${stat.size}`;
+        if (!fundingExtremesCache.has(key)) {
+            const rows = JSON.parse(String(await fsPromises.readFile(p, {encoding: 'utf8'})).replace(/^\uFEFF/, ''));
+            const fmt = (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+            let max = null;
+            let min = null;
+            for (const r of Array.isArray(rows) ? rows : []) {
+                const rate = Number(r && r.fundingRate);
+                const t = Number(r && r.fundingTime);
+                if (!Number.isFinite(rate) || !Number.isFinite(t)) {
+                    continue;
+                }
+                if (!max || rate > max.rate) {
+                    max = {rate, time: t, count: 1};
+                } else if (rate === max.rate) {
+                    max.count++;
+                }
+                if (!min || rate < min.rate) {
+                    min = {rate, time: t, count: 1};
+                } else if (rate === min.rate) {
+                    min.count++;
+                }
+            }
+            const out = (x) => (x ? {rate: x.rate, time: fmt(x.time), count: x.count} : null);
+            fundingExtremesCache.clear();
+            fundingExtremesCache.set(key, {max: out(max), min: out(min)});
+        }
+        return res.json(fundingExtremesCache.get(key));
+    } catch (err) {
+        return res.status(404).json({error: 'funding file not readable', details: String(err && err.message)});
+    }
+});
+
 // /api/trade-list: Result 쿼리 우선 처리
 app.get('/api/trade-list', async (req, res) => {
     const {result} = req.query || {};
@@ -697,6 +740,77 @@ app.get("/api/get-source-code", async (req, res) => {
 // =====================================================================================================================
 // API: 백테스팅 로그
 // =====================================================================================================================
+// 백테스팅 로그 보기: 서버가 줄 위치를 색인하고 화면에 보이는 줄만 보냄 (1분봉 로그는 1GB · 수백만 줄)
+//  /api/log/meta    ?result          → {lines, size, counts, symbols: [{name, counts}]}
+//  /api/log/view    ?result&level&symbol&only(검색어) → Uint32 줄 번호 (구분선 제외, 앞이 구분선이면 최상위 비트)
+//  /api/log/search  ?result&q        → Uint32 줄 번호 (모든 레벨, 화면에 보이는 글자에서만, 영문 대소문자 무시)
+//  /api/log/lines   POST {result, lines:[줄 번호…]} → {lines: {번호: 글자}}
+const logFileOf = (result) => resolveResultBackboardPath(String(result || ''), 'backtesting.log');
+const sendU32 = (res, arr) => {
+    res.set({'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Count': String(arr.length)});
+    res.end(Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength));
+};
+
+app.get('/api/log/meta', async (req, res) => {
+    try {
+        const idx = await LogIndex.getIndex(await logFileOf(req.query.result));
+        res.set('Cache-Control', 'no-store');
+        return res.json({lines: idx.lines, size: idx.size, counts: idx.counts, symbols: idx.symbols});
+    } catch (err) {
+        return res.status(404).json({error: 'log not found', details: String(err && err.message)});
+    }
+});
+
+app.get('/api/log/view', async (req, res) => {
+    try {
+        const idx = await LogIndex.getIndex(await logFileOf(req.query.result));
+        // only: 이 검색어가 든 줄만
+        const only = String(req.query.only || '');
+        let closed = false;
+        res.on('close', () => { closed = !res.writableEnded; });
+        const hits = only ? await LogIndex.searchLines(idx, only, () => closed) : null;
+        if (closed || (only && !hits)) {
+            return;
+        }
+        return sendU32(res, LogIndex.viewLines(idx, {
+            level: req.query.level, symbol: String(req.query.symbol || ''), hits, hitKey: LogIndex.searchKey(only),
+        }));
+    } catch (err) {
+        return res.status(404).json({error: 'log not found', details: String(err && err.message)});
+    }
+});
+
+app.get('/api/log/search', async (req, res) => {
+    try {
+        const q = String(req.query.q || '');
+        if (!q) {
+            return sendU32(res, new Uint32Array(0));
+        }
+        const idx = await LogIndex.getIndex(await logFileOf(req.query.result));
+        let closed = false;
+        res.on('close', () => { closed = !res.writableEnded; });
+        const out = await LogIndex.searchLines(idx, q, () => closed);
+        if (!out || closed) {
+            return;
+        }
+        return sendU32(res, out);
+    } catch (err) {
+        return res.status(404).json({error: 'log not found', details: String(err && err.message)});
+    }
+});
+
+app.post('/api/log/lines', express.json({limit: '1mb'}), async (req, res) => {
+    try {
+        const {result, lines} = req.body || {};
+        const list = Array.isArray(lines) ? lines.slice(0, 2000).map(Number).filter(Number.isFinite).sort((a, b) => a - b) : [];
+        const idx = await LogIndex.getIndex(await logFileOf(result));
+        res.set('Cache-Control', 'no-store');
+        return res.json({lines: await LogIndex.readList(idx, list)});
+    } catch (err) {
+        return res.status(404).json({error: 'log not found', details: String(err && err.message)});
+    }
+});
+
 app.head('/api/log', async (req, res) => {
     try {
         const {result} = req.query || {};

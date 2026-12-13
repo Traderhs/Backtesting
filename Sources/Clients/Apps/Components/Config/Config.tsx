@@ -1,524 +1,243 @@
-import {memo, useEffect, useMemo, useRef, useState} from "react";
-import SymbolCard from "./SymbolCard"
-import StrategyIndicatorCard from "./StrategyIndicatorCard"
-import EngineCard from "./EngineCard"
-import LoadingSpinner from "../Common/LoadingSpinner";
+import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import LoadingSpinner from '../Common/LoadingSpinner';
+import NoDataMessage from '../Common/NoDataMessage';
+import {
+    BarData,
+    Bracket,
+    CheckGroup,
+    CodePage,
+    EnginePage,
+    IndicatorData,
+    SourceInfo,
+    STRATEGY_KEY,
+    SymbolData,
+    SymbolPage
+} from './ConfigParts';
+import './Config.css';
 
-export interface BarDataRaw {
-    period: {
-        start: string
-        end: string
+/* =================================================================
+   백테스팅 설정 (탭 3개)
+   - 위 탭: 심볼 · 바 데이터(이름 드롭다운으로 심볼 전환) · 엔진(조건 + 검사) · 전략 · 지표(목록 | 코드 | 설정)
+   ================================================================= */
+
+type Raw = Record<string, unknown>;
+
+interface Parsed {
+    root?: string
+    settings: [string, unknown][]
+    checks: CheckGroup[]
+    symbols: SymbolData[]
+    strategy?: SourceInfo
+    indicators: IndicatorData[]
+}
+
+const obj = (v: unknown): Raw | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? v as Raw : undefined);
+const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
+const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v));
+
+const toBar = (kind: string, v: unknown): BarData | null => {
+    const b = obj(v);
+    if (!b || Object.keys(b).length === 0) {
+        return null;
     }
-    timeframe: string
-    count: number
-    missing: {
-        count: number
-        times: string[]
-    }
-    path: string
-}
+    const p = obj(b['데이터 기간']) ?? {};
+    const m = obj(b['누락된 바']) ?? {};
+    return {
+        kind,
+        timeframe: str(b['타임프레임']),
+        start: str(p['시작']),
+        end: str(p['종료']),
+        count: num(b['바 개수']),
+        missingCount: num(m['개수']),
+        missingTimes: Array.isArray(m['시간']) ? (m['시간'] as unknown[]).map(str) : [],
+        path: str(b['데이터 경로']),
+    };
+};
 
-export interface StrategyRaw {
-    name: string
-    sourcePath?: string
-    headerPath?: string
-    className?: string
-    indicators: {
-        name: string
-        timeframe: string
-        sourcePath?: string
-        headerPath?: string
-        className?: string
-    }[]
-}
+const toSymbol = (s: Raw): SymbolData => {
+    const refs = Array.isArray(s['참조 바 데이터']) ? s['참조 바 데이터'] as unknown[] : [];
+    const bars = [
+        toBar('트레이딩', s['트레이딩 바 데이터']),
+        toBar('돋보기', s['돋보기 바 데이터']),
+        ...refs.map((r, i) => toBar(refs.length > 1 ? `참조 ${i + 1}` : '참조', r)),
+        toBar('마크 가격', s['마크 가격 바 데이터']),
+    ].filter((b): b is BarData => b !== null);
 
-export interface ExchangeInfoRaw {
-    dataPath: string
-    priceStep: number
-    pricePrecision: number
-    qtyStep: number
-    qtyPrecision: number
-    maxOrderQty: number
-    minOrderQty: number
-    maxMarketOrderQty: number
-    minMarketOrderQty: number
-    minNotional: number
-    liquidationFee: number
-}
+    const ex = obj(s['거래소 정보']);
+    const lev = obj(s['레버리지 구간']);
+    const fr = obj(s['펀딩 비율']);
+    const frp = obj(fr?.['데이터 기간']) ?? {};
+    const brackets = Array.isArray(lev?.['구간']) ? (lev['구간'] as Raw[]).map((b): Bracket => ({
+        num: num(b['구간 번호']),
+        minNotional: num(b['최소 명목 가치']),
+        maxNotional: num(b['최대 명목 가치']),
+        maxLeverage: num(b['최대 레버리지']),
+        maintMarginRatio: num(b['유지 마진율']),
+        maintAmount: num(b['유지 금액']),
+    })) : [];
 
-export interface LeverageBracketRaw {
-    bracketNum: number
-    minNotional: number
-    maxNotional: number
-    maxLeverage: number
-    maintMarginRatio: number
-    maintAmount: number
-}
+    return {
+        name: str(s['심볼 이름']),
+        bars,
+        exchange: ex ? {
+            path: str(ex['데이터 경로']),
+            fields: Object.entries(ex).filter(([k]) => k !== '데이터 경로')
+        } : undefined,
+        leverage: lev ? {path: str(lev['데이터 경로']), brackets} : undefined,
+        funding: fr ? {
+            path: str(fr['데이터 경로']),
+            start: str(frp['시작']),
+            end: str(frp['종료']),
+            total: num(fr['합계 펀딩 횟수']),
+            positive: num(fr['양수 펀딩 횟수']),
+            negative: num(fr['음수 펀딩 횟수']),
+            average: num(fr['평균 펀딩 비율']),
+            max: num(fr['최고 펀딩 비율']),
+            min: num(fr['최저 펀딩 비율']),
+        } : undefined,
+    };
+};
 
-export interface FundingRatesRaw {
-    dataPath: string
-    period: {
-        start: string
-        end: string
-    }
-    totalCount: number
-    positiveCount: number
-    negativeCount: number
-    averageFundingRate: number
-    maxFundingRate: number
-    minFundingRate: number
-}
-
-export interface SymbolRaw {
-    symbolName: string
-    tradingBarData: Record<string, unknown>
-    magnifierBarData?: Record<string, unknown>
-    referenceBarData: Record<string, unknown>[]
-    markPriceBarData: Record<string, unknown>
-    exchangeInfo?: Record<string, unknown>
-    leverageBrackets?: Record<string, unknown>[]
-    fundingRates?: Record<string, unknown>
-}
-
-export interface ConfigJson {
-    symbols: SymbolRaw[]
-    strategies: StrategyRaw[]
-    settings: Record<string, unknown>
-}
-
-interface ConfigProps {
-    config: any;
-}
-
-// 성능 최적화를 위해 PageTitle 컴포넌트를 메모이제이션
-const PageTitle = memo(() => (
-    <div style={{
-        position: 'relative',
-        marginBottom: '25px',
-        zIndex: 100
-    }}>
-        <h2
-            style={{
-                color: 'white',
-                fontSize: '2.5rem',
-                fontWeight: 700,
-                textAlign: 'left',
-                marginLeft: '51px',
-                marginTop: '26px',
-                paddingBottom: '8px',
-                display: 'inline-block',
-                position: 'relative',
-            }}
-        >
-            백테스팅 설정
-            <span
-                style={{
-                    position: 'absolute',
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: '2px',
-                    background: 'rgba(255, 215, 0, 0.4)',
-                    width: '100%',
-                }}
-            />
-        </h2>
-    </div>
-));
-
-// 주요 Config 컴포넌트를 메모이제이션하여 불필요한 리렌더링 방지
-const Config = memo(({config: rawConfig}: ConfigProps) => {
-    const [parsedConfig, setParsedConfig] = useState<ConfigJson | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [showContent, setShowContent] = useState(false);
-    const configRootRef = useRef<HTMLDivElement>(null);
-
-    // 이 컴포넌트가 현재 화면에 보이는지 여부를 추적
-    const isVisible = useRef(true);
-
-    // 가시성 변경 감지를 위한 IntersectionObserver 설정
-    useEffect(() => {
-        // 현재 컴포넌트의 부모 요소 찾기
-        const configElement = document.querySelector('.tab-content[data-tab="Config"]');
-        if (!configElement) return;
-
-        const observer = new IntersectionObserver(
-            (entries) => {
-                const [entry] = entries;
-                isVisible.current = entry.isIntersecting;
-            },
-            {threshold: 0.1} // 10% 이상 보일 때 감지
-        );
-
-        observer.observe(configElement);
-
-        return () => {
-            observer.disconnect();
-        };
-    }, []);
-
-    useEffect(() => {
-        if (!rawConfig) {
-            setParsedConfig(null);
-            setIsLoading(true);
-            setShowContent(false);
-            return;
+// '… 검사' 항목은 검사 화면으로. 묶음(객체)으로 온 검사는 그 이름으로 한 묶음
+// 엔진 설정 원본 순서 그대로: 실행 조건은 왼쪽 한 상자, 검사는 '주문 검사'와 '바 데이터 중복 검사' 두 상자
+//   바 데이터 중복 검사 = 심볼 간 검사 4개(트레이딩 · 돋보기 · 참조 · 마크 가격) + 마크 가격 · 목표 중복 검사(마크 가격 바로 아래)
+const splitEngine = (eng: Raw) => {
+    const settings: [string, unknown][] = [];
+    const order: [string, unknown][] = [];
+    const dup: [string, unknown][] = [];
+    const extra: [string, unknown][] = [];
+    for (const [k, v] of Object.entries(eng)) {
+        const o = obj(v);
+        if (k.endsWith('검사') && o) {
+            dup.push(...Object.entries(o));
+        } else if (k.endsWith('검사') && k.includes('중복')) {
+            extra.push([k, v]);
+        } else if (k.endsWith('검사')) {
+            order.push([k, v]);
+        } else {
+            settings.push([k, v]);
         }
+    }
+    for (const e of extra) {
+        const at = dup.findIndex(([k]) => k.startsWith('마크 가격'));
+        dup.splice(at >= 0 ? at + 1 : dup.length, 0, e);
+    }
+    const checks: CheckGroup[] = [
+        ...(order.length ? [{title: '주문 검사', rows: order}] : []),
+        ...(dup.length ? [{title: '바 데이터 중복 검사', rows: dup}] : []),
+    ];
+    return {settings, checks};
+};
 
-        try {
-            setIsLoading(true);
-            setShowContent(false);
+const parse = (raw: Raw): Parsed => {
+    const eng = obj(raw['엔진 설정']) ?? {};
+    const {settings, checks} = splitEngine(eng);
+    const st = obj(raw['전략']);
+    const inds = Array.isArray(raw['지표']) ? raw['지표'] as Raw[] : [];
 
-            // 성능 개선: 데이터 파싱 작업을 requestAnimationFrame 내에서 실행
-            const parseData = () => {
-                const symbols = (rawConfig["심볼"] as Record<string, unknown>[]).map((s): SymbolRaw => {
-                    const symbol = s as Record<string, unknown>;
-                    const magnifierData = symbol["돋보기 바 데이터"] as Record<string, unknown> | unknown[] | undefined;
-
-                    // Check if magnifierData is an empty object or empty array
-                    const isEmpty =
-                        magnifierData &&
-                        (Array.isArray(magnifierData) ? magnifierData.length === 0 :
-                            Object.keys(magnifierData as object).length === 0);
-
-                    return {
-                        symbolName: symbol["심볼 이름"] as string,
-                        exchangeInfo: symbol["거래소 정보"] as Record<string, unknown>,
-                        leverageBrackets: symbol["레버리지 구간"] as Record<string, unknown>[],
-                        fundingRates: symbol["펀딩 비율"] as Record<string, unknown>,
-                        tradingBarData: symbol["트레이딩 바 데이터"] as Record<string, unknown>,
-                        magnifierBarData: isEmpty ? undefined : magnifierData as Record<string, unknown>,
-                        referenceBarData: symbol["참조 바 데이터"] as Record<string, unknown>[],
-                        markPriceBarData: symbol["마크 가격 바 데이터"] as Record<string, unknown>,
-                    };
-                });
-
-                // 전략 객체에서 정보 추출
-                const strategy = rawConfig["전략"] as Record<string, string>;
-                // 지표 배열에서 정보 추출
-                const indicatorsRaw = rawConfig["지표"] as Record<string, unknown>[] | undefined;
-                const indicatorsArray = Array.isArray(indicatorsRaw) ? indicatorsRaw : [];
-
-                const filteredIndicators = indicatorsArray.map((i) => ({
-                    name: i["지표 이름"] as string,
-                    className: i["지표 클래스 이름"] as string | undefined,
-                    timeframe: i["타임프레임"] as string,
-                    sourcePath: i["소스 파일 경로"] as string | undefined,
-                    headerPath: i["헤더 파일 경로"] as string | undefined
-                }));
-
-                const strategies = [{
-                    name: strategy["전략 이름"],
-                    className: strategy["전략 클래스 이름"],
-                    sourcePath: strategy["소스 파일 경로"],
-                    headerPath: strategy["헤더 파일 경로"],
-                    indicators: filteredIndicators,
-                }];
-
-                const settings = rawConfig["엔진 설정"] as Record<string, unknown>;
-
-                setParsedConfig({symbols, strategies, settings});
-
-                // 데이터 로딩 완료 처리 - 최소 1초 로딩
-                setTimeout(() => {
-                    setIsLoading(false);
-                    setShowContent(true);
-                }, 1000);
+    return {
+        root: typeof eng['프로젝트 폴더'] === 'string' ? eng['프로젝트 폴더'] as string : undefined,
+        settings,
+        checks,
+        symbols: (Array.isArray(raw['심볼']) ? raw['심볼'] as Raw[] : []).map(toSymbol),
+        strategy: st ? {
+            name: str(st['전략 이름']),
+            className: str(st['전략 클래스 이름']) || undefined,
+            headerPath: str(st['헤더 파일 경로']) || undefined,
+            sourcePath: str(st['소스 파일 경로']) || undefined,
+        } : undefined,
+        indicators: inds.map(i => {
+            const plot = obj(i['플롯']) ?? {};
+            return {
+                name: str(i['지표 이름']),
+                className: str(i['지표 클래스 이름']) || undefined,
+                timeframe: str(i['타임프레임']),
+                dataPath: str(i['데이터 경로']) || undefined,
+                headerPath: str(i['헤더 파일 경로']) || undefined,
+                sourcePath: str(i['소스 파일 경로']) || undefined,
+                plot: Object.entries(plot),
+                plotted: plot['플롯 종류'] !== undefined && plot['플롯 종류'] !== '비활성화',
             };
+        }),
+    };
+};
 
-            // 비동기적으로 파싱 수행하여 렌더링 블록 방지
-            setTimeout(parseData, 0);
-        } catch (error) {
-            console.error("Config 데이터 파싱 오류:", error);
-            setParsedConfig(null);
-            setIsLoading(false);
-            setShowContent(false);
+/* ---------- 탭 ---------- */
+
+type Tab = 'symbol' | 'engine' | 'code';
+const TABS: { id: Tab; label: string }[] = [
+    {id: 'symbol', label: '심볼 · 바 데이터'},
+    {id: 'engine', label: '엔진'},
+    {id: 'code', label: '전략 · 지표'},
+];
+
+/* ---------- 화면 ---------- */
+
+const Config = memo(({config: rawConfig}: { config: any }) => {
+    const parsed = useMemo(() => {
+        if (!rawConfig) {
+            return null;
         }
-
-        return () => {
-            // 정리 작업
-        };
+        try {
+            return parse(rawConfig as Raw);
+        } catch (error) {
+            console.error('Config 데이터 파싱 오류:', error);
+            return undefined;
+        }
     }, [rawConfig]);
 
-    // 변환 함수들을 useMemo로 최적화
-    const convertBar = useMemo(() => (bar: Record<string, unknown>): BarDataRaw => ({
-        period: {
-            start: (bar["데이터 기간"] as Record<string, string>)["시작"],
-            end: (bar["데이터 기간"] as Record<string, string>)["종료"]
-        },
-        timeframe: bar["타임프레임"] as string,
-        count: bar["바 개수"] as number,
-        missing: {
-            count: (bar["누락된 바"] as Record<string, unknown>)["개수"] as number,
-            times: (bar["누락된 바"] as Record<string, unknown>)["시간"] as string[]
-        },
-        path: bar["데이터 경로"] as string
-    }), []);
-
-    // 다른 변환 함수들도 useMemo로 최적화
-    const convertExchangeInfo = useMemo(() => (info: Record<string, unknown>): ExchangeInfoRaw => ({
-        dataPath: info["데이터 경로"] as string,
-        priceStep: info["가격 최소 단위"] as number,
-        pricePrecision: info["가격 소수점 정밀도"] as number,
-        qtyStep: info["수량 최소 단위"] as number,
-        qtyPrecision: info["수량 소수점 정밀도"] as number,
-        maxOrderQty: info["지정가 최대 수량"] as number,
-        minOrderQty: info["지정가 최소 수량"] as number,
-        maxMarketOrderQty: info["시장가 최대 수량"] as number,
-        minMarketOrderQty: info["시장가 최소 수량"] as number,
-        minNotional: info["최소 명목 가치"] as number,
-        liquidationFee: info["강제 청산 수수료율"] as number,
-    }), []);
-
-    const convertLeverageBracket = useMemo(() => (bracket: Record<string, unknown>): LeverageBracketRaw => ({
-        bracketNum: bracket["구간 번호"] as number,
-        minNotional: bracket["최소 명목 가치"] as number,
-        maxNotional: bracket["최대 명목 가치"] as number,
-        maxLeverage: bracket["최대 레버리지"] as number,
-        maintMarginRatio: bracket["유지 마진율"] as number,
-        maintAmount: bracket["유지 금액"] as number
-    }), []);
-
-    const convertFundingRates = useMemo(() => (fundingRates: Record<string, unknown>): FundingRatesRaw => ({
-        dataPath: fundingRates["데이터 경로"] as string,
-        period: {
-            start: (fundingRates["데이터 기간"] as Record<string, string>)["시작"],
-            end: (fundingRates["데이터 기간"] as Record<string, string>)["종료"]
-        },
-        totalCount: fundingRates["합계 펀딩 횟수"] as number,
-        positiveCount: fundingRates["양수 펀딩 횟수"] as number,
-        negativeCount: fundingRates["음수 펀딩 횟수"] as number,
-        averageFundingRate: fundingRates["평균 펀딩 비율"] as number,
-        maxFundingRate: fundingRates["최고 펀딩 비율"] as number,
-        minFundingRate: fundingRates["최저 펀딩 비율"] as number
-    }), []);
-
-    // 렌더링 최적화를 위한 MutationObserver 설정
+    // 첫 진입 · 결과가 바뀔 때 최소 1초 로딩 (이전과 같음)
+    const [shown, setShown] = useState(false);
     useEffect(() => {
-        // 부모 탭 상태 변경 감지
-        const configTab = document.querySelector('.tab-content[data-tab="Config"]');
-        if (!configTab) return;
-
-        const observer = new MutationObserver((mutations) => {
-            for (const mutation of mutations) {
-                if (mutation.attributeName === 'style' || mutation.attributeName === 'class') {
-                    const style = (mutation.target as HTMLElement).style;
-                    const isNowVisible = style.visibility !== 'hidden' && style.display !== 'none';
-
-                    if (isVisible.current !== isNowVisible) {
-                        isVisible.current = isNowVisible;
-                    }
-                }
-            }
-        });
-
-        observer.observe(configTab, {
-            attributes: true,
-            attributeFilter: ['style', 'class']
-        });
-
-        return () => {
-            observer.disconnect();
-        };
-    }, []);
-
-    useEffect(() => {
-        if (!showContent) {
+        setShown(false);
+        if (!rawConfig) {
             return;
         }
+        const t = window.setTimeout(() => setShown(true), 1000);
+        return () => clearTimeout(t);
+    }, [rawConfig]);
 
-        const fadeDuration = 300;
-        const getFadeTargets = (): HTMLElement[] => {
-            return configRootRef.current ? [configRootRef.current] : [];
-        };
+    const [tab, setTab] = useState<Tab>('symbol');
+    const [symName, setSymName] = useState('');
+    const [codeSel, setCodeSel] = useState(STRATEGY_KEY);
 
-        const fadeIn = () => {
-            const targets = getFadeTargets();
-            if (targets.length === 0) {
-                return;
-            }
+    // 다른 탭 · 심볼을 고르면 맨 위부터
+    const detailRef = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        detailRef.current?.scrollTo(0, 0);
+    }, [tab, symName]);
 
-            targets.forEach(target => {
-                target.style.transition = `opacity ${fadeDuration}ms ease-out`;
-                target.style.visibility = 'visible';
-                target.style.pointerEvents = 'auto';
-                target.style.opacity = '0';
-            });
-
-            targets.forEach(target => void target.offsetHeight);
-            requestAnimationFrame(() => targets.forEach(target => (target.style.opacity = '1')));
-        };
-
-        const fadeOut = () => {
-            const targets = getFadeTargets();
-            if (targets.length === 0) {
-                return;
-            }
-
-            targets.forEach(target => {
-                target.style.transition = `opacity ${fadeDuration}ms ease-out`;
-                target.style.opacity = '0';
-                target.style.pointerEvents = 'none';
-            });
-
-            window.setTimeout(() => {
-                getFadeTargets().forEach(target => (target.style.visibility = 'hidden'));
-            }, fadeDuration + 20);
-        };
-
-        const neutralize = (target: HTMLElement | null) => {
-            if (!target) {
-                return;
-            }
-
-            const walker = document.createTreeWalker(target, NodeFilter.SHOW_ELEMENT, null);
-            const nodes: HTMLElement[] = [];
-
-            let cur = walker.currentNode as HTMLElement | null;
-            while (cur) {
-                nodes.push(cur);
-                cur = walker.nextNode() as HTMLElement | null;
-            }
-
-            for (const el of nodes) {
-                try {
-                    const cs = window.getComputedStyle(el);
-                    const transformStr = cs.transform || '';
-                    const willChangeTransform = cs.willChange && cs.willChange.includes('transform');
-                    const backfaceHidden = cs.backfaceVisibility === 'hidden';
-                    const shouldNeutralizeTransform =
-                        transformStr !== '' &&
-                        transformStr !== 'none' &&
-                        (/\btranslate(?:3d)?\b/i.test(transformStr) || /\bmatrix(?:3d)?\b/i.test(transformStr));
-                    const isInteractive = el.matches('button, a, input, textarea, select, [role="button"], .MuiSelect-select, .MuiMenuItem-root, .MuiInputLabel-root, .MuiFormLabel-root');
-
-                    if ((shouldNeutralizeTransform && !isInteractive) || willChangeTransform || backfaceHidden) {
-                        if (shouldNeutralizeTransform && !isInteractive) {
-                            el.style.transform = 'none';
-                        }
-
-                        if (willChangeTransform) {
-                            el.style.willChange = 'auto';
-                        }
-
-                        if (backfaceHidden) {
-                            el.style.backfaceVisibility = 'visible';
-                        }
-                    }
-                } catch (e) {
-                    // 접근 불가 요소 무시
-                }
-            }
-
-            void target.offsetHeight;
-        };
-
-        const handleTabActive = () => {
-            window.setTimeout(() => {
-                fadeIn();
-
-                window.setTimeout(() => {
-                    getFadeTargets().forEach(neutralize);
-                }, fadeDuration + 30);
-            }, 550);
-        };
-
-        const handleTabInactive = () => {
-            fadeOut();
-        };
-
-        const configTab = configRootRef.current?.closest('.tab-content');
-        if (!configTab) {
-            return;
-        }
-
-        configTab.addEventListener('tabActive', handleTabActive);
-        configTab.addEventListener('tabInactive', handleTabInactive);
-        handleTabActive();
-
-        return () => {
-            configTab.removeEventListener('tabActive', handleTabActive);
-            configTab.removeEventListener('tabInactive', handleTabInactive);
-        };
-    }, [showContent]);
-
-    if (!parsedConfig) {
-        return isLoading ? <LoadingSpinner/> : null;
+    if (parsed === undefined) {
+        return <NoDataMessage message="설정 파일을 읽을 수 없습니다" icon="error" description="결과 폴더의 설정 파일이 없거나 손상되었습니다"/>;
     }
-
-    if (!showContent) {
+    if (!parsed || !shown) {
         return <LoadingSpinner/>;
     }
 
+    const symbol = parsed.symbols.find(x => x.name === symName) ?? parsed.symbols[0];
     return (
-        <div
-            ref={configRootRef}
-            className="flex flex-col h-full overflow-y-auto"
-            style={{overflowY: 'auto'}} /* 명시적으로 스크롤 설정 */
-        >
-            <PageTitle/>
+        <div ref={detailRef} className="cf-root">
+            <div className={`cf-page${tab === 'code' ? ' tall' : ''}`}>
+                <nav className="cf-tabs-top" role="tablist" aria-label="백테스팅 설정">
+                    {TABS.map(t => (
+                        <button key={t.id} type="button" role="tab" aria-selected={tab === t.id}
+                                className={`bb-subtab${tab === t.id ? ' on' : ''}`} onClick={() => setTab(t.id)}>
+                            <span>{t.label}</span>
+                        </button>
+                    ))}
+                </nav>
 
-            <div
-                className="px-8 pb-8 space-y-6"
-            >
-                {/* 심볼 정보 */}
-                <section>
-                    <div className="space-y-4">
-                        <div
-                            key="symbol-card"
-                        >
-                            <SymbolCard
-                                symbols={parsedConfig.symbols.map(s => ({
-                                    symbol: s.symbolName,
-                                    exchangeInfo: s.exchangeInfo ? convertExchangeInfo(s.exchangeInfo) : undefined,
-                                    leverageBrackets: s.leverageBrackets ? {
-                                        dataPath: (s.leverageBrackets as any)["데이터 경로"],
-                                        brackets: ((s.leverageBrackets as any)["구간"] as Record<string, unknown>[]).map(convertLeverageBracket)
-                                    } : undefined,
-                                    fundingRates: s.fundingRates ? convertFundingRates(s.fundingRates) : undefined,
-                                    trading: convertBar(s.tradingBarData),
-                                    magnifier: s.magnifierBarData ? convertBar(s.magnifierBarData) : undefined,
-                                    reference: s.referenceBarData?.map(convertBar),
-                                    mark: convertBar(s.markPriceBarData),
-                                }))}
-                                initialSymbol={parsedConfig.symbols.length > 0 ? parsedConfig.symbols[0].symbolName : undefined}
-                            />
-                        </div>
-                    </div>
-                </section>
-
-                {/* 전략 및 지표 정보 - 전체 너비 사용 */}
-                <section>
-                    <div className="space-y-4">
-                        {!isLoading && parsedConfig?.strategies.map((s, idx) => (
-                            <StrategyIndicatorCard
-                                key={idx}
-                                name={s.name}
-                                className={s.className}
-                                sourcePath={s.sourcePath}
-                                headerPath={s.headerPath}
-                                indicators={s.indicators}
-                            />
-                        ))}
-                        {parsedConfig.strategies.length === 0 && (
-                            <p className="text-muted-foreground italic">
-                                추가된 전략이 없습니다.
-                            </p>
-                        )}
-                    </div>
-                </section>
-
-                {/* 엔진 설정 - 맨 아래로 이동 */}
-                <section>
-                    <div
-                        key="engine-card"
-                    >
-                        <EngineCard settings={parsedConfig.settings}/>
-                    </div>
-                </section>
+                {tab === 'symbol' && (symbol
+                    ? <SymbolPage key={symbol.name} s={symbol} symbols={parsed.symbols} onSelect={setSymName}
+                                  root={parsed.root}/>
+                    : <div className="cf-empty"><span>심볼이 없습니다</span></div>)}
+                {tab === 'engine' && <EnginePage settings={parsed.settings} checks={parsed.checks}/>}
+                {tab === 'code' &&
+                    <CodePage strategy={parsed.strategy} items={parsed.indicators} sel={codeSel} onSel={setCodeSel}
+                              root={parsed.root}/>}
             </div>
         </div>
-    )
+    );
 });
 
 export default Config;

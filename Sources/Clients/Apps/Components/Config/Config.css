@@ -1,0 +1,1290 @@
+/* =================================================================
+   백테스팅 설정 (왼쪽 목록 + 오른쪽 상세)
+   - 글자 크기는 앱 셸 기준(본문 14 · 컨트롤 13.5 · 보조 12.5)
+   - 한 줄 글자는 글자 높이 기준으로 세로 중앙(text-box) · 정수 높이 칸 안에서 가운데 정렬
+   ================================================================= */
+
+.cf-root {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    color: var(--bb-t1);
+    font-family: var(--bb-font);
+    font-size: 13.5px;
+    container-name: cf;
+    container-type: inline-size;
+
+    /* 탭마다 스크롤바가 생기고 없어져도 탭 · 본문 위치가 움직이지 않게 */
+    scrollbar-gutter: stable;
+}
+
+.cf-root .num {
+    font-variant-numeric: tabular-nums;
+}
+
+.cf-root .up {
+    color: var(--bb-up);
+}
+
+.cf-root .dn {
+    color: var(--bb-dn);
+}
+
+.cf-mono {
+    font-family: var(--bb-mono);
+    font-size: 12.5px;
+}
+
+.cf-dim {
+    color: var(--bb-t3);
+}
+
+/* 한 줄 글자(다른 요소를 담지 않은 글자 상자): 글자 높이 기준 세로 중앙. 코드 보기는 제외 */
+.cf-root :where(span, b, i, em, h2, h3, p):not(:has(*), .cf-code *) {
+    text-box: trim-both cap alphabetic;
+}
+
+/* ---------- 목록 항목 (전략 · 지표 목록) ---------- */
+
+.cf-nav-g {
+    display: flex;
+    align-items: center;
+    height: 30px;
+    margin-top: 12px;
+    padding: 0 10px;
+    color: var(--bb-t3);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.cf-nav-it {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 36px;
+    margin: 0;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--bb-t2);
+    font-family: inherit;
+    font-size: 13.5px;
+    text-align: left;
+    transition: background-color var(--bb-fast) ease, color var(--bb-fast) ease;
+    cursor: pointer;
+    outline: none;
+}
+
+.cf-nav-it + .cf-nav-it {
+    margin-top: 2px;
+}
+
+.cf-nav-it:hover {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t1);
+}
+
+.cf-nav-it:active {
+    background: var(--bb-ghost-press);
+}
+
+.cf-nav-it.on {
+    background: var(--bb-tog);
+    color: var(--bb-t1);
+}
+
+.cf-nav-it.on:hover {
+    background: var(--bb-tog-hover);
+}
+
+.cf-nav-it.on:active {
+    background: var(--bb-tog-press);
+}
+
+.cf-nav-it:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--bb-focus);
+}
+
+.cf-nav-n {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    min-width: 0;
+}
+
+/* 이름이 길면 말줄임 (받침 · 꼬리가 잘리지 않게 위아래 여유) */
+.cf-nav-n > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-block: -4px;
+    padding-block: 4px;
+}
+
+.cf-logo {
+    flex: none;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.cf-logo.ph {
+    background: var(--bb-fill-hover);
+}
+
+/* ---------- 칩 ---------- */
+
+.cf-chip {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    box-sizing: border-box;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 5px;
+    background: var(--bb-fill-hover);
+    color: var(--bb-t2);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.cf-chip.gold {
+    background: rgb(233 184 78 / 12%);
+    color: var(--bb-gold2);
+}
+
+.cf-chip.ok {
+    background: rgb(47 203 140 / 12%);
+    color: #6fe0b0;
+}
+
+/* ---------- 오른쪽 상세 ---------- */
+
+/* 최소 폭: 창이 이보다 좁으면 내용을 더 구기지 않고 화면이 옆으로 스크롤 (날짜 하나 · 이름 하나가 카드 안에 늘 들어가는 폭) */
+.cf-page {
+    box-sizing: border-box;
+    min-width: 320px;
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 20px 32px 48px;
+}
+
+@container cf (max-width: 600px) {
+    .cf-page {
+        padding-inline: 16px;
+    }
+}
+
+/* 위 탭 (전략 에디터 머리 줄과 같은 높이 · 밑줄) */
+.cf-tabs-top {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    box-sizing: content-box;
+    height: 40px;
+    margin-bottom: 20px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--bb-line);
+}
+
+/* 창이 아주 좁으면 탭 줄만 옆으로 밀림 (페이지 전체에 가로 스크롤이 생기지 않게) */
+.cf-tabs-top {
+    min-width: 0;
+    overflow: auto hidden;
+}
+
+.cf-tabs-top::-webkit-scrollbar {
+    height: 0;
+}
+
+.cf-tabs-top > * {
+    flex: none;
+}
+
+/* 심볼 이름 = 심볼 선택 드롭다운 (배경 상자 없이 글자 · 화살표 색으로만 반응) */
+.cf-sym-pick {
+    display: flex;
+    flex: 0 1 auto;
+    align-self: flex-start;
+    height: 20px;
+}
+
+.cf-sym-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--bb-t1);
+    font-family: inherit;
+    cursor: pointer;
+    outline: none;
+}
+
+.cf-sym-trigger .chev {
+    flex: none;
+    color: var(--bb-t3);
+    transition: transform var(--bb-fast) var(--bb-ease), color 120ms ease;
+}
+
+.cf-sym-trigger:hover .chev,
+.cf-sym-trigger[aria-expanded="true"] .chev {
+    color: var(--bb-t1);
+}
+
+.cf-sym-trigger:active h2 {
+    opacity: 0.8;
+}
+
+/* 목록 폭: 로고 + 이름 + 선택 표시에 맞춤 (공용 기호 목록의 260px 은 거래 수 칸까지 있는 폭) */
+.cf-sym-trigger:focus-visible {
+    box-shadow: 0 0 0 2px var(--bb-focus);
+}
+
+/* 전략 · 지표: 창 높이에 맞춤 (코드 칸이 언제나 남은 높이를 다 차지) */
+.cf-page.tall {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding-bottom: 24px;
+}
+
+.cf-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 36px;
+    margin-bottom: 20px;
+}
+
+.cf-head-t {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-width: 0;
+}
+
+.cf-head h2 {
+    display: flex;
+    align-items: center;
+    height: 20px;
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+}
+
+.cf-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+}
+
+/* 엔진: 엔진 설정 | 검사 (높이는 각자 내용대로, 위쪽 맞춤 → 왼쪽 줄과 오른쪽 첫 상자 줄이 같은 높이에) */
+.cf-run {
+    display: grid;
+    align-items: start;
+    gap: 16px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* 나란한 상자 높이는 useEqualHeights 가 맞춤 (짧은 상자의 줄을 정수 px 로 늘림) */
+.cf-sec {
+    display: contents;
+}
+
+/* 엔진 설정 안 범주 띠: 상자 폭 전체에 옅은 바탕 + 작은 이름. 늘어나지 않음 */
+.cf-sec-h {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 30px;
+    border-bottom: 1px solid rgb(255 255 255 / 4.5%);
+    background: rgb(255 255 255 / 2.5%);
+    color: var(--bb-t3);
+    font-size: 12px;
+    font-weight: 600;
+    margin-inline: -16px;
+    padding-inline: 16px;
+}
+
+/* 범주 사이: 앞 범주 마지막 줄 밑줄 대신 띠의 윗줄 */
+.cf-sec:not(:first-child) > .cf-sec-h {
+    border-top: 1px solid rgb(255 255 255 / 4.5%);
+}
+
+.cf-sec > .cf-row:last-child {
+    border-bottom: 0;
+}
+
+/* 첫 띠는 상자 머리 바로 아래 (위 여백 없이 붙음) */
+.cf-rows:has(> .cf-sec:first-child) {
+    padding-top: 0;
+}
+
+/* 심볼 첫 줄: 거래소 정보 | 레버리지 구간 | 펀딩 비율
+   레버리지 표는 거래소 정보 높이 안에서 스크롤 (머리 줄 고정) */
+.cf-sym3 {
+    display: grid;
+    align-items: start;
+    gap: 16px;
+    grid-template-columns: minmax(210px, 0.7fr) minmax(0, 2fr) minmax(420px, 1.5fr);
+    grid-template-areas: "ex lev fund";
+}
+
+.cf-a-ex {
+    grid-area: ex;
+}
+
+.cf-a-lev {
+    align-self: stretch;
+    grid-area: lev;
+}
+
+.cf-a-fund {
+    grid-area: fund;
+}
+
+.cf-lev {
+    display: flex;
+    flex-direction: column;
+    contain: size;
+}
+
+.cf-lev > .cf-table-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+
+    /* 머리 줄 밑선이 스크롤바 칸까지 이어지게 (머리 줄은 고정이라 이 선도 고정) */
+    background: linear-gradient(var(--bb-line), var(--bb-line)) 0 37px / 100% 1px no-repeat; /* th 밑선(inset 1px)과 같은 줄 */
+}
+
+.cf-lev > .cf-table-wrap::-webkit-scrollbar-track {
+    margin-top: 40px; /* 머리 줄 38px(밑선 포함) + 2px */
+}
+
+.cf-lev .cf-table th:not(:first-child, :last-child),
+.cf-lev .cf-table td:not(:first-child, :last-child) {
+    padding-inline: 10px;
+}
+
+.cf-lev .cf-table th:first-child,
+.cf-lev .cf-table td:first-child {
+    padding-right: 10px;
+}
+
+.cf-lev .cf-table th:last-child,
+.cf-lev .cf-table td:last-child {
+    padding-left: 10px;
+}
+
+.cf-lev .cf-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    border-bottom: 0;
+    background: var(--bb-card);
+    box-shadow: inset 0 -1px 0 var(--bb-line);
+}
+
+/* 페이지가 최대 폭보다 좁으면: 거래소 정보 | 펀딩 비율, 그 아래 레버리지 구간 전체 폭 */
+@container cf (max-width: 1319px) {
+    .cf-sym3 {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-areas: "ex fund" "lev lev";
+    }
+
+    .cf-lev {
+        contain: none;
+    }
+}
+
+/* 기간 줄(이름 + 시작 → 끝 + 길이)이 반 폭에 안 들어가는 좁은 창: 한 열 */
+@container cf (max-width: 960px) {
+    .cf-sym3 {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "ex" "lev" "fund";
+    }
+}
+
+/* 엔진: '백테스팅 기간' 줄(이름 + 시작 → 끝 + 길이, 약 480px)이 반 폭에 안 들어가면 한 열 */
+@container cf (max-width: 1080px) {
+    .cf-run {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* ---------- 카드 ---------- */
+
+.cf-card {
+    box-sizing: border-box;
+    min-width: 0;
+    border: 1px solid var(--bb-line);
+    border-radius: 12px;
+    background: var(--bb-card);
+    container: cfcard / inline-size;
+}
+
+.cf-card-h {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 49px; /* 밑줄 1px 을 빼고 48px: 글자가 정수 위치에 오게 */
+    padding: 0 16px;
+    border-bottom: 1px solid var(--bb-line);
+}
+
+.cf-card-h h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+/* 제목 + 개수(3 / 5): 같은 방식으로 개수 숫자를 제목 글자 높이의 정중앙에 고정 */
+.cf-card-t {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    min-width: 0;
+}
+
+.cf-card-sub {
+    position: relative;
+    top: -1px;
+    display: flex;
+    align-items: center;
+    color: var(--bb-t3);
+    font-size: 11.5px;
+    white-space: nowrap;
+}
+
+.cf-card-r {
+    display: flex;
+    flex: 1;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin-left: auto;
+}
+
+.cf-rows {
+    display: flex;
+    flex-direction: column;
+    padding: 4px 16px;
+}
+
+/* 이름 · 값 한 줄 (38px). 칸이 좁아 둘이 한 줄에 안 들어가면 값이 다음 줄로 내려가고 행이 높아짐
+   → 어떤 폭에서도 겹치거나 칸 밖으로 넘치지 않음 (숫자도 말줄임 없이 다 보임) */
+.cf-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px 20px;
+    min-height: 38px;
+    border-bottom: 1px solid rgb(255 255 255 / 4.5%);
+    padding-block: 9px;
+}
+
+.cf-rows > .cf-row:last-child {
+    border-bottom: 0;
+}
+
+/* 경로: 넘치면 앞쪽을 말줄임 (뒤쪽 파일 이름이 보이게) */
+.cf-ltr-end {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    margin-block: -4px;
+    padding-block: 4px;
+    text-box: trim-both cap alphabetic;
+}
+
+.cf-ltr-end > bdi {
+    direction: ltr;
+    unicode-bidi: isolate;
+}
+
+/* 이름: 혼자 한 줄도 모자랄 만큼 좁으면 잘리지 않고 여러 줄로 */
+.cf-row-k {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--bb-t3);
+    word-break: keep-all; /* 한글 낱말 중간에서 끊지 않음 ('슬리피지 / 율' 방지) */
+}
+
+.cf-row-v:has(> .cf-ext) {
+    flex: none;
+}
+
+/* 기간: 값 줄에서도 안 들어가면 '시작' / '→ 끝 · 길이' 로 한 번 더 접힘 */
+.cf-row .cf-period {
+    flex-wrap: wrap;
+    justify-content: safe flex-end;
+    row-gap: 8px;
+}
+
+.cf-period-e {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* 카드가 날짜 하나 폭밖에 안 될 만큼 좁으면 시작 · 끝을 위아래로 쌓고 화살표는 뺌 (카드 = cfcard 컨테이너) */
+@container cfcard (max-width: 200px) {
+    .cf-row .cf-period-e > .cf-arrow {
+        display: none;
+    }
+}
+
+.cf-row-v {
+    display: flex;
+    flex: 1 1 auto;
+    justify-content: safe flex-end;
+    align-items: center;
+    min-width: 0;
+    text-align: right;
+    white-space: nowrap;
+}
+
+/* 경로 값은 내려가지 않고 이름 옆에서 앞쪽 말줄임 (자리가 120px 도 안 남을 때만 다음 줄) */
+.cf-row-v:has(> .cf-ltr-end) {
+    flex-basis: 120px;
+}
+
+.cf-row-v > :not(:has(*)) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-block: -4px;
+    padding-block: 4px;
+}
+
+/* 경로 한 줄 */
+.cf-path {
+    display: flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    width: 28px;
+    height: 28px;
+    margin-right: -7px; /* 아이콘 글리프 오른쪽 끝을 값들의 오른쪽 끝(16px)에 맞춤 */
+    border-radius: 7px;
+    color: var(--bb-t4);
+    transition: background-color var(--bb-fast) ease, color var(--bb-fast) ease;
+}
+
+.cf-path:hover {
+    background: var(--bb-fill);
+    color: var(--bb-t2);
+}
+
+.cf-path svg {
+    flex: none;
+}
+
+/* 켜짐 · 꺼짐 */
+.cf-onoff {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--bb-t3);
+}
+
+.cf-onoff i {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--bb-t4);
+}
+
+.cf-onoff.on {
+    color: #6fe0b0;
+}
+
+.cf-onoff.on i {
+    background: var(--bb-up);
+}
+
+/* 기간 · 범위 */
+.cf-period,
+.cf-range {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+
+.cf-range > i {
+    color: var(--bb-t4);
+    font-style: normal;
+}
+
+/* 화살표는 글자 대신 아이콘: 상자 가운데가 줄 가운데 */
+.cf-arrow {
+    flex: none;
+    color: var(--bb-t4);
+    margin-block: -2px; /* 줄 높이를 키우지 않게 (줄 높이 = 날짜 글자 높이 → 기간 길이의 밑줄도 날짜와 같음) */
+}
+
+/* 기간 길이는 날짜와 같은 밑줄(글자 바닥)에 */
+
+/* 기간 길이(7년 2주): 숫자 높이가 날짜 숫자보다 위아래 1px 씩 작게(11.5px) 하고 밑선을 날짜 밑선 - 1px 에 고정
+   → 행 높이가 홀수든 짝수든 날짜 숫자의 정중앙 (가운데 정렬만 하면 반 픽셀 반올림으로 위나 아래로 붙음) */
+.cf-period > em {
+    position: relative;
+    top: -1px;
+    align-self: flex-end;
+    margin-left: 6px;
+    color: var(--bb-t3);
+    font-size: 11.5px;
+    font-style: normal;
+}
+
+.cf-miss-btn:focus-visible,
+.cf-tabs > button:focus-visible {
+    box-shadow: 0 0 0 2px var(--bb-focus);
+}
+
+.cf-chev {
+    flex: none;
+    transition: transform var(--bb-base) var(--bb-ease);
+}
+
+.cf-chev.open {
+    transform: rotate(180deg);
+}
+
+/* ---------- 표 ---------- */
+
+.cf-flush > .cf-table-wrap {
+    padding: 0 0 4px;
+}
+
+.cf-table-wrap {
+    overflow-x: auto;
+}
+
+.cf-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.cf-table th {
+    padding: 0 14px;
+    border-bottom: 1px solid var(--bb-line);
+    color: var(--bb-t3);
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.cf-table td {
+    padding: 0 14px;
+    border-bottom: 1px solid rgb(255 255 255 / 4.5%);
+    white-space: nowrap;
+}
+
+.cf-table th:first-child,
+.cf-table td:first-child {
+    padding-left: 16px;
+}
+
+.cf-table th:last-child,
+.cf-table td:last-child {
+    padding-right: 16px;
+}
+
+.cf-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.cf-table tbody tr:not(.cf-miss-row):hover td {
+    background: var(--bb-row-hover);
+}
+
+.cf-table .r {
+    text-align: right;
+}
+
+/* 칸 안 글자: 정수 높이 줄(.cf-cell) 안에서 가운데 */
+.cf-cell {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 40px;
+}
+
+.cf-table th .cf-cell {
+    height: 38px;
+}
+
+.cf-table .r .cf-cell {
+    justify-content: flex-end;
+}
+
+.cf-td-path {
+    width: 100%;
+    max-width: 0;
+}
+
+.cf-td-path .cf-cell > span {
+    overflow: hidden;
+    color: var(--bb-t3);
+    font-size: 12px;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-block: -4px;
+    padding-block: 4px;
+}
+
+/* 누락: 개수(금색) + 구간 칩 버튼 → 누락 시각 펼침 */
+.cf-miss {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--bb-gold2);
+}
+
+.cf-miss-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    height: 24px;
+    margin-right: -4px;
+    padding: 0 4px 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: rgb(233 184 78 / 12%);
+    color: var(--bb-gold2);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    transition: background-color var(--bb-fast) ease;
+    cursor: pointer;
+    outline: none;
+}
+
+.cf-miss-btn:hover {
+    background: rgb(233 184 78 / 18%);
+}
+
+.cf-miss-btn:active {
+    background: rgb(233 184 78 / 24%);
+}
+
+.cf-bars tr.open td {
+    border-bottom-color: transparent;
+}
+
+/* 펼친 줄과 누락 구간은 한 덩어리 (같은 바탕) */
+.cf-bars tbody tr.open td,
+.cf-bars tbody tr.open:hover td,
+.cf-miss-row td {
+    background: var(--bb-row-hover);
+}
+
+.cf-miss-row td {
+    height: auto;
+    padding: 0 16px !important;
+    white-space: normal;
+}
+
+/* 펼친 누락 구간: 구간마다 작은 카드 (번호 · 시작 → 끝 · 빠진 바 개수). 위아래 여백을 두고 칸 단위로 나눔 */
+.cf-miss-list {
+    display: grid;
+    gap: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(440px, 1fr));
+    max-height: 228px; /* 다섯 줄 */
+    margin: 0;
+    padding: 12px 0 14px;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.cf-miss-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    box-sizing: border-box;
+    height: 36px;
+    padding: 0 14px 0 12px;
+    border: 1px solid var(--bb-line);
+    border-radius: 8px;
+    background: var(--bb-card);
+}
+
+.cf-miss-n {
+    min-width: 18px;
+    color: var(--bb-t4);
+    font-size: 12px;
+}
+
+.cf-miss-t {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+
+.cf-miss-c {
+    margin-left: auto;
+    color: var(--bb-gold2);
+    font-size: 12.5px;
+}
+
+.cf-body {
+    display: flex;
+    flex-direction: column;
+    padding: 4px 16px;
+}
+
+.cf-body > .cf-rows {
+    padding: 0;
+}
+
+.cf-fund {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 0 14px;
+    border-bottom: 1px solid rgb(255 255 255 / 4.5%);
+}
+
+.cf-fund-bar {
+    display: flex;
+    gap: 2px;
+    height: 6px;
+}
+
+.cf-fund-bar i {
+    display: block;
+    border-radius: 3px;
+}
+
+.cf-fund-bar i.up {
+    background: var(--bb-up);
+}
+
+.cf-fund-bar i.zero {
+    background: rgb(255 255 255 / 22%);
+}
+
+.cf-fund-bar i.dn {
+    background: var(--bb-dn);
+}
+
+.cf-fund-l {
+    display: flex;
+    justify-content: space-between;
+    height: 16px;
+    font-size: 12.5px;
+}
+
+.cf-fund-l > span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--bb-t2);
+}
+
+.cf-fund-l i {
+    font-style: normal;
+}
+
+.cf-fund-l i.zero {
+    color: var(--bb-t3);
+}
+
+/* ---------- 코드 ---------- */
+
+.cf-code-card {
+    display: flex;
+    flex-direction: column;
+    grid-area: code;
+    min-height: 0;
+    overflow: hidden;
+}
+
+/* 코드 위 오른쪽: 전체 복사 · 다운로드 */
+.cf-tabs-act {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+}
+
+.cf-ib {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--bb-t3);
+    transition: background-color var(--bb-fast) ease, color var(--bb-fast) ease;
+    cursor: pointer;
+    outline: none;
+}
+
+.cf-ib:hover:not(:disabled) {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t1);
+}
+
+.cf-ib:active:not(:disabled) {
+    background: var(--bb-ghost-press);
+}
+
+.cf-ib:focus-visible {
+    box-shadow: 0 0 0 2px var(--bb-focus);
+}
+
+.cf-ib:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.cf-tabs {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    height: 47px; /* 밑줄 1px 을 빼고 46px */
+    padding: 0 12px 0 8px;
+    border-bottom: 1px solid var(--bb-line);
+}
+
+.cf-tabs > button {
+    position: relative;
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 46px;
+    padding: 0 10px;
+    border: 0;
+    background: transparent;
+    color: var(--bb-t3);
+    font-family: inherit;
+    font-size: 13.5px;
+    white-space: nowrap;
+    transition: color var(--bb-fast) ease;
+    cursor: pointer;
+    outline: none;
+}
+
+.cf-tabs > button:hover {
+    color: var(--bb-t1);
+}
+
+.cf-tabs > button.on {
+    color: var(--bb-t1);
+}
+
+.cf-tabs > button.on::after {
+    position: absolute;
+    right: 10px;
+    bottom: -1px;
+    left: 10px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--bb-gold);
+    content: '';
+}
+
+.cf-tabs > button > span:first-child {
+    flex: none;
+}
+
+.cf-tab-f {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--bb-t3);
+    font-family: var(--bb-mono);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    margin-block: -4px;
+    padding-block: 4px;
+}
+
+.cf-tabs-path {
+    display: flex;
+    flex: 1;
+    justify-content: flex-end;
+    min-width: 0;
+    max-width: 60%;
+    margin-left: auto;
+}
+
+/* 코드 길이가 칸 크기를 늘리지 않음 (칸은 화면에 맞추고 코드는 안에서 스크롤) */
+.cf-code {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    background: var(--bb-inp);
+    font-family: var(--bb-mono);
+    font-size: 12.5px;
+    line-height: 20px;
+    contain: size;
+    outline: none;
+}
+
+.cf-code:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--bb-focus);
+}
+
+.cf-code-body {
+    display: flex;
+    align-items: flex-start;
+    min-width: max-content;
+}
+
+.cf-gutter {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    box-sizing: border-box;
+    min-width: 56px;
+    padding: 12px 20px 16px 12px;
+    background: var(--bb-inp);
+    color: var(--bb-t4);
+    text-align: right;
+    user-select: none;
+}
+
+.cf-gutter span {
+    display: block;
+    height: 20px;
+}
+
+.cf-code pre,
+.cf-code code {
+    font-family: var(--bb-mono) !important;
+    font-size: 12.5px !important;
+    line-height: 20px !important;
+}
+
+.cf-code-msg {
+    display: flex;
+    flex: 1;
+    justify-content: center;
+    align-items: center;
+    height: 100%;
+    min-height: 200px;
+    color: var(--bb-t3);
+    font-family: var(--bb-font);
+    font-size: 13px;
+}
+
+/* ---------- 지표 ---------- */
+
+/* 목록 | 코드 | 설정 · 플롯. 세 칸 모두 같은 높이, 넘치면 각 칸 안에서 스크롤 */
+.cf-ind {
+    display: grid;
+    flex: 1;
+    gap: 16px;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: 264px minmax(0, 1fr) 296px;
+    grid-template-areas: "list code side";
+    min-height: 440px;
+    max-height: 800px;
+}
+
+.cf-ind-list {
+    display: flex;
+    flex-direction: column;
+    grid-area: list;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.cf-side {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    grid-area: side;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.cf-side > .cf-card {
+    flex: none;
+}
+
+.cf-ind-items {
+    flex: 1;
+    min-height: 0;
+    padding: 2px 8px 10px;
+    overflow-y: auto;
+}
+
+.cf-ind-items .cf-nav-it + .cf-nav-it {
+    margin-top: 2px;
+}
+
+.cf-ind-items > .cf-nav-g:first-child {
+    margin-top: 4px;
+}
+
+/* 검색 결과가 없으면 목록 칸 한가운데 */
+.cf-ind-items:has(> .cf-ind-none) {
+    display: flex;
+    flex-direction: column;
+}
+
+.cf-ind-none {
+    display: flex;
+    flex: 1;
+    justify-content: center;
+    align-items: center;
+    min-height: 80px;
+    color: var(--bb-t3);
+    font-size: 13px;
+}
+
+/* 좁으면 설정 · 플롯은 목록 아래로 (코드 폭을 지킴) */
+
+.cf-search {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    height: 34px;
+    margin: 10px 10px 6px;
+    padding: 0 10px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 8px;
+    background: var(--bb-inp);
+    color: var(--bb-t3);
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.cf-search:hover {
+    border-color: rgb(255 255 255 / 20%);
+}
+
+/* 포커스: 앱 공통 입력칸과 같게 (금색 테두리 + 바깥 1px 옅은 금색, 바탕 한 단계 밝게) */
+.cf-search:focus-within {
+    border-color: rgb(233 184 78 / 55%);
+    background-color: #111115;
+    box-shadow: 0 0 0 1px rgb(233 184 78 / 18%);
+}
+
+.cf-search input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--bb-t1);
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+}
+
+.cf-search input::placeholder {
+    color: var(--bb-t4);
+}
+
+.cf-color {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.cf-color i {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 18%);
+}
+
+.cf-empty {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 240px;
+    border: 1px dashed var(--bb-line2);
+    border-radius: 12px;
+    color: var(--bb-t3);
+}
+
+/* 최고 · 최저 펀딩 비율: 값 위, 그 값이 나온 시각 아래 (두 줄 묶음이 줄 가운데) */
+.cf-ext {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 7px;
+}
+
+.cf-ext-t {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--bb-t3);
+    font-size: 12px;
+}
+
+.cf-ext-t > em {
+    color: var(--bb-t4);
+    font-style: normal;
+}
+
+.cf-row:has(> .cf-row-v > .cf-ext.two) {
+    height: auto;
+    min-height: 54px;
+}
+
+/* 전략 · 지표: 세 칸이 안 들어가면 코드를 아래 줄로, 더 좁으면 한 열 (목록 → 설정 → 코드) */
+@container cf (max-width: 1080px) {
+    .cf-ind {
+        flex: none;
+        grid-template: "list side" 320px "code code" 480px / minmax(0, 1fr) minmax(0, 1fr);
+        max-height: none;
+    }
+}
+
+@container cf (max-width: 600px) {
+    .cf-ind {
+        grid-template: "list" 280px "side" auto "code" 440px / minmax(0, 1fr);
+    }
+}
+
+/* 코드 탭: 좁으면 고른 파일만 이름까지 (다른 파일은 헤더 · 소스 글자만) */
+@container cfcard (max-width: 410px) {
+    .cf-tabs > button:not(.on) > .cf-tab-f {
+        display: none;
+    }
+}
