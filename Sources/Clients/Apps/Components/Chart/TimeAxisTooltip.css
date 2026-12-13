@@ -1,13 +1,6 @@
+/* 모양은 앱 공용 축 값 표시(.bb-axis-tip)를 따름 */
 .time-axis-tooltip {
     position: absolute;
     z-index: 1200;
     display: none;
-    padding: 2px 7px 3px;
-    border: 1px solid rgb(255 215 0 / 40%);
-    border-radius: 3px;
-    background-color: rgb(28 28 36 / 95%);
-    color: #fff;
-    font-size: 14px;
-    white-space: nowrap;
-    pointer-events: none;
 }

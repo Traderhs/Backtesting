@@ -1,58 +1,82 @@
-.time-slider {
+/* 타임슬라이더: 시간 축 바로 위 얇은 레일. 전체 기간 · 받아 온 구간 · 보이는 구간 */
+.ts-rail {
     position: absolute;
-    bottom: 25px;
+    bottom: 26px;
     z-index: 1100;
-    width: 100%;
-    background: transparent;
-    accent-color: transparent;
-    appearance: none;
-}
-
-.time-slider::-webkit-slider-thumb {
-    width: 120px;
-    height: 10px;
-    border: 2px solid #ccc;
-    border-radius: 3px;
-    background: #fff;
-    box-shadow: 0 2px 4px rgb(0 0 0 / 40%);
+    height: 14px;
     cursor: pointer;
-    appearance: none;
+    outline: none;
+    touch-action: none;
 }
 
-.time-slider::-moz-range-thumb {
-    width: 120px;
-    height: 10px;
-    border: 2px solid #ccc;
-    border-radius: 3px;
-    background: #fff;
-    box-shadow: 0 2px 4px rgb(0 0 0 / 40%);
-    cursor: pointer;
-}
-
-.time-slider::-ms-thumb {
-    width: 120px;
-    height: 10px;
-    border: 2px solid #ccc;
-    border-radius: 3px;
-    background: #fff;
-    box-shadow: 0 2px 4px rgb(0 0 0 / 40%);
-    cursor: pointer;
-}
-
-.slider-date {
+.ts-track {
     position: absolute;
-    bottom: 40px;
+    top: 50%;
+    right: 0;
+    left: 0;
+    height: 3px;
+    border-radius: 2px;
+    background: rgb(255 255 255 / 6%);
+    transform: translateY(-50%);
+    transition: height var(--bb-fast) var(--bb-ease);
+}
+
+/* 지금 메모리에 있는 구간 (즉시 이동 가능) */
+.ts-band {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: inherit;
+    background: rgb(255 255 255 / 13%);
+}
+
+/* 화면에 보이는 구간 */
+.ts-thumb {
+    position: absolute;
+    top: 50%;
+    height: 5px;
+    border-radius: 3px;
+    background: rgb(233 184 78 / 60%);
+    transform: translateY(-50%);
+    transition: height var(--bb-fast) var(--bb-ease), background-color var(--bb-fast) var(--bb-ease);
+    pointer-events: none;
+}
+
+.ts-rail:hover .ts-track,
+.ts-rail.is-dragging .ts-track {
+    height: 5px;
+}
+
+.ts-rail:hover .ts-thumb {
+    height: 7px;
+    background: rgb(233 184 78 / 85%);
+}
+
+.ts-rail.is-dragging .ts-thumb {
+    height: 7px;
+    background: var(--bb-gold);
+}
+
+.ts-rail:focus-visible .ts-thumb {
+    box-shadow: 0 0 0 2px var(--bb-focus);
+}
+
+/* 날짜 말풍선: 앱 공용 축 값 표시(.bb-axis-tip) 모양. 끄는 중엔 손잡이, 올려 둔 상태에선 포인터 위치 */
+.ts-bubble {
+    position: absolute;
+    bottom: 44px;
     left: 0;
     z-index: 1101;
-    display: none;
-    padding: 2px 7px 3px;
-    border: 1px solid rgb(255 215 0 / 40%);
-    border-radius: 3px;
-    background-color: rgb(28 28 36 / 95%);
-    color: #fff;
-    font-family: inherit;
-    font-size: 14px;
-    white-space: nowrap;
-    transform: translateX(-50%);
-    pointer-events: none;
+    color: var(--bb-t2);
+}
+
+.ts-bubble.is-active {
+    color: var(--bb-t1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ts-track,
+    .ts-thumb {
+        transition: none;
+    }
 }

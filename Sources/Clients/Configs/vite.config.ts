@@ -37,9 +37,15 @@ export default defineConfig({
         include: ['react', 'react-dom'],
     },
     resolve: {
-        alias: {
-            '@': path.resolve(__dirname, '..', 'Apps'),
-        }
+        alias: [
+            {find: '@', replacement: path.resolve(__dirname, '..', 'Apps')},
+            // 차트 라이브러리는 개발 모드에서도 배포 빌드 사용: 개발 빌드는 setData 때 봉마다 검사 문구를 만들어
+            //   3만 봉 이어 붙이기에 수십 ms가 더 듦 (동작은 같고 검사만 빠짐)
+            {
+                find: /^lightweight-charts$/,
+                replacement: path.resolve(__dirname, '..', 'node_modules', 'lightweight-charts', 'dist', 'lightweight-charts.production.mjs')
+            },
+        ]
     },
     server: {
         proxy: {

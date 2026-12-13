@@ -1,0 +1,32 @@
+/* 거래 툴팁: 앱 공통 차트 값 툴팁(.bb-ctip) + 두 열 */
+.tm-tip {
+    z-index: 1300;
+}
+
+.tm-cols {
+    display: flex;
+    gap: 16px;
+}
+
+.tm-cols > .bb-ctip-b {
+    min-width: 200px;
+}
+
+.tm-col-sep {
+    flex: none;
+    width: 1px;
+    margin-top: 8px;
+    background: var(--bb-line);
+}
+
+.tm-dir {
+    font-weight: 500;
+}
+
+.bb-ctip-h > .tm-dir.up {
+    color: var(--bb-up);
+}
+
+.bb-ctip-h > .tm-dir.dn {
+    color: var(--bb-dn);
+}

@@ -1,7 +1,18 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {IChartApi, ISeriesApi, SeriesType, Time} from 'lightweight-charts';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {IChartApi, ISeriesApi, Logical, SeriesType, Time} from 'lightweight-charts';
 import {CandleData} from './CandleStickRenderer';
-import {useTradeFilter} from '@/Components/TradeFilter';
+import {useTradeData} from '@/Components/TradeFilter';
+import {placeChartTip} from '@/Components/Common/Tooltip';
+import './TradeMarkers.css';
+
+// 마커 · 연결선 색 (앱 공통 상승 · 하락 토큰)
+const C_UP = "#2fcb8c";
+const C_DN = "#f5506a";
+
+// 툴팁에서 구분선을 긋는 항목 (이 항목 뒤)
+const TIP_DIVIDER_KEYS = new Set(["청산 이름", "보유 시간", "레버리지", "진입 수량", "청산 수량", "강제 청산 가격", "펀딩비 수령", "강제 청산 수수료", "순손익", "전체 순손익률", "최고 자금", "최고 드로우다운", "누적 손익률"]);
+const TIP_SIGNED_KEYS = new Set(["손익", "순손익", "개별 순손익률", "전체 순손익률", "누적 손익", "누적 손익률", "펀딩비 수령", "펀딩비 지불", "펀딩비"]);
+const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
 // TradeList 에서 가져온 포맷팅 정보
 const dollarFields = [
@@ -93,11 +104,16 @@ interface TradeMarkersProps {
     symbol: string; // 현재 보고 있는 심볼 추가
     chart: IChartApi | null;
     mainSeries: ISeriesApi<SeriesType> | undefined;
-    candleStickData: CandleData[]; // 현재 로드된 전체 캔들 데이터
+    candleDataRef: React.RefObject<CandleData[]>; // 현재 로드된 전체 캔들 데이터 (참조)
+    candleVersion: number;
     containerRef: React.RefObject<HTMLDivElement | null>; // 차트 컨테이너 ref
     pricePrecision: number;
     config?: any;
     candleInterval: number;
+    // 차트가 데이터를 바꾼 뒤 화면 위치 보정을 아직 그리지 않은 동안 (그 사이엔 위치가 잠깐 어긋나 있어 다시 그리지 않음)
+    viewSettlingRef?: { current: { until: number } | null };
+    // 시각 → 차트 봉 번호 (차트에 올린 창 밖이어도 창과 무관하게 같은 자리). 거래 선 끝점에 씀
+    timeToLogical?: (time: number) => number | null;
 }
 
 // 심볼별 수량 precision 정보를 가져오는 함수
@@ -112,6 +128,16 @@ function getSymbolQtyPrecision(config: any, symbol: string): number {
     }
 
     return symbolInfo["거래소 정보"]["수량 소수점 정밀도"] || 0;
+}
+
+// 거래 선 (미리 해석한 시각 · 가격 · 손익)
+interface TradeLine {
+    trade: any;
+    entryTime: number;
+    exitTime: number;
+    entryPrice: number;
+    exitPrice: number;
+    netProfitLoss: number;
 }
 
 // 마커 아이템 인터페이스 추가
@@ -223,16 +249,20 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                                                        symbol,
                                                        chart,
                                                        mainSeries,
-                                                       candleStickData,
+                                                       candleDataRef,
+                                                       candleVersion,
                                                        containerRef,
                                                        pricePrecision,
                                                        config,
-                                                       candleInterval
+                                                       candleInterval,
+                                                       viewSettlingRef,
+                                                       timeToLogical
                                                    }) => {
+    const candleStickData = candleDataRef.current || [];
     const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
     const frameIdRef = useRef<number | null>(null);
     const renderedTradeNumbers = useRef<Set<number>>(new Set());
-    const {filteredTrades, loading} = useTradeFilter();
+    const {filteredTrades, loading} = useTradeData();
     const tradeLinesRef = useRef<Array<{ trade: any; x1: number; y1: number; x2: number; y2: number }>>([]); // 그려진 라인 정보 저장
 
     // 마커 렌더링 최적화를 위한 추가 ref
@@ -247,9 +277,6 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
     // 툴팁 참조 추가
     const tooltipRef = useRef<HTMLDivElement>(null);
 
-    // 툴팁 최종 위치 상태 추가
-    const [tooltipPosition, setTooltipPosition] = useState<{ top: number; left: number } | null>(null);
-
     // 미리 가공된 데이터를 캐싱하기 위한 ref 타입 정의 수정
     const processedDataRef = useRef<{
         candles: Map<number, CandleData>;
@@ -258,6 +285,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
         exitMarkers: Array<{ time: number, trade: any }>;
         filteredTrades: any[]; // 필터링된 거래 목록 추가
         initialBalance: number | null; // 초기 자금 추가
+        lines: TradeLine[]; // 거래 선 (시각 · 가격 · 손익을 미리 해석)
     }>({
         candles: new Map(),
         candleArray: [],
@@ -265,6 +293,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
         exitMarkers: [],
         filteredTrades: [], // 초기값 추가
         initialBalance: null, // 초기 자금 초기값 추가
+        lines: [],
     });
 
     // 컨테이너 크기를 state로 관리해서 불필요한 리사이즈 방지
@@ -281,6 +310,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                 exitMarkers: [],
                 filteredTrades: [], // 초기화
                 initialBalance: null, // 초기화
+                lines: [],
             };
             return;
         }
@@ -310,7 +340,8 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             initialBalance = Number(String(tradesForCurrentSymbol[0]["현재 자금"]).replace(/,/g, ''));
         }
 
-        // 필터링된 거래 목록에서 마커 정보 추출
+        // 필터링된 거래 목록에서 마커 정보 추출 (거래 선도 여기서 한 번만 해석)
+        const lines: TradeLine[] = [];
         for (let i = 0; i < tradesForCurrentSymbol.length; i++) {
             const trade = tradesForCurrentSymbol[i];
             const entryTimeStr = String(trade["진입 시각"]);
@@ -319,6 +350,16 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             const exitTimestamp = parseTimeStringToUTCSec(exitTimeStr);
             if (entryTimestamp) entryMarkers.push({time: entryTimestamp, trade});
             if (exitTimestamp) exitMarkers.push({time: exitTimestamp, trade});
+            if (entryTimestamp && exitTimestamp) {
+                lines.push({
+                    trade,
+                    entryTime: entryTimestamp,
+                    exitTime: exitTimestamp,
+                    entryPrice: parseFloat(String(trade["진입 가격"])),
+                    exitPrice: parseFloat(String(trade["청산 가격"])),
+                    netProfitLoss: parseFloat(String(trade["순손익"]).replace(/,/g, ''))
+                });
+            }
         }
 
         // 처리된 데이터 저장 (필터링된 거래 목록 포함)
@@ -329,9 +370,10 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             exitMarkers,
             filteredTrades: tradesForCurrentSymbol, // 저장!
             initialBalance,
+            lines,
         };
 
-    }, [chart, mainSeries, candleStickData, filteredTrades, symbol, loading]);
+    }, [chart, mainSeries, candleVersion, filteredTrades, symbol, loading]);
 
     // 컨테이너 크기 변경 감지 및 캔버스 크기 조정 최적화
     useEffect(() => {
@@ -537,8 +579,8 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
         ctx.save();
 
         // 클리핑 영역 계산
-        let clipX = 0;
-        let clipY = 0;
+        const clipX = 0;
+        const clipY = 0;
         let clipWidth = canvas.width;
         let clipHeight = canvas.height;
 
@@ -566,7 +608,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             console.error("클리핑 영역 설정 오류:", e);
         }
 
-        const {entryMarkers, exitMarkers, filteredTrades: tradesForLines} = processedDataRef.current;
+        const {entryMarkers, exitMarkers, lines: tradeLines} = processedDataRef.current;
 
         // 마커 캐시 초기화 - 로직이 변경되었으니 항상 초기화
         clearMarkerCache();
@@ -636,7 +678,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
 
             // 마커가 클립 영역 내에 있고 아직 그려지지 않았으면 렌더링 목록에 추가
             if (isInClipArea(markerPosition.x, markerPosition.y) && !renderedTradeNumbers.current.has(tradeNumber)) {
-                const color = markerPosition.entryDirection === "매수" ? "#388e3c" : "#d32f2f";
+                const color = markerPosition.entryDirection === "매수" ? C_UP : C_DN;
                 triangleMarkersToRender.push({x: markerPosition.x, y: markerPosition.y, color, isEntry: true});
                 renderedTradeNumbers.current.add(tradeNumber);
             }
@@ -677,7 +719,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                 groupedExitMarkers.get(key)?.push({trade, candle: nearestCandle});
             }
             if (isInClipArea(markerPosition.x, markerPosition.y)) {
-                const color = markerPosition.entryDirection === "매수" ? "#d32f2f" : "#388e3c";
+                const color = markerPosition.entryDirection === "매수" ? C_DN : C_UP;
                 triangleMarkersToRender.push({x: markerPosition.x, y: markerPosition.y, color, isEntry: false});
             }
         }
@@ -753,15 +795,15 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                 }
                 // 텍스트 그리기
                 if (isInClipArea(textInfo.x, finalY)) {
-                    ctx.font = '12px "Inter", "Pretendard", sans-serif';
+                    ctx.font = '500 11px Geist, Pretendard, "Noto Sans KR", sans-serif';
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
-                    ctx.fillStyle = '#000000';
+                    ctx.fillStyle = 'rgba(7, 7, 8, 0.9)';
                     ctx.fillText(textInfo.text, textInfo.x - 1, finalY - 1);
                     ctx.fillText(textInfo.text, textInfo.x + 1, finalY - 1);
                     ctx.fillText(textInfo.text, textInfo.x - 1, finalY + 1);
                     ctx.fillText(textInfo.text, textInfo.x + 1, finalY + 1);
-                    ctx.fillStyle = '#ffffff';
+                    ctx.fillStyle = '#c6c6cd';
                     ctx.fillText(textInfo.text, textInfo.x, finalY);
                 }
             });
@@ -778,23 +820,34 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             const profitLines: { x1: number, y1: number, x2: number, y2: number }[] = [];
             const lossLines: { x1: number, y1: number, x2: number, y2: number }[] = [];
 
-            for (let i = 0; i < tradesForLines.length; i++) {
-                const trade = tradesForLines[i];
+            // 선 끝점 x: 차트가 주는 봉 번호로 (창 밖 시각이어도 창을 옮길 때마다 바뀌지 않는 같은 자리)
+            //   봉 번호를 못 얻으면 예전처럼 창 안 가장 가까운 봉
+            const lineX = (time: number): number | null => {
+                const logical = timeToLogical?.(time);
+                if (logical !== null && logical !== undefined) {
+                    return timeScale.logicalToCoordinate(logical as Logical);
+                }
+
+                const candle = findNearestCandleUsingLightweightAPI(time);
+                return candle ? timeScale.timeToCoordinate(candle.time as Time) : null;
+            };
+
+            for (let i = 0; i < tradeLines.length; i++) {
+                const line = tradeLines[i];
+                const trade = line.trade;
                 const tradeNumber = Number(trade["거래 번호"]);
 
                 // 캐시 확인
                 let lineInfo = cachedTradeLines.get(tradeNumber);
 
                 if (!lineInfo || rangeChanged) {
-                    const entryTimeStr = String(trade["진입 시각"]);
-                    const exitTimeStr = String(trade["청산 시각"]);
-                    const entryPrice = parseFloat(String(trade["진입 가격"]));
-                    const exitPrice = parseFloat(String(trade["청산 가격"]));
-                    const netProfitLoss = parseFloat(String(trade["순손익"]).replace(/,/g, ''));
-                    const entryTimestamp = parseTimeStringToUTCSec(entryTimeStr);
-                    const exitTimestamp = parseTimeStringToUTCSec(exitTimeStr);
-
-                    if (!entryTimestamp || !exitTimestamp) continue;
+                    const {
+                        entryTime: entryTimestamp,
+                        exitTime: exitTimestamp,
+                        entryPrice,
+                        exitPrice,
+                        netProfitLoss
+                    } = line;
 
                     // 시간 필터링: 시간 범위를 벗어나면 건너뛰기
                     if ((entryTimestamp < visibleStartTime && exitTimestamp < visibleStartTime) ||
@@ -802,14 +855,9 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                         continue;
                     }
 
-                    const entryCandle = findNearestCandleUsingLightweightAPI(entryTimestamp);
-                    const exitCandle = findNearestCandleUsingLightweightAPI(exitTimestamp);
-
-                    if (!entryCandle || !exitCandle) continue;
-
-                    const entryX = timeScale.timeToCoordinate(entryCandle.time as Time);
+                    const entryX = lineX(entryTimestamp);
                     const entryY = mainSeries.priceToCoordinate(entryPrice);
-                    const exitX = timeScale.timeToCoordinate(exitCandle.time as Time);
+                    const exitX = lineX(exitTimestamp);
                     const exitY = mainSeries.priceToCoordinate(exitPrice);
 
                     if (entryX === null || entryY === null || exitX === null || exitY === null) continue;
@@ -840,7 +888,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
 
             // 수익 라인 한번에 그리기
             if (profitLines.length > 0) {
-                ctx.strokeStyle = "#388e3c";
+                ctx.strokeStyle = C_UP;
                 ctx.beginPath();
                 for (const line of profitLines) {
                     ctx.moveTo(line.x1, line.y1);
@@ -851,7 +899,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
 
             // 손실 라인 한번에 그리기
             if (lossLines.length > 0) {
-                ctx.strokeStyle = "#d32f2f";
+                ctx.strokeStyle = C_DN;
                 ctx.beginPath();
                 for (const line of lossLines) {
                     ctx.moveTo(line.x1, line.y1);
@@ -871,7 +919,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
 
         // 클리핑 컨텍스트 복원
         ctx.restore();
-    }, [chart, mainSeries, findNearestCandleUsingLightweightAPI, containerRef]);
+    }, [chart, mainSeries, findNearestCandleUsingLightweightAPI, containerRef, timeToLogical]);
 
     // 차트 이벤트 구독 및 애니메이션 루프 최적화
     useEffect(() => {
@@ -880,10 +928,50 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
         // 초기 렌더링
         canvasNeedsUpdateRef.current = true;
 
-        // 애니메이션 루프 복원 - 항상 렌더링하도록 수정
+        // 매 프레임 확인하되, 화면이 바뀐 경우에만 다시 그림
+        //   (차트 크기의 캔버스를 매 프레임 다시 그리면 마커가 많은 구간에서 래스터 비용으로 끄는 중 끊김)
+        //   그림이 달라지는 입력: 보이는 구간 · 가격 축 범위 · 페인 높이 · 축 너비 · 캔버스 크기 · 표시 여부 · 마커 데이터
+        let lastSignature = '';
+        const signature = (): string => {
+            try {
+                const lr = chart.timeScale().getVisibleLogicalRange();
+                const pr = mainSeries?.priceScale().getVisibleRange();
+                const canvas = overlayCanvasRef.current;
+                const panes = chart.panes();
+
+                return [
+                    lr?.from, lr?.to, pr?.from, pr?.to,
+                    panes.length > 0 ? panes[0].getHeight() : 0,
+                    chart.priceScale('right').width(),
+                    canvas?.clientWidth, canvas?.clientHeight,
+                    containerRef.current?.offsetParent ? 1 : 0
+                ].join('|');
+            } catch {
+                return String(Math.random()); // 차트 정리 중: 그리는 쪽에서 처리
+            }
+        };
+        let lastProcessed: unknown = null;
+
         const renderLoop = () => {
-            // 항상 그리도록 변경 (조건부 렌더링 제거)
-            drawMarkers();
+            // 차트 화면 위치 보정이 다음 그리기에 적용될 때까지는 직전 그림 유지 (어긋난 위치로 한 프레임 그리지 않게)
+            const settling = viewSettlingRef?.current;
+            if (settling && performance.now() < settling.until) {
+                frameIdRef.current = requestAnimationFrame(renderLoop);
+                return;
+            }
+
+            const sig = signature();
+            const processed = processedDataRef.current;
+            if (canvasNeedsUpdateRef.current || sig !== lastSignature || processed !== lastProcessed) {
+                canvasNeedsUpdateRef.current = true;
+                drawMarkers();
+
+                // 실제로 그렸을 때만 기억 (로딩 중 · 숨김으로 건너뛰었으면 다음 프레임에 다시 시도)
+                if (!canvasNeedsUpdateRef.current) {
+                    lastSignature = sig;
+                    lastProcessed = processed;
+                }
+            }
             frameIdRef.current = requestAnimationFrame(renderLoop);
         };
 
@@ -904,7 +992,8 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
         const handleResize = () => {
             canvasNeedsUpdateRef.current = true;
         };
-        window.addEventListener('resize', throttle(handleResize, 100)); // 200ms → 100ms
+        const onResize = throttle(handleResize, 100); // 200ms → 100ms
+        window.addEventListener('resize', onResize);
 
         return () => {
             // 이벤트 구독 해제
@@ -912,7 +1001,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                 chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleTimeScaleChange);
             }
 
-            window.removeEventListener('resize', handleResize);
+            window.removeEventListener('resize', onResize);
 
             // 애니메이션 프레임 정리
             if (frameIdRef.current !== null) {
@@ -931,121 +1020,113 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
             }
         };
-    }, [symbol, chart, mainSeries, filteredTrades, loading, candleStickData, drawMarkers]);
+    }, [symbol, chart, mainSeries, filteredTrades, loading, candleVersion, drawMarkers]);
 
-    // 마우스 이동 이벤트 핸들러 최적화
-    const handleMouseMove = useCallback(throttle((event: MouseEvent) => {
-        if (!overlayCanvasRef.current || tradeLinesRef.current.length === 0 || !containerRef.current) {
-            if (hoveredTrade) setHoveredTrade(null);
+    // 툴팁 위치: 같은 거래 위에서 움직일 때는 React 렌더 없이 DOM만 바로 옮김 (매번 다시 그리면 한 프레임씩 늦게 따라와 떨림)
+    const hoverPosRef = useRef<{ x: number; y: number }>({x: 0, y: 0});
+    const hoveredTradeRef = useRef<any>(null);
+    const placeTooltip = useCallback(() => {
+        const el = tooltipRef.current;
+        const container = containerRef.current;
+        if (!el || !container || !chart) {
             return;
         }
+        const {x, y} = hoverPosRef.current;
+        // 앱 공통 차트 값 툴팁 규칙: 커서 오른쪽 아래 16px, 넘치면 왼쪽 · 위로 (오른쪽 가격 축 앞까지)
+        const priceScaleRightWidth = chart.priceScale('right').width() ?? 0;
+        placeChartTip(el, x, y, {
+            l: 4,
+            t: 4,
+            r: container.clientWidth - priceScaleRightWidth - 4,
+            b: container.clientHeight - 4
+        });
+        el.style.visibility = 'visible';
+    }, [chart, containerRef]);
 
-        const canvas = overlayCanvasRef.current;
-        const rect = canvas.getBoundingClientRect(); // 캔버스 기준 좌표
-        const mouseX = event.clientX - rect.left;
-        const mouseY = event.clientY - rect.top;
-        const point = {x: mouseX, y: mouseY};
-
-        let closestLine = null;
-        let minDistSq = 10 * 10;
-
-        // 성능 최적화: 최대 검사할 라인 수 제한 (화면에 보이는 선이 너무 많을 경우 처리 시간이 길어짐)
-        const maxLinesToCheck = Math.min(tradeLinesRef.current.length, 100);
-
-        for (let i = 0; i < maxLinesToCheck; i++) {
-            const line = tradeLinesRef.current[i];
-            const v = {x: line.x1, y: line.y1};
-            const w = {x: line.x2, y: line.y2};
-            const distSq = distToSegmentSquared(point, v, w);
-
-            if (distSq < minDistSq) {
-                minDistSq = distSq;
-                closestLine = line;
-            }
-        }
-
-        if (closestLine) {
-            // 마우스 위치(캔버스 기준)를 함께 저장
-            setHoveredTrade({trade: closestLine.trade, x: mouseX, y: mouseY});
-        } else {
-            if (hoveredTrade) {
-                setHoveredTrade(null);
-            }
-        }
-    }, 50), [hoveredTrade, containerRef]); // 스로틀링 간격 50ms로 변경
-
-    // 마우스 리브 이벤트 핸들러
-    const handleMouseLeave = useCallback(() => {
-        setHoveredTrade(null);
-    }, []);
-
-    // 이벤트 리스너 등록 및 해제
+    // 마우스 이동: 가장 가까운 거래 선 찾기 (거래가 바뀔 때만 상태 변경)
     useEffect(() => {
         const container = containerRef.current;
-        if (container) {
-            container.addEventListener('mousemove', handleMouseMove);
-            container.addEventListener('mouseleave', handleMouseLeave);
+        if (!container) {
+            return;
         }
+        let frame = 0;
+        let lastEvent: MouseEvent | null = null;
 
-        return () => {
-            if (container) {
-                container.removeEventListener('mousemove', handleMouseMove);
-                container.removeEventListener('mouseleave', handleMouseLeave);
+        const setHover = (trade: any) => {
+            if (hoveredTradeRef.current === trade) {
+                return;
             }
+            hoveredTradeRef.current = trade;
+            setHoveredTrade(trade ? {trade, x: hoverPosRef.current.x, y: hoverPosRef.current.y} : null);
         };
-    }, [containerRef, handleMouseMove, handleMouseLeave]); // 핸들러 함수 자체를 의존성으로
 
-    // === 툴팁 위치 계산 로직 추가 ===
-    useEffect(() => {
-        if (hoveredTrade && tooltipRef.current && containerRef.current && chart) {
-            const tooltipElement = tooltipRef.current;
-            const containerElement = containerRef.current;
-
-            const tooltipHeight = tooltipElement.offsetHeight;
-            const tooltipWidth = tooltipElement.offsetWidth;
-            const containerRect = containerElement.getBoundingClientRect();
-            const containerHeight = containerRect.height;
-            const containerWidth = containerRect.width;
-
-            const {x: mouseX, y: mouseY} = hoveredTrade; // 캔버스 기준 마우스 좌표
-
-            const horizontalOffset = 50; // 좌우 간격
-            const verticalOffset = 25; // 수직 간격
-
-            let top = mouseY + verticalOffset;
-            let left = mouseX + horizontalOffset; // 기본: 마우스 오른쪽
-
-            // 2. 오른쪽 경계 체크: 오른쪽 Y축(priceScale)의 왼쪽을 경계로 설정
-            const priceScaleRightWidth = chart.priceScale('right').width() ?? 0;
-            const effectiveRightBoundary = containerWidth - priceScaleRightWidth;
-
-            // 오른쪽으로 넘어가면 마우스 왼쪽으로 툴팁 위치 변경
-            if (left + tooltipWidth > effectiveRightBoundary) {
-                left = mouseX - horizontalOffset - tooltipWidth;
+        const update = () => {
+            frame = 0;
+            const event = lastEvent;
+            const canvas = overlayCanvasRef.current;
+            if (!event || !canvas || tradeLinesRef.current.length === 0) {
+                setHover(null);
+                return;
             }
+            const rect = canvas.getBoundingClientRect(); // 캔버스 기준 좌표
+            const point = {x: event.clientX - rect.left, y: event.clientY - rect.top};
 
-            // 왼쪽 클리핑 확인 (왼쪽으로 옮겼을 때 너무 좌측으로 가지 않도록)
-            // EquityCurve.tsx의 priceAxisLabel 처럼 왼쪽 price scale 너비를 고려할 수도 있지만,
-            // 여기서는 일단 화면 왼쪽 가장자리를 기준으로 최소 여백(5px)만 확보
-            if (left < 5) {
-                left = 5;
-                // 만약 왼쪽으로 붙였음에도 오른쪽 경계를 넘는다면 (툴팁이 매우 넓고 오른쪽 Y축 공간이 좁을 때)
-                // 이 경우 툴팁이 잘릴 수 있음. 추가적인 복잡한 로직이 필요할 수 있으나 일단 현재 상태 유지.
-            }
-
-            // 아래쪽 클리핑 확인
-            if (top + tooltipHeight > containerHeight) {
-                top = mouseY - verticalOffset - tooltipHeight;
-                if (top < 0) {
-                    top = 5;
+            let closestLine = null;
+            let minDistSq = 10 * 10;
+            const lines = tradeLinesRef.current;
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                const distSq = distToSegmentSquared(point, {x: line.x1, y: line.y1}, {x: line.x2, y: line.y2});
+                if (distSq < minDistSq) {
+                    minDistSq = distSq;
+                    closestLine = line;
                 }
             }
 
-            setTooltipPosition({top, left});
-        } else {
-            setTooltipPosition(null);
+            hoverPosRef.current = point;
+            if (closestLine) {
+                if (hoveredTradeRef.current === closestLine.trade) {
+                    placeTooltip();
+                } else {
+                    setHover(closestLine.trade);
+                }
+            } else {
+                setHover(null);
+            }
+        };
+
+        const handleMouseMove = (event: MouseEvent) => {
+            lastEvent = event;
+            if (!frame) {
+                frame = requestAnimationFrame(update);
+            }
+        };
+        const handleMouseLeave = () => {
+            lastEvent = null;
+            if (frame) {
+                cancelAnimationFrame(frame);
+                frame = 0;
+            }
+            setHover(null);
+        };
+
+        container.addEventListener('mousemove', handleMouseMove);
+        container.addEventListener('mouseleave', handleMouseLeave);
+        return () => {
+            container.removeEventListener('mousemove', handleMouseMove);
+            container.removeEventListener('mouseleave', handleMouseLeave);
+            if (frame) {
+                cancelAnimationFrame(frame);
+            }
+        };
+    }, [containerRef, placeTooltip]);
+
+    // 거래가 바뀌면 그리기 전에(같은 프레임) 크기를 재서 위치 잡음
+    useLayoutEffect(() => {
+        if (hoveredTrade) {
+            placeTooltip();
         }
-    }, [hoveredTrade, containerRef, chart]); // chart 의존성 추가
+    }, [hoveredTrade, placeTooltip]);
 
     // 컴포넌트 정의 시 초기화 코드 추가
     useEffect(() => {
@@ -1086,234 +1167,75 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                     zIndex: 100
                 }}
             />
-            {/* 툴팁 렌더링 (이제 ref 와 계산된 position 사용) */}
-            {hoveredTrade && (
-                <div
-                    ref={tooltipRef} // ref 연결
-                    style={{
-                        position: 'absolute',
-                        // 계산된 위치 적용
-                        top: tooltipPosition ? `${tooltipPosition.top}px` : '-9999px', // 안보이는 곳에 먼저 렌더링
-                        left: tooltipPosition ? `${tooltipPosition.left}px` : '-9999px',
-                        // visibility 속성 대신 opacity로 제어
-                        padding: '10px 15px 5px 15px', // EquityCurve 스타일
-                        boxSizing: 'border-box', // EquityCurve 스타일
-                        fontSize: '12.5px', // EquityCurve 스타일
-                        color: '#eee', // EquityCurve 스타일
-                        background: 'rgba(28, 28, 36, 0.95)', // EquityCurve 스타일
-                        borderRadius: '6px', // EquityCurve 스타일
-                        border: '1px solid rgba(255, 215, 0, 0.4)', // EquityCurve 스타일
-                        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.6)', // EquityCurve 스타일
-                        pointerEvents: 'none',
-                        zIndex: 1300,
-                        fontFamily: "'Inter', 'Pretendard', sans-serif", // EquityCurve 스타일
-                        lineHeight: '1.6', // EquityCurve 스타일
-                        whiteSpace: 'nowrap', // EquityCurve 스타일
-                        overflow: 'visible', // 내용에 맞춰 늘어나도록
-                        textOverflow: 'clip', // 잘리지 않도록
-                        opacity: tooltipPosition ? 1 : 0, // 애니메이션을 위한 opacity 추가
-                        transform: tooltipPosition ? 'translateY(0) scale(1)' : 'translateY(6px) scale(0.98)', // 더 자연스러운 애니메이션을 위한 transform 추가
-                        transition: 'opacity 0.3s ease, transform 0.3s ease',
-                    }}
-                >
-                    <strong style={{
-                        // EquityCurve 스타일과 유사하게, 하지만 내용에 맞게 조정
-                        color: '#ffffff',
-                        fontSize: '15px',
-                        fontWeight: '600',
-                        marginBottom: '4px',
-                        display: 'block',
-                        borderBottom: '1px solid rgba(255, 215, 0, 0.3)', // EquityCurve 스타일
-                        paddingBottom: '5px' // EquityCurve 스타일
-                    }}>
-                        거래 번호 #{Number(hoveredTrade.trade["거래 번호"]).toLocaleString('en-US')}
-                    </strong>
-                    {/* 툴팁 내용을 2열로 배치 */}
-                    <div style={{margin: '8px 0 0 0', display: 'flex', gap: '15px', width: 'max-content'}}>
-                        {(() => {
-                            const entries = Object.entries(hoveredTrade.trade)
-                                .filter(([key]) =>
-                                    key !== "거래 번호" &&
-                                    key !== "심볼 이름" &&
-                                    key !== "진입 방향"
-                                );
+            {/* 거래 툴팁: 앱 공통 차트 값 툴팁(.bb-ctip) — 머리(거래 번호 · 방향) → 두 열의 이름 · 값 */}
+            {hoveredTrade && (() => {
+                const trade = hoveredTrade.trade;
+                const direction = String(trade["진입 방향"] ?? "");
+                const entries = Object.entries(trade).filter(([key]) =>
+                    key !== "거래 번호" && key !== "심볼 이름" && key !== "진입 방향");
+                const mid = Math.ceil(entries.length / 2);
 
-                            const midPoint = Math.ceil(entries.length / 2);
-                            const leftEntries = entries.slice(0, midPoint);
-                            const rightEntries = entries.slice(midPoint);
+                const toneOf = (key: string, value: any): string => {
+                    const n = typeof value === 'number' ? value : parseFloat(String(value).replace(/,/g, ''));
+                    if (isNaN(n)) {
+                        return '';
+                    }
+                    if (TIP_SIGNED_KEYS.has(key)) {
+                        return n === 0 ? '' : (n > 0 ? 'up' : 'dn');
+                    }
+                    if (key === "현재 자금") {
+                        const initialBalance = processedDataRef.current.initialBalance;
+                        return initialBalance === null ? '' : (n >= initialBalance ? 'up' : 'dn');
+                    }
+                    if (key === "최고 자금") {
+                        return 'up';
+                    }
+                    if (key === "드로우다운" || key === "최고 드로우다운") {
+                        return n === 0 ? 'up' : 'dn';
+                    }
+                    return '';
+                };
 
-                            return (
-                                <>
-                                    {/* 왼쪽 열 */}
-                                    <div style={{flex: '1 1 auto', minWidth: '200px', maxWidth: 'none'}}>
-                                        {leftEntries.map(([key, value]) => {
-                                            const dividerKeys = new Set(["청산 이름", "보유 시간", "레버리지", "진입 수량", "청산 수량", "강제 청산 가격", "펀딩비 수령", "강제 청산 수수료", "순손익", "전체 순손익률", "최고 자금", "최고 드로우다운", "누적 손익률"]);
-                                            const shouldAddDivider = dividerKeys.has(key);
+                const renderColumn = (list: [string, any][]) => list.map(([key, value]) => {
+                    let displayValue = formatValue(value as string | number, key, pricePrecision, config, symbol);
+                    if ((key === "진입 시각" || key === "청산 시각") && typeof value === 'string' && value !== '-') {
+                        const date = new Date(value);
+                        if (!isNaN(date.getTime())) {
+                            displayValue = `${value} (${DAYS[date.getDay()]})`;
+                        }
+                    }
 
-                                            let valueColor = '#ffffff'; // 기본 흰색
-                                            const numValue = typeof value === 'number' ? value : parseFloat(String(value).replace(/,/g, ''));
+                    return (
+                        <React.Fragment key={key}>
+                            <div className="bb-ctip-r">
+                                <span>{key}</span>
+                                <strong className={toneOf(key, value)}>{displayValue}</strong>
+                            </div>
+                            {TIP_DIVIDER_KEYS.has(key) && <div className="bb-ctip-sep"/>}
+                        </React.Fragment>
+                    );
+                });
 
-                                            if (!isNaN(numValue)) {
-                                                if (["손익", "순손익", "개별 순손익률", "전체 순손익률", "누적 손익", "누적 손익률", "펀딩비 수령", "펀딩비 지불", "펀딩비"].includes(key)) {
-                                                    // 0이면 흰색, 양수면 초록, 음수면 빨강
-                                                    valueColor = numValue === 0 ? '#ffffff' : (numValue > 0 ? '#4caf50' : '#f23645');
-                                                } else if (key === "현재 자금") {
-                                                    const initialBalance = processedDataRef.current.initialBalance;
-                                                    if (initialBalance !== null) {
-                                                        valueColor = numValue >= initialBalance ? '#4caf50' : '#f23645';
-                                                    }
-                                                } else if (key === "최고 자금") {
-                                                    valueColor = '#008000';
-                                                } else if (key === "드로우다운") {
-                                                    valueColor = numValue === 0 ? '#4caf50' : '#f23645';
-                                                } else if (key === "최고 드로우다운") {
-                                                    valueColor = numValue === 0 ? '#008000' : '#a01722';
-                                                }
-                                            }
-
-                                            let displayValue = formatValue(value as string | number, key, pricePrecision, config, symbol);
-                                            if ((key === "진입 시각" || key === "청산 시각") && typeof value === 'string' && value !== '-') {
-                                                try {
-                                                    const date = new Date(value);
-                                                    if (!isNaN(date.getTime())) { // 유효한 날짜인지 확인
-                                                        const days = ['일', '월', '화', '수', '목', '금', '토'];
-                                                        const dayName = days[date.getDay()];
-                                                        displayValue = `${value} (${dayName})`;
-                                                    }
-                                                } catch (e) {
-                                                    console.error("툴팁 날짜 파싱 오류:", value, e);
-                                                    // 파싱 오류 시 기존 formatValue 결과 사용
-                                                }
-                                            }
-
-                                            return (
-                                                <React.Fragment key={key}>
-                                                    <div style={{
-                                                        display: 'flex',
-                                                        justifyContent: 'space-between',
-                                                        alignItems: 'baseline',
-                                                        marginBottom: '4px',
-                                                        gap: '10px' // 필드명과 값 사이 간격 추가
-                                                    }}>
-                                                        <span style={{
-                                                            color: '#aaa',
-                                                            fontSize: '13px',
-                                                            padding: '0 6px',
-                                                            marginRight: '8px',
-                                                            position: 'relative',
-                                                            left: '-6px',
-                                                            flexShrink: 0 // 필드명은 줄어들지 않게
-                                                        }}>{key}</span>
-                                                        <span style={{
-                                                            color: valueColor,
-                                                            fontWeight: 'normal',
-                                                            fontSize: '14px',
-                                                            textAlign: 'right', // 오른쪽 정렬로 변경
-                                                            whiteSpace: 'nowrap' // 값이 잘리지 않게
-                                                        }}>{displayValue}</span>
-                                                    </div>
-                                                    {shouldAddDivider && (
-                                                        <div style={{
-                                                            borderBottom: '1px solid rgba(255, 215, 0, 0.2)',
-                                                            margin: '6px 0'
-                                                        }}></div>
-                                                    )}
-                                                </React.Fragment>
-                                            );
-                                        })}
-                                    </div>
-
-                                    {/* 세로 구분선 */}
-                                    <div style={{
-                                        width: '1px',
-                                        backgroundColor: 'rgba(255, 215, 0, 0.3)',
-                                        alignSelf: 'stretch'
-                                    }}></div>
-
-                                    {/* 오른쪽 열 */}
-                                    <div style={{flex: '1 1 auto', minWidth: '200px', maxWidth: 'none'}}>
-                                        {rightEntries.map(([key, value]) => {
-                                            const dividerKeys = new Set(["청산 이름", "보유 시간", "레버리지", "진입 수량", "청산 수량", "강제 청산 가격", "펀딩비 수령", "강제 청산 수수료", "순손익", "전체 순손익률", "최고 자금", "최고 드로우다운", "누적 손익률"]);
-                                            const shouldAddDivider = dividerKeys.has(key);
-
-                                            let valueColor = '#ffffff'; // 기본 흰색
-                                            const numValue = typeof value === 'number' ? value : parseFloat(String(value).replace(/,/g, ''));
-
-                                            if (!isNaN(numValue)) {
-                                                if (["손익", "순손익", "개별 순손익률", "전체 순손익률", "누적 손익", "누적 손익률", "펀딩비 수령", "펀딩비 지불", "펀딩비"].includes(key)) {
-                                                    // 0이면 흰색, 양수면 초록, 음수면 빨강
-                                                    valueColor = numValue === 0 ? '#ffffff' : (numValue > 0 ? '#4caf50' : '#f23645');
-                                                } else if (key === "현재 자금") {
-                                                    const initialBalance = processedDataRef.current.initialBalance;
-                                                    if (initialBalance !== null) {
-                                                        valueColor = numValue >= initialBalance ? '#4caf50' : '#f23645';
-                                                    }
-                                                } else if (key === "최고 자금") {
-                                                    valueColor = '#008000';
-                                                } else if (key === "드로우다운") {
-                                                    valueColor = numValue === 0 ? '#4caf50' : '#f23645';
-                                                } else if (key === "최고 드로우다운") {
-                                                    valueColor = numValue === 0 ? '#008000' : '#a01722';
-                                                }
-                                            }
-
-                                            let displayValue = formatValue(value as string | number, key, pricePrecision, config, symbol);
-                                            if ((key === "진입 시각" || key === "청산 시각") && typeof value === 'string' && value !== '-') {
-                                                try {
-                                                    const date = new Date(value);
-                                                    if (!isNaN(date.getTime())) { // 유효한 날짜인지 확인
-                                                        const days = ['일', '월', '화', '수', '목', '금', '토'];
-                                                        const dayName = days[date.getDay()];
-                                                        displayValue = `${value} (${dayName})`;
-                                                    }
-                                                } catch (e) {
-                                                    console.error("툴팁 날짜 파싱 오류:", value, e);
-                                                    // 파싱 오류 시 기존 formatValue 결과 사용
-                                                }
-                                            }
-
-                                            return (
-                                                <React.Fragment key={key}>
-                                                    <div style={{
-                                                        display: 'flex',
-                                                        justifyContent: 'space-between',
-                                                        alignItems: 'baseline',
-                                                        marginBottom: '4px',
-                                                        gap: '10px' // 필드명과 값 사이 간격 추가
-                                                    }}>
-                                                        <span style={{
-                                                            color: '#aaa',
-                                                            fontSize: '13px',
-                                                            padding: '0 6px',
-                                                            marginRight: '8px',
-                                                            position: 'relative',
-                                                            left: '-6px',
-                                                            flexShrink: 0 // 필드명은 줄어들지 않게
-                                                        }}>{key}</span>
-                                                        <span style={{
-                                                            color: valueColor,
-                                                            fontWeight: 'normal',
-                                                            fontSize: '14px',
-                                                            textAlign: 'right', // 오른쪽 정렬로 변경
-                                                            whiteSpace: 'nowrap' // 값이 잘리지 않게
-                                                        }}>{displayValue}</span>
-                                                    </div>
-                                                    {shouldAddDivider && (
-                                                        <div style={{
-                                                            borderBottom: '1px solid rgba(255, 215, 0, 0.2)',
-                                                            margin: '6px 0'
-                                                        }}></div>
-                                                    )}
-                                                </React.Fragment>
-                                            );
-                                        })}
-                                    </div>
-                                </>
-                            );
-                        })()}
+                return (
+                    <div
+                        ref={tooltipRef}
+                        className="bb-ctip tm-tip"
+                        // 위치는 placeTooltip이 DOM에 직접 씀 (React가 덮어쓰지 않게 style 없음)
+                    >
+                        <div className="bb-ctip-h">
+                            <b>거래 #{Number(trade["거래 번호"]).toLocaleString('en-US')}</b>
+                            {direction && (
+                                <span className={direction === "매수" ? "tm-dir up" : "tm-dir dn"}>{direction}</span>
+                            )}
+                        </div>
+                        <div className="tm-cols">
+                            <div className="bb-ctip-b">{renderColumn(entries.slice(0, mid))}</div>
+                            <div className="tm-col-sep"/>
+                            <div className="bb-ctip-b">{renderColumn(entries.slice(mid))}</div>
+                        </div>
                     </div>
-                </div>
-            )}
+                );
+            })()}
         </>
     );
 };

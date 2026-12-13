@@ -18,13 +18,13 @@ export interface HistogramSeriesProps {
     color: string;
     bearishColor?: string;
     indicatorName: string;
-    initialData?: HistogramDataPoint[];
+    initialDataRef?: { current: HistogramDataPoint[] }; // 첫 데이터 (고정 참조: 큰 배열을 props로 넘기지 않음)
     priceStep: number;
     pricePrecision: number;
 }
 
 export interface HistogramSeriesHandle {
-    updateData: (newIndicatorData: HistogramDataPoint[], options?: { reset?: boolean }) => void;
+    updateData: (newIndicatorData: HistogramDataPoint[], options?: { reset?: boolean; sync?: boolean }) => void;
     getDataCache: () => HistogramDataPoint[];
 }
 
@@ -36,16 +36,17 @@ const HistogramSeriesTemplate = forwardRef<HistogramSeriesHandle, HistogramSerie
         color,
         bearishColor,
         indicatorName,
-        initialData = [],
+        initialDataRef,
         priceStep,
         pricePrecision
     } = props;
+    const initialData: HistogramDataPoint[] = initialDataRef?.current ?? [];
 
     const seriesRef = useRef<any>(null);
     const dataCacheRef = useRef<HistogramDataPoint[]>(initialData);
     const isInitializedRef = useRef<boolean>(false);
     const isUpdatingRef = useRef<boolean>(false);
-    const pendingUpdateRef = useRef<{ data: HistogramDataPoint[] } | null>(null);
+    const pendingUpdateRef = useRef<{ data: HistogramDataPoint[], reset?: boolean } | null>(null);
 
     // 값에 따라 적절한 색상을 반환하는 함수
     const getColorForValue = (value: number | null): string | undefined => {
@@ -129,7 +130,7 @@ const HistogramSeriesTemplate = forwardRef<HistogramSeriesHandle, HistogramSerie
             if (seriesRef.current && chart) {
                 try {
                     chart.removeSeries(seriesRef.current);
-                } catch (e) {
+                } catch {
                     // 차트가 이미 제거된 경우 무시
                 }
 
@@ -150,17 +151,20 @@ const HistogramSeriesTemplate = forwardRef<HistogramSeriesHandle, HistogramSerie
     // 대기 중인 업데이트가 있으면 처리하는 함수
     const processPendingUpdate = () => {
         if (pendingUpdateRef.current && !isUpdatingRef.current) {
-            const {data} = pendingUpdateRef.current;
+            const {data, reset} = pendingUpdateRef.current;
             pendingUpdateRef.current = null;
-            updateDataInternal(data).then();
+            updateDataInternal(data, reset).then();
         }
     };
 
     // 내부 데이터 업데이트 함수 (Web Worker 활용)
-    const updateDataInternal = async (newIndicatorData: HistogramDataPoint[], reset = false) => {
-        if (isUpdatingRef.current) {
+    const updateDataInternal = async (newIndicatorData: HistogramDataPoint[], reset = false, sync = false) => {
+        // sync: 차트 구간 교체 시 캔들과 같은 프레임에 반영 (화면 위치 보정이 한 번에 맞도록)
+        if (sync) {
+            pendingUpdateRef.current = null;
+        } else if (isUpdatingRef.current) {
             // 이미 업데이트 중이면 나중에 처리하도록 보관
-            pendingUpdateRef.current = {data: newIndicatorData};
+            pendingUpdateRef.current = {data: newIndicatorData, reset};
             return;
         }
 
@@ -177,7 +181,7 @@ const HistogramSeriesTemplate = forwardRef<HistogramSeriesHandle, HistogramSerie
             }
 
             // 레이아웃 계산 최적화를 위해 requestAnimationFrame 사용
-            requestAnimationFrame(() => {
+            (sync ? (cb: () => void) => cb() : (cb: () => void) => requestAnimationFrame(cb))(() => {
                 if (!seriesRef.current) {
                     isUpdatingRef.current = false;
                     processPendingUpdate();
@@ -239,15 +243,17 @@ const HistogramSeriesTemplate = forwardRef<HistogramSeriesHandle, HistogramSerie
     };
 
     useImperativeHandle(ref, () => ({
-        updateData(newIndicatorData: HistogramDataPoint[], options?: { reset?: boolean }) {
+        updateData(newIndicatorData: HistogramDataPoint[], options?: { reset?: boolean; sync?: boolean }) {
             const reset = options?.reset || false;
-            updateDataInternal(newIndicatorData, reset).then();
+            updateDataInternal(newIndicatorData, reset, !!(options as any)?.sync).then();
         },
 
         // getDataCache 메서드 추가 - TopInfo에서 최신 데이터를 얻을 수 있도록
         getDataCache() {
             return [...dataCacheRef.current];
-        }
+        },
+
+        // 오른쪽 끝을 이 시각까지 잘라냄: setData 없이 끝에서 빼기만 (구간 전체를 다시 계산하지 않음)
     }));
 
     return null;

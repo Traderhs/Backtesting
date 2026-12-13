@@ -72,6 +72,7 @@
     "electron-updater": "^6.6.2",
     "express": "^4.21.2",
     "framer-motion": "^12.7.3",
+    "hyparquet": "^1.34.3",
     "lightweight-charts": "^5.0.5",
     "lodash": "4.17.23",
     "lucide-react": "^0.484.0",

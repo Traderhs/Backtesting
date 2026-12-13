@@ -19,13 +19,13 @@ export interface AreaSeriesProps {
     pointMarkersVisible: boolean;
     pointMarkersRadius?: number;
     indicatorName: string;
-    initialData?: DataPoint[];
+    initialDataRef?: { current: DataPoint[] }; // 첫 데이터 (고정 참조: 큰 배열을 props로 넘기지 않음)
     priceStep: number;
     pricePrecision: number;
 }
 
 export interface AreaSeriesHandle {
-    updateData: (newIndicatorData: DataPoint[], options?: { reset?: boolean }) => void;
+    updateData: (newIndicatorData: DataPoint[], options?: { reset?: boolean; sync?: boolean }) => void;
     getDataCache: () => DataPoint[];
 }
 
@@ -42,16 +42,17 @@ const AreaSeriesTemplate = forwardRef<AreaSeriesHandle, AreaSeriesProps>((props,
         pointMarkersVisible,
         pointMarkersRadius,
         indicatorName,
-        initialData = [],
+        initialDataRef,
         priceStep,
         pricePrecision,
     } = props;
+    const initialData: DataPoint[] = initialDataRef?.current ?? [];
 
     const seriesRef = useRef<any>(null);
     const dataCacheRef = useRef<DataPoint[]>(initialData);
     const isInitializedRef = useRef<boolean>(false);
     const isUpdatingRef = useRef<boolean>(false);
-    const pendingUpdateRef = useRef<{ data: DataPoint[], options?: { reset?: boolean } } | null>(null);
+    const pendingUpdateRef = useRef<{ data: DataPoint[], options?: { reset?: boolean; sync?: boolean } } | null>(null);
 
     // 시리즈 생성 및 초기 setData 처리
     useEffect(() => {
@@ -118,7 +119,7 @@ const AreaSeriesTemplate = forwardRef<AreaSeriesHandle, AreaSeriesProps>((props,
             if (seriesRef.current && chart) {
                 try {
                     chart.removeSeries(seriesRef.current);
-                } catch (e) {
+                } catch {
                     // 차트가 이미 제거된 경우 무시
                 }
 
@@ -151,10 +152,14 @@ const AreaSeriesTemplate = forwardRef<AreaSeriesHandle, AreaSeriesProps>((props,
     };
 
     // 내부 데이터 업데이트 함수 (빠른 concat 병합)
-    const updateDataInternal = async (newIndicatorData: DataPoint[], options?: { reset?: boolean }) => {
-        if (isUpdatingRef.current) {
+    const updateDataInternal = async (newIndicatorData: DataPoint[], options?: { reset?: boolean; sync?: boolean }) => {
+        const sync = !!options?.sync;
+        // sync: 차트 구간 교체 시 캔들과 같은 프레임에 반영 (화면 위치 보정이 한 번에 맞도록)
+        if (sync) {
+            pendingUpdateRef.current = null;
+        } else if (isUpdatingRef.current) {
             // 이미 업데이트 중이면 나중에 처리하도록 보관
-            pendingUpdateRef.current = {data: newIndicatorData, options};
+            pendingUpdateRef.current = {data: newIndicatorData, options: {reset: options?.reset}};
             return;
         }
 
@@ -175,7 +180,7 @@ const AreaSeriesTemplate = forwardRef<AreaSeriesHandle, AreaSeriesProps>((props,
             }
 
             // 레이아웃 계산 최적화를 위해 requestAnimationFrame 사용
-            requestAnimationFrame(() => {
+            (sync ? (cb: () => void) => cb() : (cb: () => void) => requestAnimationFrame(cb))(() => {
                 if (!seriesRef.current) {
                     isUpdatingRef.current = false;
                     processPendingUpdate();
@@ -225,14 +230,16 @@ const AreaSeriesTemplate = forwardRef<AreaSeriesHandle, AreaSeriesProps>((props,
 
     // 외부에서 updateData() 호출 시 바로 데이터 병합 후 setData 실행
     useImperativeHandle(ref, () => ({
-        updateData(newIndicatorData: DataPoint[], options?: { reset?: boolean }) {
+        updateData(newIndicatorData: DataPoint[], options?: { reset?: boolean; sync?: boolean }) {
             updateDataInternal(newIndicatorData, options).then();
         },
 
         // getDataCache 메서드 추가 - TopInfo에서 최신 데이터를 얻을 수 있도록
         getDataCache() {
             return [...dataCacheRef.current];
-        }
+        },
+
+        // 오른쪽 끝을 이 시각까지 잘라냄: setData 없이 끝에서 빼기만 (구간 전체를 다시 계산하지 않음)
     }));
 
     return null;

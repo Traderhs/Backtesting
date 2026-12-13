@@ -1,23 +1,22 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {IChartApi} from 'lightweight-charts';
-import {useWebSocket} from '../Server/WebSocketContext';
-import './Calendar.css';
+import CalendarPanel from '@/Components/Shell/CalendarPanel';
 
 interface CalendarProps {
     chart: IChartApi | null;
-    candleStickData: any[];
+    candleDataRef: React.RefObject<any[]>; // 받아 온 캔들 구간 (참조: 큰 배열을 props로 넘기지 않음)
     onClose: () => void;
     onDateSelected: (timestamp: number) => void;
     timeframe?: string; // 타임프레임 추가
     lastSelectedDate: Date | null; // props로 이전 선택 날짜 받기
     lastSelectedTime: string; // props로 이전 선택 시간 받기
     onDateTimeSelected: (date: Date, time: string) => void; // 날짜/시간 선택 시 부모에게 알리는 콜백
-    symbol: string;
-    result: string;
-    resultVersion: number;
     onLoadingStart: () => void; // 캘린더 로딩 시작 콜백
     onLoadingEnd: () => void; // 캘린더 로딩 종료 콜백
-    config: any;
+    // 목표 시각 주변 구간 요청 (Chart가 받아서 데이터를 교체하고 응답을 돌려줌)
+    requestJumpData: (timestamp: number) => Promise<{ candleData: any[] } | null>;
+    // 심볼 데이터 전체 기간 (초) — 범위 밖 날짜는 처음 · 끝으로
+    dataRange?: { from: number; to: number } | null;
 }
 
 // 타임프레임에 따른 시간 간격 생성 함수
@@ -146,21 +145,19 @@ const formatDate = (date: Date) => {
 
 const Calendar: React.FC<CalendarProps> = ({
                                                chart,
-                                               candleStickData,
+                                               candleDataRef,
                                                onClose,
                                                onDateSelected,
                                                timeframe,
                                                lastSelectedDate,
                                                lastSelectedTime,
                                                onDateTimeSelected,
-                                               symbol,
-                                               result,
-                                               resultVersion,
                                                onLoadingStart,
                                                onLoadingEnd,
-                                               config
+                                               requestJumpData,
+                                               dataRange
                                            }) => {
-    const {ws} = useWebSocket();
+    const candleStickData = candleDataRef.current || [];
     const now = new Date();
 
     // 첫 데이터 포인트 시간을 기본값으로 사용 - 항상 호출되도록 수정
@@ -800,7 +797,7 @@ const Calendar: React.FC<CalendarProps> = ({
             const day = prevMonthDays - firstDay + i + 1;
             days.push(
                 <div
-                    key={`prev-${i}`}
+                    key={`prev-${currentYear}-${currentMonth}-${i}`}
                     className="calendar-day prev-month"
                     onClick={() => {
                         // 이전 달로 이동하고 해당 날짜 선택
@@ -816,7 +813,7 @@ const Calendar: React.FC<CalendarProps> = ({
                         onDateTimeSelected(newDate, selectedTime);
                     }}
                 >
-                    {day}
+                    <span>{day}</span>
                 </div>
             );
         }
@@ -833,11 +830,11 @@ const Calendar: React.FC<CalendarProps> = ({
 
             days.push(
                 <div
-                    key={`current-${i}`}
+                    key={`current-${currentYear}-${currentMonth}-${i}`}
                     className={`calendar-day ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''}`}
                     onClick={() => handleDateClick(i)}
                 >
-                    {i}
+                    <span>{i}</span>
                 </div>
             );
         }
@@ -849,7 +846,7 @@ const Calendar: React.FC<CalendarProps> = ({
         for (let i = 1; i <= remainingCells; i++) {
             days.push(
                 <div
-                    key={`next-${i}`}
+                    key={`next-${currentYear}-${currentMonth}-${i}`}
                     className="calendar-day next-month"
                     onClick={() => {
                         // 다음 달로 이동하고 해당 날짜 선택
@@ -865,7 +862,7 @@ const Calendar: React.FC<CalendarProps> = ({
                         onDateTimeSelected(newDate, selectedTime);
                     }}
                 >
-                    {i}
+                    <span>{i}</span>
                 </div>
             );
         }
@@ -879,9 +876,6 @@ const Calendar: React.FC<CalendarProps> = ({
 
         // 캘린더 바로 닫기
         onClose();
-
-        setIsLoading(true);
-        onLoadingStart(); // 로딩 시작 알림
 
         // 선택한 날짜의 타임스탬프 계산
         // UTC 기준으로 날짜 객체 생성 (시간대 차이 방지)
@@ -899,24 +893,31 @@ const Calendar: React.FC<CalendarProps> = ({
             utcDate.setUTCHours(0, 0, 0, 0); // GMT 기준으로 00:00 설정
         }
 
-        const timestamp = Math.floor(utcDate.getTime() / 1000);
+        let timestamp = Math.floor(utcDate.getTime() / 1000);
+
+        // 심볼 데이터 시작 전 · 끝 뒤는 첫 봉 · 마지막 봉으로 (있지도 않은 구간을 받으러 가지 않음)
+        if (dataRange) {
+            timestamp = Math.max(dataRange.from, Math.min(dataRange.to, timestamp));
+        }
 
         // 이미 로드된 데이터 범위 확인
         const firstCandleTime = candleStickData[0]?.time;
         const lastCandleTime = candleStickData[candleStickData.length - 1]?.time;
 
+        // 이미 받아 둔 범위 안이면 로딩 표시 없이 바로 이동
+        if (timestamp >= firstCandleTime && timestamp <= lastCandleTime) {
+            onDateSelected(timestamp);
+            onDateTimeSelected(selectedDate, selectedTime);
+            return;
+        }
+
+        setIsLoading(true);
+        onLoadingStart(); // 로딩 시작 알림
+
         try {
-            // 데이터 로드 범위 안에 있는지 확인
-            if (timestamp >= firstCandleTime && timestamp <= lastCandleTime) {
-                // 이미 로드된 범위 안에 있으므로 바로 이동
-                onDateSelected(timestamp);
-                onDateTimeSelected(selectedDate, selectedTime);
-            } else {
-                // 요청한 시간이 현재 로딩되어 있는 차트 범위를 벗어나는 경우
-                // 데이터 재로딩 필요
-                await reloadDataFromTimestamp(timestamp);
-                onDateTimeSelected(selectedDate, selectedTime);
-            }
+            // 요청한 시간이 현재 로딩되어 있는 차트 범위를 벗어나는 경우: 데이터 재로딩
+            await reloadDataFromTimestamp(timestamp);
+            onDateTimeSelected(selectedDate, selectedTime);
         } finally {
             setIsLoading(false);
             onLoadingEnd(); // 로딩 종료 알림
@@ -931,97 +932,36 @@ const Calendar: React.FC<CalendarProps> = ({
             // 1. 차트의 모든 시리즈는 Chart.tsx에서 관리되므로 여기서는 제거하지 않음
             // 대신 새 데이터 요청을 통해 Chart.tsx가 자동으로 업데이트하도록 함
 
-            // 2. WebSocket으로 새로운 데이터 요청
-            if (!ws || ws.readyState !== WebSocket.OPEN) {
-                console.error('WebSocket 연결이 없습니다');
-                return;
+            // 2. 목표 시각이 든 파일과 앞뒤 파일 요청 (Chart가 받아서 데이터 교체)
+            const msg = await requestJumpData(timestamp);
+            if (!msg || !Array.isArray(msg.candleData) || msg.candleData.length === 0) {
+                throw new Error('데이터 로드 실패');
             }
 
-            // 3. 요청한 시간이 포함된 파일로부터 과거로 5개 파일 요청
-            const indicatorsToLoad = config?.['지표']
-                ? config['지표']
-                    .filter((i: any) => i['플롯']?.['플롯 종류'] !== '비활성화' && i['데이터 경로'])
-                    .map((i: any) => i['지표 이름'])
-                : [];
+            // 3. Chart.tsx에서 데이터 초기화 완료 신호를 기다린 뒤 이동
+            return await new Promise((resolve) => {
+                const checkInterval = setInterval(() => {
+                    // Chart.tsx에서 Calendar 데이터 초기화 완료 신호 확인
+                    if ((window as any).calendarDataResetComplete === true) {
+                        clearInterval(checkInterval);
+                        clearTimeout(fallbackTimer);
+                        (window as any).calendarDataResetComplete = false; // 플래그 리셋
 
-            const requestPayload = {
-                action: "loadChartData",
-                symbol: symbol,
-                result: result,
-                resultVersion: resultVersion,
-                indicators: indicatorsToLoad,
-                fileRequest: {
-                    type: "date",
-                    referenceTime: timestamp,
-                    count: 5, // 과거로 5개 파일 요청
-                    dataPoints: 50000
-                },
-                isCalendarDateRequest: true // Calendar에서 온 요청임을 표시
-            };
-
-            // 4. 응답 대기
-            return new Promise((resolve, reject) => {
-                let isResponseReceived = false;
-
-                const messageListener = (event: MessageEvent) => {
-                    try {
-                        const msg = JSON.parse(event.data);
-                        if (msg.action === "loadChartDataResponse") {
-                            ws.removeEventListener("message", messageListener);
-                            isResponseReceived = true;
-
-                            if (msg.candleData && Array.isArray(msg.candleData) && msg.candleData.length > 0) {
-                                // 5. 데이터 재설정은 Chart.tsx에서 자동으로 처리됨
-                                // 6. Chart.tsx에서 데이터 초기화 완료 신호를 기다림
-                                const waitForDataReset = () => {
-                                    const checkInterval = setInterval(() => {
-                                        // Chart.tsx에서 Calendar 데이터 초기화 완료 신호 확인
-                                        if ((window as any).calendarDataResetComplete === true) {
-                                            clearInterval(checkInterval);
-                                            (window as any).calendarDataResetComplete = false; // 플래그 리셋
-
-                                            // 이제 안전하게 차트 이동
-                                            setTimeout(() => {
-                                                onDateSelected(timestamp);
-                                                resolve(true);
-                                            }, 100);
-                                        }
-                                    }, 50); // 50ms마다 체크
-
-                                    // 최대 3초 대기
-                                    setTimeout(() => {
-                                        clearInterval(checkInterval);
-                                        // 타임아웃이어도 일단 이동 시도
-                                        onDateSelected(timestamp);
-                                        resolve(true);
-                                    }, 3000);
-                                };
-
-                                waitForDataReset();
-                            } else {
-                                reject(new Error('데이터 로드 실패'));
-                            }
-                        }
-                    } catch (error) {
-                        if (!isResponseReceived) {
-                            ws.removeEventListener("message", messageListener);
-                            reject(error);
-                        }
+                        // 이제 안전하게 차트 이동
+                        setTimeout(() => {
+                            onDateSelected(timestamp);
+                            resolve(true);
+                        }, 100);
                     }
-                };
+                }, 50); // 50ms마다 체크
 
-                ws.addEventListener("message", messageListener);
-
-                // Calendar에서 온 date 요청임을 전역적으로 표시
-                (window as any).lastCalendarDateRequest = true;
-
-                ws.send(JSON.stringify(requestPayload));
-
-                // 타임아웃 설정
-                setTimeout(() => {
-                    ws.removeEventListener("message", messageListener);
-                    reject(new Error('타임아웃'));
-                }, 10000);
+                // 최대 3초 대기
+                const fallbackTimer = setTimeout(() => {
+                    clearInterval(checkInterval);
+                    // 타임아웃이어도 일단 이동 시도
+                    onDateSelected(timestamp);
+                    resolve(true);
+                }, 3000);
             });
 
         } catch (error) {
@@ -1031,135 +971,50 @@ const Calendar: React.FC<CalendarProps> = ({
     };
 
     return (
-        <div className="calendar-overlay">
-            <div
-                ref={calendarRef}
-                className="calendar-container"
-            >
-                <div
-                    ref={dragRef}
-                    className="calendar-header"
-                    onMouseDown={handleMouseDown}
-                >
-                    <div className="calendar-title-row">
-                        <h3 className="chart-calendar-title">이동</h3>
-                        <button className="close-button" onClick={handleCloseButtonClick}>×</button>
-                    </div>
-                    <div className="date-display">
-                        <div className="date-input-container">
-                            <input
-                                type="text"
-                                className="date-input"
-                                value={dateInputValue}
-                                onChange={handleDateInputChange}
-                                onBlur={handleDateInputBlur}
-                                onKeyDown={handleDateInputKeyDown}
-                                placeholder="날짜"
-                            />
-                            <div className="calendar-icon">
-                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16"
-                                     fill="currentColor">
-                                    <path
-                                        d="M19,4H18V2H16V4H8V2H6V4H5C3.89,4 3,4.9 3,6V20A2,2 0 0,0 5,22H19A2,2 0 0,0 21,20V6A2,2 0 0,0 19,4M19,20H5V10H19V20M19,8H5V6H19V8Z"/>
-                                </svg>
-                            </div>
-                        </div>
-                        {!isDailyOrHigher && (
-                            <div className="selected-time">
-                                <div
-                                    className="time-dropdown"
-                                    ref={timeDropdownRef}
-                                >
-                                    <div className="time-display" onClick={() => {
-                                        if (!wasDragging) {
-                                            setIsTimeDropdownOpen(!isTimeDropdownOpen);
-                                        }
-                                    }}>
-                                        <input
-                                            type="text"
-                                            className="time-input"
-                                            value={timeInputValue}
-                                            onChange={handleTimeInputChange}
-                                            onBlur={handleTimeInputBlur}
-                                            onKeyDown={handleTimeInputKeyDown}
-                                            placeholder="시간"
-                                            onClick={handleTimeInputClick}
-                                        />
-                                        <div className="clock-icon" onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (!wasDragging) {
-                                                setIsTimeDropdownOpen(!isTimeDropdownOpen);
-                                            }
-                                        }}>
-                                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16"
-                                                 height="16" fill="currentColor">
-                                                <path
-                                                    d="M12,20A8,8 0 0,0 20,12A8,8 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22C6.47,22 2,17.5 2,12A10,10 0 0,1 12,2M12.5,7V12.25L17,14.92L16.25,16.15L11,13V7H12.5Z"/>
-                                            </svg>
-                                        </div>
-                                    </div>
-                                    {isTimeDropdownOpen && (
-                                        <div className="time-options" ref={timeOptionsRef}>
-                                            {timeOptions.map(time => (
-                                                <div
-                                                    key={time}
-                                                    className={`time-option ${time === selectedTime ? 'selected' : ''}`}
-                                                    onClick={() => handleTimeSelect(time)}
-                                                >
-                                                    {time}
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                </div>
-
-                <div className="month-navigator">
-                    <div className="navigator-buttons">
-                        <button onClick={goToPreviousYear} className="year-btn">&lt;&lt;</button>
-                        <button onClick={goToPreviousMonth} className="month-btn">&lt;</button>
-                    </div>
-                    <span className="current-month">{currentYear}년 {months[currentMonth]}</span>
-                    <div className="navigator-buttons">
-                        <button onClick={goToNextMonth} className="month-btn">&gt;</button>
-                        <button onClick={goToNextYear} className="year-btn">&gt;&gt;</button>
-                    </div>
-                </div>
-
-                <div className="calendar-body">
-                    <div className="weekdays">
-                        {weekDays.map(day => (
-                            <div key={day} className="weekday">{day}</div>
-                        ))}
-                    </div>
-
-                    <div className="days-grid">
-                        {renderCalendarGrid()}
-                    </div>
-                </div>
-
-                <div className="calendar-footer">
-                    <div className="footer-buttons">
-                        <button
-                            className="confirm-button"
-                            onClick={handleConfirm}
-                            disabled={isLoading}
-                        >
-                            {isLoading ? '이동 중...' : '이동'}
-                        </button>
-                        <button
-                            className="cancel-button"
-                            onClick={onClose}
-                        >
-                            취소
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <CalendarPanel
+            title={'이동'}
+            containerRef={calendarRef}
+            headerRef={dragRef}
+            onHeaderMouseDown={handleMouseDown}
+            isDragging={isDragging}
+            closeButtonProps={{onClick: handleCloseButtonClick}}
+            date={{
+                value: dateInputValue,
+                onChange: handleDateInputChange,
+                onBlur: handleDateInputBlur,
+                onKeyDown: handleDateInputKeyDown
+            }}
+            timeMode={isDailyOrHigher ? 'hidden' : 'enabled'}
+            time={{
+                value: timeInputValue,
+                onChange: handleTimeInputChange,
+                onBlur: handleTimeInputBlur,
+                onKeyDown: handleTimeInputKeyDown,
+                onClick: handleTimeInputClick,
+                onToggle: () => {
+                    if (!wasDragging) {
+                        setIsTimeDropdownOpen(!isTimeDropdownOpen);
+                    }
+                },
+                open: isTimeDropdownOpen,
+                options: timeOptions,
+                selected: selectedTime,
+                onSelect: handleTimeSelect,
+                dropdownRef: timeDropdownRef,
+                optionsRef: timeOptionsRef
+            }}
+            monthLabel={`${currentYear}년 ${months[currentMonth]}`}
+            onPrevYear={goToPreviousYear}
+            onPrevMonth={goToPreviousMonth}
+            onNextMonth={goToNextMonth}
+            onNextYear={goToNextYear}
+            weekDays={weekDays}
+            days={renderCalendarGrid()}
+            confirmLabel={isLoading ? '이동 중…' : '이동'}
+            confirmDisabled={isLoading}
+            onConfirm={handleConfirm}
+            onCancel={onClose}
+        />
     );
 };
 

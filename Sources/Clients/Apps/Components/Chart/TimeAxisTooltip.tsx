@@ -13,11 +13,13 @@ interface Candle {
 
 interface TimeAxisTooltipProps {
     chart: IChartApi | null;
-    candleStickData: Candle[];
+    candleDataRef: React.RefObject<Candle[]>; // 받아 온 캔들 구간 (참조)
+    candleVersion: number;
     containerRef: React.RefObject<HTMLDivElement | null>;
 }
 
-const TimeAxisTooltip: React.FC<TimeAxisTooltipProps> = ({chart, candleStickData, containerRef}) => {
+const TimeAxisTooltip: React.FC<TimeAxisTooltipProps> = ({chart, candleDataRef, candleVersion, containerRef}) => {
+    const candleStickData = candleDataRef.current || [];
     const tooltipRef = useRef<HTMLDivElement>(null);
     // 차트 크로스헤어가 차트 밖에 있거나 데이터가 없을 때는 숨기기 위해 상태로 제어
     const [visible, setVisible] = useState<boolean>(false);
@@ -38,23 +40,13 @@ const TimeAxisTooltip: React.FC<TimeAxisTooltipProps> = ({chart, candleStickData
                 return;
             }
 
-            // time에 해당하는 캔들 찾기 (없으면 마지막 캔들)
-            let currentIndex = candleStickData.findIndex(item => item.time === time);
-            if (currentIndex === -1) {
-                currentIndex = candleStickData.length - 1;
-            }
-
-            // 캔들 데이터 배열이 비어있는지 확인
-            if (currentIndex < 0 || !candleStickData[currentIndex]) {
+            // 십자선의 시각이 곧 그 봉의 시각 (전체 배열을 훑지 않음)
+            if (candleStickData.length === 0) {
                 setVisible(false);
                 return;
             }
 
-            const bar = candleStickData[currentIndex];
-            if (!bar) {
-                setVisible(false);
-                return;
-            }
+            const bar = {time: typeof time === "number" ? time : Number(time)};
 
             // 날짜 포맷 생성
             const dateObj = (typeof bar.time === "string")
@@ -102,12 +94,12 @@ const TimeAxisTooltip: React.FC<TimeAxisTooltipProps> = ({chart, candleStickData
         return () => {
             chart.unsubscribeCrosshairMove(onCrosshairMove);
         };
-    }, [chart, candleStickData, containerRef]);
+    }, [chart, candleVersion, containerRef]);
 
     return (
         <div
             ref={tooltipRef}
-            className="time-axis-tooltip"
+            className="bb-axis-tip time-axis-tooltip"
             style={{
                 display: visible ? "block" : "none",
             }}

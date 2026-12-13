@@ -6,7 +6,7 @@ const express = require("express");
 const {Server: WebSocketServer} = require("ws");
 const net = require("net");
 const {
-    handleLoadChartData, initializeFallbackImage, findLogoUrl, downloadAndSaveImage
+    handleLoadChartData, handleLoadChartMeta, buildChartDataBinary, getChartMeta, initializeFallbackImage, findLogoUrl, downloadAndSaveImage
 } = require("./ChartDataHandler");
 const {
     startBacktestingEngine, runSingleBacktesting, stopSingleBacktesting, fetchOrUpdateBarData, stopBacktestingEngine
@@ -284,6 +284,31 @@ async function resolveResultBackboardPath(resultName, relativePath = '') {
 }
 
 // Results 목록 조회
+// 거래 차트: 심볼 캔들 데이터의 전체 기간
+app.get('/api/chart-meta', async (req, res) => {
+    try {
+        const {symbol, result} = req.query;
+        const resultVersion = req.query.resultVersion === undefined ? undefined : Number(req.query.resultVersion);
+
+        res.json(await getChartMeta({symbol, result, resultVersion}));
+    } catch (e) {
+        res.status(500).json({error: e.message});
+    }
+});
+
+// 거래 차트: 캔들 · 지표 데이터 (바이너리)
+app.post('/api/chart-data', express.json({limit: '1mb'}), async (req, res) => {
+    try {
+        const buf = await buildChartDataBinary(req.body || {});
+
+        res.set('Content-Type', 'application/octet-stream');
+        res.set('Cache-Control', 'no-store');
+        res.send(buf);
+    } catch (e) {
+        res.status(500).json({error: e.message});
+    }
+});
+
 app.get('/api/results', async (req, res) => {
     try {
         if (!projectDir) {
@@ -1666,6 +1691,11 @@ function setupWebSocket(server) {
                 switch (msg.action) {
                     case "loadChartData": {
                         await handleLoadChartData(ws, msg);
+                        break;
+                    }
+
+                    case "loadChartMeta": {
+                        await handleLoadChartMeta(ws, msg);
                         break;
                     }
 

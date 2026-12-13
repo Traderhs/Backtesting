@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from "react";
 import {IChartApi} from "lightweight-charts";
 import "./PriceAxisTooltip.css";
+import {axisLabelTop} from "@/Components/Common/ChartAxis";
 
 interface PriceAxisTooltipProps {
     chart: IChartApi | null;
@@ -143,6 +144,7 @@ const PriceAxisTooltip: React.FC<PriceAxisTooltipProps> = ({chart, containerRef,
 
                 // Y좌표 계산 (페인 위치 고려)
                 let yPosition = point.y;
+                let paneTop = 0;   // 표시가 머무를 현재 페인 범위
 
                 // 페인 높이 계산 및 적용 (현재 페인이 첫 번째가 아닌 경우, 이전 페인들의 높이를 더함)
                 if (currentPaneIndex > 0) {
@@ -164,6 +166,7 @@ const PriceAxisTooltip: React.FC<PriceAxisTooltipProps> = ({chart, containerRef,
 
                         // 현재 페인 내 y좌표 + 이전 페인들의 높이 합계
                         yPosition = previousPanesHeight + point.y;
+                        paneTop = previousPanesHeight;
                     } catch (e) {
                         console.error("[PriceAxisTooltip] 페인 높이 계산 오류:", e);
                     }
@@ -178,8 +181,15 @@ const PriceAxisTooltip: React.FC<PriceAxisTooltipProps> = ({chart, containerRef,
                 // 오른쪽 가격축 너비 가져오기
                 const rightPriceScaleWidth = chart.priceScale('right').width();
 
+                let paneHeight = Infinity;
+                try {
+                    paneHeight = chart.panes()[currentPaneIndex]?.getHeight() ?? Infinity;
+                } catch {
+                    // 페인 높이를 못 얻으면 아래 끝은 붙이지 않음
+                }
+
                 setTooltipPosition({
-                    top: yPosition - tooltipRect.height / 2,
+                    top: axisLabelTop(yPosition, tooltipRect.height, paneTop, paneTop + paneHeight),
                     left: containerWidth - rightPriceScaleWidth + 2
                 });
 
@@ -200,7 +210,7 @@ const PriceAxisTooltip: React.FC<PriceAxisTooltipProps> = ({chart, containerRef,
     return (
         <div
             ref={tooltipRef}
-            className="price-axis-tooltip"
+            className="bb-axis-tip price-axis-tooltip"
             style={{
                 display: visible ? "block" : "none",
                 top: `${tooltipPosition.top}px`,

@@ -1,6 +1,5 @@
 const fsPromises = require("fs").promises;
 const path = require("path");
-const parquet = require("@dsnp/parquetjs");
 const axios = require('axios');
 
 // =====================================================================================================================
@@ -322,47 +321,87 @@ async function initializeFallbackImage(iconDir) {
 // 캔들 및 지표 데이터 로드
 // =====================================================================================================================
 
-const parquetReaderCache = {};
-const indicatorReaderCache = {};
+// 열 단위 parquet 읽기 (hyparquet, ESM 전용이라 동적 import)
+//   필요한 열만 읽어 Float64Array로 디코딩하고, 파일별 결과를 LRU로 캐시
+let hyparquetPromise = null;
+const loadHyparquet = () => hyparquetPromise ??= import("hyparquet");
+
+const COLUMN_CACHE_MAX = 160;              // 1분봉 파일 하나(1만 행 × 6열) ≈ 0.5MB → 최대 ≈ 80MB
+const columnCache = new Map();             // key: `${filePath}|${columns}` → {rows, cols}
 const fileInfoCache = {};
 
-async function closeCachedReaders(cache) {
-    const readers = Object.values(cache);
-    Object.keys(cache).forEach(key => {
-        delete cache[key];
+function toSeconds(v) {
+    let t = Number(v);
+    if (t > 1e10) {
+        t = Math.floor(t / 1000);
+    }
+
+    return t;
+}
+
+// 열 이름 → Float64Array (null · 문자열 'NaN' → NaN, 시간 열은 초 단위)
+async function readColumns(filePath, columns, timeColumn) {
+    const key = `${filePath}|${columns.join(",")}`;
+    const cached = columnCache.get(key);
+    if (cached) {
+        columnCache.delete(key);
+        columnCache.set(key, cached);
+
+        return cached;
+    }
+
+    const {parquetRead, parquetMetadata} = await loadHyparquet();
+    const buf = await fsPromises.readFile(filePath);
+    const file = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    const metadata = parquetMetadata(file);
+    const rows = Number(metadata.num_rows);
+
+    const available = new Set(metadata.schema.map(s => s.name));
+    const missing = columns.filter(c => !available.has(c));
+    if (missing.length > 0) {
+        throw new Error(`열 없음: ${missing.join(", ")}`);
+    }
+
+    const cols = {};
+    columns.forEach(c => {
+        cols[c] = new Float64Array(rows).fill(NaN);
     });
 
-    await Promise.all(readers.map(async (reader) => {
-        try {
-            if (reader && typeof reader.close === 'function') {
-                await reader.close();
+    await parquetRead({
+        file, metadata, columns, utf8: false,
+        onChunk: ({columnName, columnData, rowStart}) => {
+            const out = cols[columnName];
+            if (!out) {
+                return;
             }
-        } catch (e) {
-            // 캐시 정리는 best-effort
+
+            const isTime = columnName === timeColumn;
+            for (let i = 0; i < columnData.length; i++) {
+                const v = columnData[i];
+                if (v === null || v === undefined) {
+                    continue;
+                }
+
+                out[rowStart + i] = isTime ? toSeconds(v) : (typeof v === "string" ? parseFloat(v) : Number(v));
+            }
         }
-    }));
+    });
+
+    const entry = {rows, cols};
+    columnCache.set(key, entry);
+    while (columnCache.size > COLUMN_CACHE_MAX) {
+        columnCache.delete(columnCache.keys().next().value);
+    }
+
+    return entry;
 }
 
 async function clearChartDataCaches() {
-    await Promise.all([
-        closeCachedReaders(parquetReaderCache),
-        closeCachedReaders(indicatorReaderCache)
-    ]);
+    columnCache.clear();
 
     Object.keys(fileInfoCache).forEach(key => {
         delete fileInfoCache[key];
     });
-}
-
-async function getParquetReader(filePath, cache) {
-    if (cache[filePath]) {
-        return cache[filePath];
-    }
-
-    const reader = await parquet.ParquetReader.openFile(filePath);
-    cache[filePath] = reader;
-
-    return reader;
 }
 
 function sortFileInfos(fileInfos) {
@@ -370,6 +409,19 @@ function sortFileInfos(fileInfos) {
 }
 
 function normalizeTimeSeries(data) {
+    // 파일이 시간 순이라 대부분 이미 정렬 · 중복 없음 → 확인만 하고 통과
+    let sorted = true;
+    for (let i = 1; i < data.length; i++) {
+        if (!(data[i].time > data[i - 1].time)) {
+            sorted = false;
+            break;
+        }
+    }
+
+    if (sorted) {
+        return data;
+    }
+
     data.sort((a, b) => a.time - b.time);
 
     const deduped = [];
@@ -387,28 +439,54 @@ function normalizeTimeSeries(data) {
     return deduped;
 }
 
+async function getFileInfos(directory) {
+    const cacheKey = path.resolve(directory);
+    if (fileInfoCache[cacheKey]) {
+        return fileInfoCache[cacheKey];
+    }
+
+    try {
+        let files = await fsPromises.readdir(directory);
+        const dirName = path.basename(directory);
+
+        files = files.filter((file) => file.endsWith(".parquet") && file !== `${dirName}.parquet`);
+        const fileInfos = files.map(file => {
+            const parts = file.slice(0, -8).split("_");
+            return {file, start: Number(parts[0]), end: Number(parts[1])};
+        }).filter(info => !isNaN(info.start) && !isNaN(info.end));
+        sortFileInfos(fileInfos);
+        fileInfoCache[cacheKey] = fileInfos;
+
+        return fileInfos;
+    } catch (err) {
+        return null;
+    }
+}
+
+// 기준 시각이 든 파일 (없으면 그 이전의 마지막 파일, 그것도 없으면 첫 파일)
+function anchorFileIndex(fileInfos, referenceTime) {
+    const inside = fileInfos.findIndex(info => referenceTime >= info.start && referenceTime <= info.end);
+    if (inside >= 0) {
+        return inside;
+    }
+
+    for (let i = fileInfos.length - 1; i >= 0; i--) {
+        if (fileInfos[i].end <= referenceTime) {
+            return i;
+        }
+    }
+
+    return 0;
+}
+
+const CANDLE_COLUMNS = ["Open Time", "Open", "High", "Low", "Close", "Volume"];
+
 async function getCandleDataByFiles(directory, fileRequest) {
     const {type, count, referenceTime} = fileRequest;
-    const cacheKey = path.resolve(directory);
 
-    let fileInfos;
-    if (fileInfoCache[cacheKey]) {
-        fileInfos = fileInfoCache[cacheKey];
-    } else {
-        try {
-            let files = await fsPromises.readdir(directory);
-            const dirName = path.basename(directory);
-
-            files = files.filter((file) => file.endsWith(".parquet") && file !== `${dirName}.parquet`);
-            fileInfos = files.map(file => {
-                const parts = file.slice(0, -8).split("_");
-                return {file, start: Number(parts[0]), end: Number(parts[1])};
-            }).filter(info => !isNaN(info.start) && !isNaN(info.end));
-            sortFileInfos(fileInfos);
-            fileInfoCache[cacheKey] = fileInfos;
-        } catch (err) {
-            return [];
-        }
+    const fileInfos = await getFileInfos(directory);
+    if (!fileInfos) {
+        return [];
     }
 
     let filesToReadInfo = [];
@@ -418,30 +496,22 @@ async function getCandleDataByFiles(directory, fileRequest) {
         const relevantFiles = fileInfos.filter(info => info.start > referenceTime);
 
         filesToReadInfo = relevantFiles.slice(0, count);
+    } else if (type === "older" && referenceTime) {
+        const relevantFiles = fileInfos.filter(info => info.end < referenceTime);
+
+        filesToReadInfo = relevantFiles.slice(Math.max(0, relevantFiles.length - count));
+    } else if (type === "around" && referenceTime) {
+        // 기준 시각이 든 파일 + 앞뒤 파일 (어디로 이동해도 양쪽으로 바로 스크롤 가능)
+        const anchor = anchorFileIndex(fileInfos, referenceTime);
+        const before = Math.max(0, Number(fileRequest.before ?? 2));
+        const after = Math.max(0, Number(fileRequest.after ?? 2));
+
+        filesToReadInfo = fileInfos.slice(Math.max(0, anchor - before), anchor + after + 1);
     } else if (type === "date" && referenceTime) {
-        const targetFile = fileInfos.find(info => referenceTime >= info.start && referenceTime <= info.end);
-        if (targetFile) {
-            const fileIndex = fileInfos.indexOf(targetFile);
-            const startIndex = Math.max(0, fileIndex - (count - 1));
+        const anchor = anchorFileIndex(fileInfos, referenceTime);
+        const startIndex = Math.max(0, anchor - (count - 1));
 
-            filesToReadInfo = fileInfos.slice(startIndex, fileIndex + 1);
-        } else {
-            let closestFileIndex = -1;
-            for (let i = fileInfos.length - 1; i >= 0; i--) {
-                if (fileInfos[i].end <= referenceTime) {
-                    closestFileIndex = i;
-                    break;
-                }
-            }
-
-            if (closestFileIndex >= 0) {
-                const startIndex = Math.max(0, closestFileIndex - (count - 1));
-
-                filesToReadInfo = fileInfos.slice(startIndex, closestFileIndex + 1);
-            } else {
-                filesToReadInfo = fileInfos.slice(0, Math.min(count, fileInfos.length));
-            }
-        }
+        filesToReadInfo = fileInfos.slice(startIndex, anchor + 1);
     }
 
     if (filesToReadInfo.length === 0) {
@@ -453,33 +523,25 @@ async function getCandleDataByFiles(directory, fileRequest) {
         const filePath = path.join(directory, info.file);
 
         try {
-            const reader = await getParquetReader(filePath, parquetReaderCache);
-            const cursor = reader.getCursor();
+            const {rows, cols} = await readColumns(filePath, CANDLE_COLUMNS, "Open Time");
+            const t = cols["Open Time"], o = cols["Open"], h = cols["High"], l = cols["Low"], c = cols["Close"], v = cols["Volume"];
+            const num = x => Number.isNaN(x) ? null : x;
 
-            let record;
-            while ((record = await cursor.next())) {
-                let openTimeVal = record["Open Time"];
-
-                if (typeof openTimeVal === "bigint") {
-                    openTimeVal = Number(openTimeVal);
-                }
-
-                if (openTimeVal > 1e10) {
-                    openTimeVal = Math.floor(openTimeVal / 1000);
-                }
-
-                if (type === "newer" && referenceTime && openTimeVal <= referenceTime) {
+            for (let i = 0; i < rows; i++) {
+                const time = t[i];
+                if (Number.isNaN(time)) {
                     continue;
                 }
 
-                allResults.push({
-                    time: openTimeVal,
-                    open: record["Open"],
-                    high: record["High"],
-                    low: record["Low"],
-                    close: record["Close"],
-                    volume: record["Volume"]
-                });
+                if (type === "newer" && referenceTime && time <= referenceTime) {
+                    continue;
+                }
+
+                if (type === "older" && referenceTime && time >= referenceTime) {
+                    continue;
+                }
+
+                allResults.push({time, open: num(o[i]), high: num(h[i]), low: num(l[i]), close: num(c[i]), volume: num(v[i])});
             }
         } catch (err) {
         }
@@ -493,24 +555,9 @@ async function getIndicatorDataByTimeRange(directory, timeRange, symbol) {
         return [];
     }
 
-    const cacheKey = path.resolve(directory);
-    let fileInfos;
-    if (fileInfoCache[cacheKey]) {
-        fileInfos = fileInfoCache[cacheKey];
-    } else {
-        try {
-            let files = await fsPromises.readdir(directory);
-            const dirName = path.basename(directory);
-            files = files.filter((file) => file.endsWith(".parquet") && file !== `${dirName}.parquet`);
-            fileInfos = files.map(file => {
-                const parts = file.slice(0, -8).split("_");
-                return {file, start: Number(parts[0]), end: Number(parts[1])};
-            }).filter(info => !isNaN(info.start) && !isNaN(info.end));
-            sortFileInfos(fileInfos);
-            fileInfoCache[cacheKey] = fileInfos;
-        } catch (err) {
-            return [];
-        }
+    const fileInfos = await getFileInfos(directory);
+    if (!fileInfos) {
+        return [];
     }
 
     const overlappingFiles = fileInfos.filter(info => info.start <= timeRange.to && info.end >= timeRange.from);
@@ -522,46 +569,47 @@ async function getIndicatorDataByTimeRange(directory, timeRange, symbol) {
     for (const info of overlappingFiles) {
         const filePath = path.join(directory, info.file);
         try {
-            const reader = await getParquetReader(filePath, indicatorReaderCache);
-            const cursor = reader.getCursor();
+            const {rows, cols} = await readColumns(filePath, ["time", symbol], "time");
+            const t = cols["time"], v = cols[symbol];
 
-            let record;
-            while ((record = await cursor.next())) {
-                if (record[symbol] === undefined) {
-                    continue;
-                }
-
-                let timeVal = record["time"];
-
-                if (typeof timeVal === "bigint") {
-                    timeVal = Number(timeVal);
-                }
-
-                if (timeVal > 1e10) {
-                    timeVal = Math.floor(timeVal / 1000);
-                }
-
-                if (timeVal >= timeRange.from && timeVal <= timeRange.to) {
-                    let value;
-                    if (record[symbol] === null || record[symbol] === undefined) {
-                        value = null;
-                    } else if (typeof record[symbol] === 'string') {
-                        if (record[symbol] === 'NaN') {
-                            value = NaN;
-                        } else {
-                            value = parseFloat(record[symbol]);
-                        }
-                    } else {
-                        value = Number(record[symbol]);
-                    }
-
-                    allResults.push({time: timeVal, value: value});
+            for (let i = 0; i < rows; i++) {
+                const time = t[i];
+                if (time >= timeRange.from && time <= timeRange.to) {
+                    const value = v[i];
+                    allResults.push({time, value: Number.isNaN(value) ? null : value});
                 }
             }
         } catch (err) {
         }
     }
+
     return normalizeTimeSeries(allResults);
+}
+
+// 심볼 캔들 데이터의 전체 기간 (타임슬라이더가 전체 기간을 가리키도록)
+async function handleLoadChartMeta(ws, msg) {
+    const {symbol, result, resultVersion} = msg;
+    const reply = (extra) => ws.send(JSON.stringify({
+        action: "loadChartMetaResponse", requestId: msg.requestId, symbol, result, resultVersion, ...extra
+    }));
+
+    const rp = await loadPathsForResult(result, resultVersion);
+    if (!rp || !rp.dataPaths || !rp.dataPaths[symbol]) {
+        reply({error: "캔들 데이터 경로 없음"});
+        return;
+    }
+
+    const fileInfos = await getFileInfos(rp.dataPaths[symbol]);
+    if (!fileInfos || fileInfos.length === 0) {
+        reply({error: "캔들 데이터 파일 없음"});
+        return;
+    }
+
+    reply({
+        from: toSeconds(fileInfos[0].start),
+        to: toSeconds(fileInfos[fileInfos.length - 1].end),
+        fileCount: fileInfos.length
+    });
 }
 
 // Result 기반의 경로 로딩 캐시
@@ -679,7 +727,7 @@ async function loadPathsForResult(resultName, resultVersion) {
     }
 }
 
-async function handleLoadChartData(ws, msg) {
+async function collectChartData(msg) {
     const {symbol, indicators, fileRequest, result, resultVersion} = msg;
 
     // Result 기반 경로를 미리 캐시
@@ -691,7 +739,7 @@ async function handleLoadChartData(ws, msg) {
     // 서버는 Result 기반 경로만 허용
     const rp = await loadPathsForResult(result, resultVersion);
     if (!rp || !rp.dataPaths || !rp.dataPaths[symbol]) {
-        ws.send(JSON.stringify({
+        return {
             action: "loadChartDataResponse",
             requestId: msg.requestId,
             fileRequestType: fileRequest && fileRequest.type,
@@ -703,8 +751,7 @@ async function handleLoadChartData(ws, msg) {
             indicatorResults: (indicators || []).map(name => ({
                 indicatorName: name, error: 'no data (missing result path)', data: []
             }))
-        }));
-        return;
+        };
     }
 
     const candleDirectory = rp.dataPaths[symbol];
@@ -772,11 +819,9 @@ async function handleLoadChartData(ws, msg) {
             indicatorResults: filteredIndicatorResults,
         };
 
-        const bigintReplacer = (key, value) => typeof value === "bigint" ? value.toString() : value;
-
-        ws.send(JSON.stringify(response, bigintReplacer));
+        return response;
     } catch (err) {
-        ws.send(JSON.stringify({
+        return {
             action: "loadChartDataResponse",
             requestId: msg.requestId,
             fileRequestType: fileRequest && fileRequest.type,
@@ -786,10 +831,91 @@ async function handleLoadChartData(ws, msg) {
             error: "통합 데이터 처리 중 전체 오류",
             candleData: [],
             indicatorResults: indicators.map(name => ({indicatorName: name, error: "전체 오류로 데이터 못 가져옴", data: []})),
-        }));
+        };
     }
 }
 
+async function handleLoadChartData(ws, msg) {
+    ws.send(JSON.stringify(await collectChartData(msg)));
+}
+
+// 바이너리 응답: [uint32 헤더 길이][헤더 JSON][8바이트 정렬][Float64 블록들]
+//   블록 순서: 캔들 time · open · high · low · close · volume (각 n개)
+//             → 지표마다 aligned면 값 n개, 아니면 time m개 + 값 m개. null은 NaN
+//   JSON 대비 크기 1/3 안팎, 클라이언트 파싱 비용 없음
+async function buildChartDataBinary(msg) {
+    const response = await collectChartData(msg);
+    const candles = response.candleData || [];
+    const n = candles.length;
+
+    const blocks = [];
+    const pushBlock = (len, get) => {
+        const arr = new Float64Array(len);
+        for (let i = 0; i < len; i++) {
+            const v = get(i);
+            arr[i] = v === null || v === undefined ? NaN : v;
+        }
+        blocks.push(arr);
+    };
+
+    ["time", "open", "high", "low", "close", "volume"].forEach(k => pushBlock(n, i => candles[i][k]));
+
+    const indicatorHeaders = (response.indicatorResults || []).map(ind => {
+        const data = ind.data || [];
+        const m = data.length;
+        let aligned = m === n;
+        for (let i = 0; aligned && i < m; i++) {
+            if (data[i].time !== candles[i].time) {
+                aligned = false;
+            }
+        }
+
+        if (!aligned) {
+            pushBlock(m, i => data[i].time);
+        }
+        pushBlock(m, i => data[i].value);
+
+        return {indicatorName: ind.indicatorName, error: ind.error, length: m, aligned};
+    });
+
+    const header = Buffer.from(JSON.stringify({
+        action: response.action,
+        requestId: response.requestId,
+        fileRequestType: response.fileRequestType,
+        symbol: response.symbol,
+        result: response.result,
+        resultVersion: response.resultVersion,
+        error: response.error,
+        n,
+        indicators: indicatorHeaders
+    }), "utf8");
+
+    const headerEnd = 4 + header.length;
+    const dataStart = Math.ceil(headerEnd / 8) * 8;
+    const total = dataStart + blocks.reduce((s, b) => s + b.byteLength, 0);
+
+    const out = Buffer.alloc(total);
+    out.writeUInt32LE(header.length, 0);
+    header.copy(out, 4);
+
+    let offset = dataStart;
+    for (const b of blocks) {
+        Buffer.from(b.buffer, b.byteOffset, b.byteLength).copy(out, offset);
+        offset += b.byteLength;
+    }
+
+    return out;
+}
+
+// 전체 기간 (HTTP용)
+async function getChartMeta(query) {
+    let reply = null;
+    await handleLoadChartMeta({send: s => reply = JSON.parse(s)}, query);
+
+    return reply;
+}
+
 module.exports = {
-    initializeFallbackImage, findLogoUrl, downloadAndSaveImage, handleLoadChartData
+    initializeFallbackImage, findLogoUrl, downloadAndSaveImage, handleLoadChartData, handleLoadChartMeta,
+    buildChartDataBinary, getChartMeta
 };

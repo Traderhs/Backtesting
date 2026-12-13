@@ -41,7 +41,8 @@ const mapPointMarkersVisible = (str: string): boolean => {
 
 interface IndicatorSeriesContainerProps {
     chart: IChartApi | null;
-    indicatorDataMap: { [indicatorName: string]: IndicatorDataPoint[] };
+    indicatorDataRef: React.RefObject<{ [indicatorName: string]: IndicatorDataPoint[] }>; // 지표 데이터 (참조)
+    indicatorVersion: number;
     priceStep: number;
     pricePrecision: number;
     config: any;
@@ -51,7 +52,8 @@ interface IndicatorSeriesContainerProps {
 
 const IndicatorSeriesContainer: React.FC<IndicatorSeriesContainerProps> = ({
                                                                                chart,
-                                                                               indicatorDataMap,
+                                                                               indicatorDataRef,
+                                                                               indicatorVersion,
                                                                                priceStep,
                                                                                pricePrecision,
                                                                                config: initialConfig,
@@ -61,6 +63,8 @@ const IndicatorSeriesContainer: React.FC<IndicatorSeriesContainerProps> = ({
     const [config, setConfig] = useState<any>(null);
     const [seriesComponents, setSeriesComponents] = useState<JSX.Element[]>([]);
     const indicatorSeriesRefs = useRef<{ [key: string]: any }>({});
+    // 시리즈마다 첫 데이터를 담는 고정 참조 (배열을 props로 넘기지 않음: 개발 모드 props 비교 비용)
+    const initialDataHolders = useRef<{ [key: string]: { current: any[] } }>({});
     const [isVisible, setIsVisible] = useState(true);
 
     // Chart.tsx에서 접근할 수 있도록 전역에 등록 (초기화만)
@@ -172,7 +176,12 @@ const IndicatorSeriesContainer: React.FC<IndicatorSeriesContainerProps> = ({
         }
 
         const comps: JSX.Element[] = [];
-        let componentCount = 0;
+        const indicatorDataMap = indicatorDataRef.current || {};
+        const holderOf = (name: string) => {
+            const h = initialDataHolders.current[name] || (initialDataHolders.current[name] = {current: []});
+            h.current = indicatorDataMap[name] || [];
+            return h;
+        };
 
         config["지표"]?.forEach((indicator: any) => {
             const plot = indicator["플롯"];
@@ -224,12 +233,11 @@ const IndicatorSeriesContainer: React.FC<IndicatorSeriesContainerProps> = ({
                         pointMarkersVisible={pointMarkersVisible}
                         pointMarkersRadius={pointMarkersRadius}
                         indicatorName={indicatorName}
-                        initialData={indicatorDataMap[indicatorName] || []}
+                        initialDataRef={holderOf(indicatorName)}
                         priceStep={priceStep}
                         pricePrecision={pricePrecision}
                     />
                 );
-                componentCount++;
             } else if (plotType === "기준선") {
                 comps.push(
                     <BaselineSeriesTemplate
@@ -252,12 +260,11 @@ const IndicatorSeriesContainer: React.FC<IndicatorSeriesContainerProps> = ({
                         pointMarkersVisible={pointMarkersVisible}
                         pointMarkersRadius={pointMarkersRadius}
                         indicatorName={indicatorName}
-                        initialData={indicatorDataMap[indicatorName] || []}
+                        initialDataRef={holderOf(indicatorName)}
                         priceStep={priceStep}
                         pricePrecision={pricePrecision}
                     />
                 );
-                componentCount++;
             } else if (plotType === "히스토그램") {
                 comps.push(
                     <HistogramSeriesTemplate
@@ -271,12 +278,11 @@ const IndicatorSeriesContainer: React.FC<IndicatorSeriesContainerProps> = ({
                         color={plot["양봉일 때 히스토그램 색상"]}
                         bearishColor={plot["음봉일 때 히스토그램 색상"]}
                         indicatorName={indicatorName}
-                        initialData={indicatorDataMap[indicatorName] || []}
+                        initialDataRef={holderOf(indicatorName)}
                         priceStep={priceStep}
                         pricePrecision={pricePrecision}
                     />
                 );
-                componentCount++;
             } else if (plotType === "선") {
                 comps.push(
                     <LineSeriesTemplate
@@ -293,13 +299,12 @@ const IndicatorSeriesContainer: React.FC<IndicatorSeriesContainerProps> = ({
                         pointMarkersVisible={pointMarkersVisible}
                         pointMarkersRadius={pointMarkersRadius}
                         indicatorName={indicatorName}
-                        initialData={indicatorDataMap[indicatorName] || []}
+                        initialDataRef={holderOf(indicatorName)}
                         plotFormat={plot["포맷"]}
                         priceStep={priceStep}
                         pricePrecision={pricePrecision}
                     />
                 );
-                componentCount++;
             }
         });
 
@@ -308,7 +313,7 @@ const IndicatorSeriesContainer: React.FC<IndicatorSeriesContainerProps> = ({
         return () => {
             cleanupPaneCount();
         };
-    }, [chart, config, indicatorDataMap, priceStep, pricePrecision, isCandleSeriesReady]);
+    }, [chart, config, indicatorVersion, priceStep, pricePrecision, isCandleSeriesReady]);
 
     // 시리즈가 실제로 생성된 후 stretchFactor 설정
     useEffect(() => {

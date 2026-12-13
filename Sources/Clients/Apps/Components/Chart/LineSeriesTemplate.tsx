@@ -17,14 +17,14 @@ export interface LineSeriesProps {
     pointMarkersVisible: boolean;
     pointMarkersRadius?: number;
     indicatorName: string;
-    initialData?: DataPoint[];
+    initialDataRef?: { current: DataPoint[] }; // 첫 데이터 (고정 참조: 큰 배열을 props로 넘기지 않음)
     plotFormat?: string;
     priceStep: number;
     pricePrecision: number;
 }
 
 export interface LineSeriesHandle {
-    updateData: (newIndicatorData: DataPoint[], options?: { reset?: boolean }) => void;
+    updateData: (newIndicatorData: DataPoint[], options?: { reset?: boolean; sync?: boolean }) => void;
     getDataCache: () => DataPoint[];
 }
 
@@ -39,17 +39,18 @@ const LineSeriesTemplate = forwardRef<LineSeriesHandle, LineSeriesProps>((props,
         pointMarkersVisible,
         pointMarkersRadius,
         indicatorName,
-        initialData = [],
+        initialDataRef,
         plotFormat,
         priceStep,
         pricePrecision
     } = props;
+    const initialData: DataPoint[] = initialDataRef?.current ?? [];
 
     const seriesRef = useRef<any>(null);
     const dataCacheRef = useRef<DataPoint[]>(initialData);
     const isInitializedRef = useRef<boolean>(false);
     const isUpdatingRef = useRef<boolean>(false);
-    const pendingUpdateRef = useRef<{ data: DataPoint[] } | null>(null);
+    const pendingUpdateRef = useRef<{ data: DataPoint[], reset?: boolean } | null>(null);
 
     useEffect(() => {
         if (!chart) return;
@@ -114,7 +115,7 @@ const LineSeriesTemplate = forwardRef<LineSeriesHandle, LineSeriesProps>((props,
             if (seriesRef.current && chart) {
                 try {
                     chart.removeSeries(seriesRef.current);
-                } catch (e) {
+                } catch {
                     // 차트가 이미 제거된 경우 무시
                 }
 
@@ -139,17 +140,20 @@ const LineSeriesTemplate = forwardRef<LineSeriesHandle, LineSeriesProps>((props,
     // 대기 중인 업데이트가 있으면 처리하는 함수
     const processPendingUpdate = () => {
         if (pendingUpdateRef.current && !isUpdatingRef.current) {
-            const {data} = pendingUpdateRef.current;
+            const {data, reset} = pendingUpdateRef.current;
             pendingUpdateRef.current = null;
-            updateDataInternal(data).then();
+            updateDataInternal(data, reset).then();
         }
     };
 
     // 내부 데이터 업데이트 함수 (Web Worker 활용)
-    const updateDataInternal = async (newIndicatorData: DataPoint[], reset = false) => {
-        if (isUpdatingRef.current) {
+    const updateDataInternal = async (newIndicatorData: DataPoint[], reset = false, sync = false) => {
+        // sync: 차트 구간 교체 시 캔들과 같은 프레임에 반영 (화면 위치 보정이 한 번에 맞도록)
+        if (sync) {
+            pendingUpdateRef.current = null;
+        } else if (isUpdatingRef.current) {
             // 이미 업데이트 중이면 나중에 처리하도록 보관
-            pendingUpdateRef.current = {data: newIndicatorData};
+            pendingUpdateRef.current = {data: newIndicatorData, reset};
             return;
         }
 
@@ -166,7 +170,7 @@ const LineSeriesTemplate = forwardRef<LineSeriesHandle, LineSeriesProps>((props,
             }
 
             // 레이아웃 계산 최적화를 위해 requestAnimationFrame 사용
-            requestAnimationFrame(() => {
+            (sync ? (cb: () => void) => cb() : (cb: () => void) => requestAnimationFrame(cb))(() => {
                 if (!seriesRef.current) {
                     isUpdatingRef.current = false;
                     processPendingUpdate();
@@ -211,15 +215,17 @@ const LineSeriesTemplate = forwardRef<LineSeriesHandle, LineSeriesProps>((props,
     };
 
     useImperativeHandle(ref, () => ({
-        updateData(newIndicatorData: DataPoint[], options?: { reset?: boolean }) {
+        updateData(newIndicatorData: DataPoint[], options?: { reset?: boolean; sync?: boolean }) {
             const reset = options?.reset || false;
-            updateDataInternal(newIndicatorData, reset).then();
+            updateDataInternal(newIndicatorData, reset, !!(options as any)?.sync).then();
         },
 
         // getDataCache 메서드 추가 - TopInfo에서 최신 데이터를 얻을 수 있도록
         getDataCache() {
             return [...dataCacheRef.current];
-        }
+        },
+
+        // 오른쪽 끝을 이 시각까지 잘라냄: setData 없이 끝에서 빼기만 (구간 전체를 다시 계산하지 않음)
     }));
 
     return null;

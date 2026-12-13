@@ -1,5 +1,11 @@
 import {CandlestickSeries, HistogramSeries, IChartApi, UTCTimestamp} from 'lightweight-charts';
 
+// 캔들 · 거래량 색 (앱 공통 상승 · 하락 토큰과 같은 값)
+const CANDLE_UP = "#2fcb8c";
+const CANDLE_DN = "#f5506a";
+const VOLUME_UP = "rgba(47, 203, 140, 0.4)";
+const VOLUME_DN = "rgba(245, 80, 106, 0.4)";
+
 export interface CandleData {
     time: UTCTimestamp;
     open: number;
@@ -24,12 +30,32 @@ export interface PositionSettings {
     };
 }
 
+// 같은 봉 객체들이 같은 순서로 들어 있으면 같은 데이터 (복사본 배열도 같다고 봄)
+const sameBars = (a: CandleData[] | null, b: CandleData[]): boolean => {
+    if (!a || a.length !== b.length) {
+        return false;
+    }
+
+    for (let i = 0; i < b.length; i++) {
+        if (a[i] !== b[i]) {
+            return false;
+        }
+    }
+
+    return true;
+};
+
 class CandleStickRenderer {
     private readonly chart: IChartApi | null;
     private mainSeries: ReturnType<IChartApi['addSeries']> | null = null;
     private volumeSeries: ReturnType<IChartApi['addSeries']> | null = null;
     private readonly priceStep: number;
     private readonly pricePrecision: number;
+
+    // 시리즈마다 마지막으로 넣은 봉 배열: 같은 데이터를 다시 넣지 않음
+    //   (setData는 모든 시리즈의 시간축을 다시 합쳐 6만 봉에 수백 ms → 첫 화면 · 심볼 전환이 그만큼 늦어짐)
+    private volumeBars: CandleData[] | null = null;
+    private mainBars: CandleData[] | null = null;
 
     constructor({chart, priceStep, pricePrecision}: CandleStickRendererProps) {
         this.chart = chart;
@@ -85,12 +111,12 @@ class CandleStickRenderer {
         try {
             // 메인 캔들스틱 시리즈 생성 (마지막에 생성하여 Z-index 최상위 확보)
             this.mainSeries = this.chart.addSeries(CandlestickSeries, {
-                upColor: "#4caf50",
-                downColor: "#f23645",
-                borderUpColor: "#4caf50",
-                borderDownColor: "#f23645",
-                wickUpColor: "#4caf50",
-                wickDownColor: "#f23645",
+                upColor: CANDLE_UP,
+                downColor: CANDLE_DN,
+                borderUpColor: CANDLE_UP,
+                borderDownColor: CANDLE_DN,
+                wickUpColor: CANDLE_UP,
+                wickDownColor: CANDLE_DN,
                 priceFormat: {
                     type: 'price',
                     minMove: this.priceStep,
@@ -141,6 +167,66 @@ class CandleStickRenderer {
             this.chart.removeSeries(this.volumeSeries);
             this.volumeSeries = null;
         }
+
+        this.mainBars = null;
+        this.volumeBars = null;
+    }
+
+    // 거래량 시리즈만 반영 (구간 이어 붙이기를 프레임마다 나눠 반영할 때 씀)
+    public updateVolume(data: CandleData[]) {
+        if (!this.volumeSeries || sameBars(this.volumeBars, data)) {
+            return;
+        }
+
+        this.volumeBars = data.slice();
+        this.volumeSeries.setData(data.map((bar, index) => {
+            if (bar.close === null || bar.open === null) {
+                return {
+                    time: bar.time,
+                    value: bar.volume === null ? NaN : bar.volume,
+                    color: VOLUME_UP
+                };
+            }
+
+            let color: string;
+
+            // 시가 == 종가인 경우 (도지 캔들)
+            if (bar.open === bar.close) {
+                // 첫 번째 캔들이거나 이전 종가가 없으면 기본 캔들 색상 로직 사용
+                if (index === 0 || data[index - 1].close === null) {
+                    color = bar.close >= bar.open ? VOLUME_UP : VOLUME_DN;
+                } else {
+                    // 이전 종가와 비교
+                    const previousClose = data[index - 1].close;
+                    color = bar.close >= previousClose ? VOLUME_UP : VOLUME_DN;
+                }
+            } else {
+                // 기존 방식: 시가 vs 종가
+                color = bar.close >= bar.open ? VOLUME_UP : VOLUME_DN;
+            }
+
+            return {
+                time: bar.time,
+                value: bar.volume === null ? NaN : bar.volume,
+                color: color
+            };
+        }));
+    }
+
+    // 캔들스틱 시리즈만 반영
+    public updateMain(data: CandleData[]) {
+        if (!this.mainSeries || sameBars(this.mainBars, data)) {
+            return;
+        }
+
+        this.mainBars = data.slice();
+        this.mainSeries.setData(data.map(bar => ({
+            time: bar.time,
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+            close: bar.close
+        })));
     }
 
     public updateData(data: CandleData[], positionSettings?: PositionSettings) {
@@ -149,52 +235,8 @@ class CandleStickRenderer {
         }
 
         try {
-            // 볼륨 데이터 업데이트
-            if (this.volumeSeries) {
-                this.volumeSeries.setData(data.map((bar, index) => {
-                    if (bar.close === null || bar.open === null) {
-                        return {
-                            time: bar.time,
-                            value: bar.volume === null ? NaN : bar.volume,
-                            color: "#08998180"
-                        };
-                    }
-
-                    let color: string;
-
-                    // 시가 == 종가인 경우 (도지 캔들)
-                    if (bar.open === bar.close) {
-                        // 첫 번째 캔들이거나 이전 종가가 없으면 기본 캔들 색상 로직 사용
-                        if (index === 0 || data[index - 1].close === null) {
-                            color = bar.close >= bar.open ? "#08998180" : "#ef535080";
-                        } else {
-                            // 이전 종가와 비교
-                            const previousClose = data[index - 1].close;
-                            color = bar.close >= previousClose ? "#08998180" : "#ef535080";
-                        }
-                    } else {
-                        // 기존 방식: 시가 vs 종가
-                        color = bar.close >= bar.open ? "#08998180" : "#ef535080";
-                    }
-
-                    return {
-                        time: bar.time,
-                        value: bar.volume === null ? NaN : bar.volume,
-                        color: color
-                    };
-                }));
-            }
-
-            // 캔들스틱 데이터 업데이트
-            if (this.mainSeries) {
-                this.mainSeries.setData(data.map(bar => ({
-                    time: bar.time,
-                    open: bar.open,
-                    high: bar.high,
-                    low: bar.low,
-                    close: bar.close
-                })));
-            }
+            this.updateVolume(data);
+            this.updateMain(data);
 
             // 위치 설정이 있다면 적용
             if (positionSettings) {

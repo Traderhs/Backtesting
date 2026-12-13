@@ -1,19 +1,49 @@
+import {SymbolName} from '@/Components/Common/SymbolName';
 import React, {useEffect, useRef, useState} from "react";
 import {IChartApi} from "lightweight-charts";
 import {useLogo} from "@/Contexts/LogoContext";
 import "./TopInfo.css";
 import {CandleData} from './CandleStickRenderer';
+import {lowerIndexByTime} from './ChartDataClient';
+import {SymbolPicker} from '@/Components/Shell/ScreenTabs';
+
+const C_UP = "#2fcb8c";
+const C_DN = "#f5506a";
+const C_TEXT = "#f4f4f5";
+
+// 정렬된 배열에서 시각이 정확히 같은 항목의 인덱스 (없으면 -1)
+const indexOfTime = (arr: { time: any }[], t: number): number => {
+    if (!arr || arr.length === 0) {
+        return -1;
+    }
+
+    const i = lowerIndexByTime(arr, t);
+
+    return Number(arr[i].time) === t ? i : -1;
+};
 
 interface TopInfoProps {
     symbol: string;
     chart: IChartApi | null;
-    candleStickData: CandleData[];
+    candleDataRef: React.RefObject<CandleData[]>; // 받아 온 캔들 구간 (참조)
+    candleVersion: number;
     pricePrecision: number;
     containerRef: React.RefObject<HTMLDivElement | null>;
     config: any;
+    busy?: boolean; // 차트 로딩 중: 심볼 선택 막음
 }
 
-const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, pricePrecision, containerRef, config}) => {
+const TopInfo: React.FC<TopInfoProps> = ({
+                                             symbol,
+                                             chart,
+                                             candleDataRef,
+                                             candleVersion,
+                                             pricePrecision,
+                                             containerRef,
+                                             config,
+                                             busy
+                                         }) => {
+    const candleStickData = candleDataRef.current || [];
     // 가격 및 지표 정보를 업데이트하기 위한 상태
     const [priceInfo, setPriceInfo] = useState<string>("");
     const [indicatorInfo, setIndicatorInfo] = useState<string>("");
@@ -72,7 +102,7 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
         if (!indicatorConfig || !indicatorConfig['플롯']) return value.toString();
 
         const format = indicatorConfig['플롯']['포맷'];
-        let precision = indicatorConfig['플롯']['소수점 정밀도'];
+        const precision = indicatorConfig['플롯']['소수점 정밀도'];
 
         // 정밀도 결정
         let precisionValue = 0;
@@ -259,7 +289,7 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
 
                     repositionPaneLabels();
                 }
-            } catch (e) {
+            } catch {
                 // 안전을 위해 예외 무시
             }
 
@@ -290,8 +320,8 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
                 return;
             }
 
-            // crosshair의 time과 일치하는 캔들 인덱스 찾기 (없으면 마지막 캔들 사용)
-            let currentIndex = candleStickData.findIndex(item => item.time === param.time);
+            // crosshair의 time과 일치하는 캔들 인덱스 찾기 (없으면 마지막 캔들 사용) — 이진 탐색
+            let currentIndex = indexOfTime(candleStickData, Number(param.time));
             if (currentIndex === -1) {
                 currentIndex = candleStickData.length - 1;
             }
@@ -309,10 +339,12 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
                 const previousCandle = candleStickData[currentIndex - 1];
                 percentChange = (((currentCandle.close / previousCandle.close) - 1) * 100).toFixed(2);
             }
-            const percentString = percentChange ? ` (${percentChange}%)` : "";
-
-            // 양봉이면 초록, 음봉이면 빨강
-            const priceColor = currentCandle.close >= currentCandle.open ? "#4caf50" : "#f23645";
+            // 양봉이면 상승색, 음봉이면 하락색
+            const priceColor = currentCandle.close >= currentCandle.open ? C_UP : C_DN;
+            const changeColor = percentChange && Number(percentChange) < 0 ? C_DN : C_UP;
+            const percentString = percentChange
+                ? `<span class="ti-chg" style="color: ${changeColor}">(${Number(percentChange) > 0 ? "+" : ""}${percentChange}%)</span>`
+                : "";
 
             // 숫자 포맷팅 함수 - 3자리마다 쉼표 추가
             const formatPrice = (value: number) => {
@@ -331,7 +363,7 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
                     const unitValue = value / Math.pow(1000, unitIndex);
 
                     // 단위가 있을 때는 소수점 2자리까지 표시하되, 소수점 뒤 0 제거 코드 제거
-                    let formattedValue = unitValue.toFixed(2);
+                    const formattedValue = unitValue.toFixed(2);
                     // 소수점 뒤 0 제거 코드 제거
 
                     return `${formattedValue}${units[unitIndex]}`;
@@ -344,30 +376,16 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
                 }
             };
 
-            // 가격 정보를 구성 (심볼 오른쪽에 수평으로 표시)
+            // 가격 정보를 구성 (심볼 오른쪽에 수평으로 표시): 이름은 흐리게, 값은 봉 색 · 고정폭 숫자
+            const group = (label: string, value: string) =>
+                `<span class="price-group"><span class="price-label">${label}</span><span class="price-value" style="color: ${priceColor}">${value}</span></span>`;
             const priceHtml =
-                `
-                <span class="price-group">
-                  <span class="price-label">시가</span>
-                  <span class="price-value" style="color: ${priceColor}">${formatPrice(currentCandle.open)}</span>
-                </span>
-                <span class="price-group">
-                  <span class="price-label">고가</span>
-                  <span class="price-value" style="color: ${priceColor}">${formatPrice(currentCandle.high)}</span>
-                </span>
-                <span class="price-group">
-                  <span class="price-label">저가</span>
-                  <span class="price-value" style="color: ${priceColor}">${formatPrice(currentCandle.low)}</span>
-                </span>
-                <span class="price-group">
-                  <span class="price-label">종가</span>
-                  <span class="price-value" style="color: ${priceColor}">${formatPrice(currentCandle.close)}${percentString}</span>
-                </span>
-                <span class="price-group">
-                  <span class="price-label">거래량</span>
-                  <span class="price-value" style="color: ${priceColor}">${formatVolume(currentCandle.volume)}</span>
-                </span>
-                `;
+                group("시가", formatPrice(currentCandle.open)) +
+                group("고가", formatPrice(currentCandle.high)) +
+                group("저가", formatPrice(currentCandle.low)) +
+                group("종가", formatPrice(currentCandle.close)) +
+                percentString +
+                group("거래량", formatVolume(currentCandle.volume));
             setPriceInfo(priceHtml);
 
             // ------------------------------------------------------
@@ -383,18 +401,11 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
                 for (const seriesId in window.indicatorSeriesInfo) {
                     const info = window.indicatorSeriesInfo[seriesId];
 
-                    // 수정: 시리즈 참조를 통해 최신 데이터 확인
+                    // 시리즈가 setData 때마다 갱신하는 최신 데이터 (마우스 이동마다 복사하지 않음)
                     let dataArr = window.indicatorData[seriesId];
-
-                    // 이 부분 추가: window.indicatorSeriesRefs에서 데이터 확인 시도
-                    if (window.indicatorSeriesRefs && window.indicatorSeriesRefs[seriesId] &&
-                        window.indicatorSeriesRefs[seriesId].getDataCache) {
+                    if ((!dataArr || dataArr.length === 0) && window.indicatorSeriesRefs?.[seriesId]?.getDataCache) {
                         try {
-                            const seriesDataCache = window.indicatorSeriesRefs[seriesId].getDataCache();
-                            if (seriesDataCache && seriesDataCache.length > 0) {
-                                // 시리즈 캐시 데이터가 있으면 그것을 우선 사용
-                                dataArr = seriesDataCache;
-                            }
+                            dataArr = window.indicatorSeriesRefs[seriesId].getDataCache();
                         } catch (e) {
                             console.error(`[TopInfo] ${seriesId} 캐시 데이터 가져오기 실패:`, e);
                         }
@@ -403,51 +414,51 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
                     if (!dataArr) continue;
 
                     let value: string | number = "∅";
-                    let valueColor = "#ffffff"; // 기본 흰색
+                    let valueColor = C_TEXT; // 기본
 
-                    // 현재 커서의 time에 해당하는 데이터를 찾음
-                    for (let i = 0; i < dataArr.length; i++) {
-                        if (dataArr[i].time == param.time) {
-                            const indicatorValue = dataArr[i].value;
+                    // 현재 커서의 time에 해당하는 데이터를 찾음 (이진 탐색)
+                    const hit = indexOfTime(dataArr, Number(param.time));
+                    if (hit >= 0) {
+                        const i = hit;
 
-                            if (indicatorValue !== null) {
-                                value = indicatorValue;
-                            }
+                        const indicatorValue = dataArr[i].value;
 
-                            // 시리즈 유형별(Area, Baseline, Histogram, Line)로 색상 결정
-                            switch (info.seriesType) {
-                                case "Area":
-                                    // Area: lineColor(또는 기본 흰색)
-                                    valueColor = info.lineColor || "#ffffff";
-                                    break;
+                        if (indicatorValue !== null) {
+                            value = indicatorValue;
+                        }
 
-                                case "Baseline":
-                                    // Baseline: value가 baseValue보다 크면 topLineColor, 작으면 bottomLineColor
-                                    if (typeof value === "number" && !isNaN(value) && info.baseValue !== undefined) {
-                                        if (value > info.baseValue) {
-                                            valueColor = info.topLineColor || "#ffffff";
-                                        } else {
-                                            valueColor = info.bottomLineColor || "#ffffff";
-                                        }
+                        // 시리즈 유형별(Area, Baseline, Histogram, Line)로 색상 결정
+                        switch (info.seriesType) {
+                            case "Area":
+                                // Area: lineColor(또는 기본 흰색)
+                                valueColor = info.lineColor || C_TEXT;
+                                break;
+
+                            case "Baseline":
+                                // Baseline: value가 baseValue보다 크면 topLineColor, 작으면 bottomLineColor
+                                if (typeof value === "number" && !isNaN(value) && info.baseValue !== undefined) {
+                                    if (value > info.baseValue) {
+                                        valueColor = info.topLineColor || C_TEXT;
+                                    } else {
+                                        valueColor = info.bottomLineColor || C_TEXT;
                                     }
-                                    break;
+                                }
+                                break;
 
-                                case "Histogram":
-                                    // Histogram: 각 bar 데이터의 color
-                                    valueColor = dataArr[i].color || "#ffffff";
-                                    break;
+                            case "Histogram":
+                                // Histogram: 각 bar 데이터의 color
+                                valueColor = dataArr[i].color || C_TEXT;
+                                break;
 
-                                case "Line":
-                                    // Line: 설정된 lineColor
-                                    valueColor = info.lineColor || "#ffffff";
-                                    break;
-                            }
-                            break;
+                            case "Line":
+                                // Line: 설정된 lineColor
+                                valueColor = info.lineColor || C_TEXT;
+                                break;
                         }
                     }
 
                     // 지표 값 포맷팅
-                    let formattedValue = typeof value === "number" && !isNaN(value) ?
+                    const formattedValue = typeof value === "number" && !isNaN(value) ?
                         formatIndicatorValue(value, info.name) : value;
 
                     // pane 구분 (0 => 메인 차트, 1 이상 => 별도 페인)
@@ -455,17 +466,8 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
                         indicatorInfoPerPane[info.pane] = [];
                     }
 
-                    // HTML로 감싸서 색상 적용
-                    const lineHtml = `
-                        ${info.name}&nbsp;&nbsp;<span
-                            style="
-                            color: ${valueColor};
-                            position: relative;
-                            display: inline-block;
-                            top: 1px;
-                            margin-top: 1px;">
-                        ${formattedValue}</span>
-                    `;
+                    // 이름(흐리게) + 값(시리즈 색 · 고정폭 숫자)
+                    const lineHtml = `<span class="ti-ind-name">${info.name}</span><span class="ti-ind-value" style="color: ${valueColor}">${formattedValue}</span>`;
 
                     indicatorInfoPerPane[info.pane].push(lineHtml);
                 }
@@ -474,7 +476,7 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
             // 메인 차트(오버레이) 지표: pane 0에 표시
             if (indicatorInfoPerPane[0]) {
                 const mainIndicatorHTML = indicatorInfoPerPane[0]
-                    .map((line) => `<div style="margin-bottom:4px;">${line}</div>`)
+                    .map((line) => `<div class="ti-ind">${line}</div>`)
                     .join("");
                 setIndicatorInfo(mainIndicatorHTML);
             }
@@ -493,19 +495,8 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
                     if (!window.paneIndicatorDivs[pane]) {
                         const div = document.createElement("div");
                         div.id = "indicatorInfo_pane_" + pane;
-                        div.style.position = "absolute";
-                        div.style.left = "16px";
+                        div.className = "pane-info";
                         div.style.top = getPaneTopOffset(pane) + "px"; // 실제 높이를 기반으로 계산
-                        div.style.marginTop = "8px";
-                        div.style.zIndex = "1000";
-                        div.style.background = "rgba(17,17,17,0)";
-                        div.style.color = "white";
-                        div.style.padding = "8px 12px";
-                        div.style.borderRadius = "4px";
-                        div.style.fontFamily = "'Inter', 'Pretendard', sans-serif";
-                        div.style.lineHeight = "1.4";
-                        div.style.fontSize = "13px";
-                        div.style.pointerEvents = "none";
 
                         // containerRef가 제공된 경우 사용, 없으면 document.body에 추가
                         const container = containerRef?.current || document.body;
@@ -518,7 +509,7 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
                     if (window.paneIndicatorDivs[pane]) {
                         window.paneIndicatorDivs[pane].innerHTML = indicatorInfoPerPane[pane]
                             ? indicatorInfoPerPane[pane]
-                                .map((line) => `<div style="margin-bottom:2px;">${line}</div>`)
+                                .map((line) => `<div class="ti-ind">${line}</div>`)
                                 .join("")
                             : "";
                     }
@@ -541,23 +532,25 @@ const TopInfo: React.FC<TopInfoProps> = ({symbol, chart, candleStickData, priceP
             });
             window.paneIndicatorDivs = {};
         };
-    }, [chart, candleStickData, pricePrecision, containerRef]);
+    }, [chart, candleVersion, pricePrecision, containerRef]);
 
     return (
         <div className="top-info">
             <div className="top-info-row">
-                <div className="symbol-container">
-                    <img
-                        className="symbol-icon"
-                        src={currentLogoUrl}
-                        alt={symbol}
-                        style={{
-                            borderRadius: '50%',
-                            objectFit: 'cover',
-                        }}
-                    />
-                    <span className="symbol-text">{symbol}</span>
-                </div>
+                {config?.['심볼']?.length > 0 ? (
+                    <div className="ti-sym">
+                        <SymbolPicker symbols={config['심볼']} activeSymbol={symbol} busy={busy}/>
+                    </div>
+                ) : (
+                    <div className="symbol-container">
+                        <img
+                            className="symbol-icon"
+                            src={currentLogoUrl}
+                            alt={symbol}
+                        />
+                        <span className="symbol-text"><SymbolName symbol={symbol}/></span>
+                    </div>
+                )}
                 <div
                     id="candleData"
                     className="price-data"
