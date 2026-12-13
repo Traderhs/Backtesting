@@ -78,6 +78,9 @@ void Engine::Backtesting() {
   logger_->Log(INFO_L, std::format("백테스팅을 시작합니다."), __FILE__,
                __LINE__, true);
 
+  // 시작 자금 로그
+  LogBalance();
+
   try {
     BacktestingMain();
   } catch ([[maybe_unused]] const Bankruptcy& e) {
@@ -86,6 +89,9 @@ void Engine::Backtesting() {
     logger_->Log(ERROR_L, "파산으로 인해 백테스팅을 종료합니다.", __FILE__,
                  __LINE__, true);
   }
+
+  // 마지막 바에 로그가 없었다면 대기 중인 바 헤더는 기록하지 않음
+  logger_->ClearPendingBarHeader();
 
   RET_IF_STOP_REQUESTED()
 
@@ -938,6 +944,8 @@ void Engine::InitializeEngine() {
   magnifier_indices_ = &bar_->GetBarIndices(MAGNIFIER, "");
   mark_price_indices_ = &bar_->GetBarIndices(MARK_PRICE, "");
 
+  reference_wait_logged_.assign(trading_bar_num_symbols_, 0);
+
   // 가격 및 가격 타입 캐시 초기화
   price_cache_.resize(trading_bar_num_symbols_);
   price_type_cache_.resize(trading_bar_num_symbols_);
@@ -1259,20 +1267,21 @@ void Engine::BacktestingMain() {
     // =========================================================================
     // [진행 시각 로그]
     // =========================================================================
-    LogSeparator(false);
-
-    // 월이 바뀌는지 체크
-    bool log_to_console = false;
     if (current_open_time_ >= next_month_boundary_) {
-      log_to_console = true;
+      // 월이 바뀔 때는 콘솔 출력과 함께 바로 기록
       next_month_boundary_ = CalculateNextMonthBoundary(current_open_time_);
-    }
 
-    // 월이 바뀔 때만 콘솔에 로그 출력
-    logger_->Log(
-        INFO_L,
-        format("진행 시각: {}", UtcTimestampToUtcDatetime(current_open_time_)),
-        __FILE__, __LINE__, log_to_console);
+      logger_->ClearPendingBarHeader();
+      LogSeparator(false);
+      logger_->Log(INFO_L,
+                   format("진행 시각: {}",
+                          UtcTimestampToUtcDatetime(current_open_time_)),
+                   __FILE__, __LINE__, true);
+    } else {
+      // 그 외에는 이 바에서 다른 로그가 기록될 때만 구분선과 진행 시각을 기록
+      // (로그가 없는 바의 헤더는 남기지 않음)
+      logger_->SetPendingBarHeader(current_open_time_, __FILE__, __LINE__);
+    }
 
     // =========================================================================
     // [심볼별 트레이딩 진행 여부 및 진행 방법 결정]
@@ -1539,14 +1548,20 @@ void Engine::UpdateTradingStatus() {
              트레이딩 바 인덱스는 맞추어 흘러가야 Open Time, Close Time이 동기화
              되므로 인덱스 증가
              ※ 원래 트레이딩 바 인덱스는 활성화된 심볼에서만 증가함 */
-          logger_->Log(
-              WARN_L,
-              format("[{} {}] 참조 바 데이터가 아직 시작되지 않아 해당 심볼의 "
-                     "트레이딩을 진행할 수 없습니다. (참조 바가 시작되는 기준 "
-                     "Close Time: [{}])",
-                     symbol_names_[symbol_idx], timeframe,
-                     UtcTimestampToUtcDatetime(moved_close_time)),
-              __FILE__, __LINE__, false);
+          if (!reference_wait_logged_[symbol_idx]) {
+            // 같은 경고가 바마다 반복되지 않도록 심볼마다 한 번만 기록
+            reference_wait_logged_[symbol_idx] = 1;
+
+            logger_->Log(
+                WARN_L,
+                format(
+                    "[{} {}] 참조 바 데이터가 아직 시작되지 않아 해당 심볼의 "
+                    "트레이딩을 진행할 수 없습니다. (참조 바가 시작되는 기준 "
+                    "Close Time: [{}])",
+                    symbol_names_[symbol_idx], timeframe,
+                    UtcTimestampToUtcDatetime(moved_close_time)),
+                __FILE__, __LINE__, false);
+          }
 
           bar_->IncreaseBarIndex(TRADING, "", symbol_idx);
           can_use_reference = false;

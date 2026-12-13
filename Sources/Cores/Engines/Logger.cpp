@@ -8,18 +8,11 @@
 #endif
 #include <windows.h>
 #undef byte  // Windows에서 정의된 byte 매크로 제거
-#else
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <unistd.h>
 #endif
 
 // 표준 라이브러리
-#include <array>
-#include <atomic>
-#include <chrono>
-#include <cstdlib>
+#include <charconv>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <format>
@@ -27,7 +20,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
-#include <thread>
+#include <vector>
 
 // 파일 헤더
 #include "Engines/Logger.hpp"
@@ -41,16 +34,11 @@ using namespace backtesting::utils;
 
 namespace backtesting::logger {
 
-// Thread-local 변수 정의
-thread_local char format_cache[2048];
-thread_local char filename_cache[256];
+// 로그 파일 버퍼가 이 크기를 넘으면 파일에 작성
+static constexpr size_t kSinkFlushThreshold = 1 << 20;  // 1MB
 
-// 파일별 전용 버퍼 - 전역 static 변수
-static FastLogBuffer debug_buffer;
-static FastLogBuffer info_buffer;
-static FastLogBuffer warn_buffer;
-static FastLogBuffer error_buffer;
-static FastLogBuffer backtesting_buffer;
+// 트레이딩 바 헤더의 구분선 길이 (Engine::LogSeparator와 같은 길이)
+static constexpr size_t kSeparatorLength = 217;
 
 // 초기 로그 파일이 생성되는 임시 디렉터리
 // (프로젝트 디렉터리 입력 전 로그가 생성되는 경우를 대비하여 임시 로그 저장)
@@ -61,7 +49,56 @@ BACKTESTING_API mutex Logger::mutex_;
 BACKTESTING_API shared_ptr<Logger> Logger::instance_;
 BACKTESTING_API string Logger::log_directory_;
 
-// 빠른 레벨 문자열 반환 - 브랜치 예측 최적화
+// =============================================================================
+void LogSink::Open(const string& path, const ios::openmode mode) {
+  buffer_.clear();
+
+  // 줄바꿈은 항상 LF로 기록 (텍스트 모드 CRLF 변환 방지)
+  stream_.open(path, mode | ios::binary);
+
+  // 자체 버퍼로 모아서 쓰므로 스트림 버퍼는 사용하지 않음
+  stream_.rdbuf()->pubsetbuf(nullptr, 0);
+
+  if (buffer_.capacity() < kSinkFlushThreshold) {
+    buffer_.reserve(kSinkFlushThreshold + 64 * 1024);
+  }
+}
+
+void LogSink::Close() {
+  Flush();
+
+  if (stream_.is_open()) {
+    stream_.close();
+  }
+}
+
+void LogSink::Append(const char* data, const size_t len) {
+  // 닫힌 파일에 대한 로그는 기록하지 않음
+  if (!stream_.is_open()) {
+    return;
+  }
+
+  buffer_.append(data, len);
+
+  if (buffer_.size() >= kSinkFlushThreshold) {
+    Flush();
+  }
+}
+
+void LogSink::Flush() {
+  if (buffer_.empty()) {
+    return;
+  }
+
+  if (stream_.is_open()) {
+    stream_.write(buffer_.data(), static_cast<streamsize>(buffer_.size()));
+    stream_.flush();
+  }
+
+  buffer_.clear();
+}
+
+// =============================================================================
 const char* Logger::GetLevelString(const LogLevel level) {
   switch (level) {
     case INFO_L: {
@@ -109,83 +146,42 @@ const char* Logger::ExtractFilename(const char* filepath) {
   return filename;
 }
 
-size_t Logger::FormatMessageFast(char* buffer, const LogLevel level,
-                                 const char* file, const int line,
-                                 const char* message) {
+void Logger::AppendFormattedMessage(string& buffer, const LogLevel level,
+                                    const char* file, const int line,
+                                    const char* message,
+                                    const size_t message_len) {
+  // "[TIME] [LEVEL] [filename:line] | message\n" 형식
+  char time_buffer[32];
+  const size_t time_len = FormatCurrentTimeFast(time_buffer);
+
+  char line_buffer[16];
+  const auto [line_end, ec] =
+      to_chars(line_buffer, line_buffer + sizeof(line_buffer), line);
+
   const char* level_str = GetLevelString(level);
   const char* filename = ExtractFilename(file);
 
-  char* p = buffer;
-
-  // "[TIME] [LEVEL] [filename:line] | message" 형식
-  *p++ = '[';
-
-  // 시간 포맷팅 (최적화된 함수 사용)
-  const size_t time_len = FormatCurrentTimeFast(p);
-  p += time_len;
-
-  *p++ = ']';
-  *p++ = ' ';
-  *p++ = '[';
-
-  // 레벨 복사
-  const char* lvl = level_str;
-  while (*lvl) {
-    *p++ = *lvl++;
-  }
-
-  *p++ = ']';
-  *p++ = ' ';
-  *p++ = '[';
-
-  // 파일명 복사
-  const char* fn = filename;
-  while (*fn) {
-    *p++ = *fn++;
-  }
-
-  *p++ = ':';
-
-  // 라인 번호 변환 (역순으로 처리)
-  if (line == 0) {
-    *p++ = '0';
-  } else {
-    char temp_line[16];
-    int temp_idx = 0;
-    int temp_line_num = line;
-
-    while (temp_line_num > 0) {
-      temp_line[temp_idx++] = static_cast<char>('0' + temp_line_num % 10);
-      temp_line_num /= 10;
-    }
-
-    // 역순으로 복사
-    for (int i = temp_idx - 1; i >= 0; --i) {
-      *p++ = temp_line[i];
-    }
-  }
-
-  *p++ = ']';
-  *p++ = ' ';
-  *p++ = '|';
-  *p++ = ' ';
-
-  // 메시지 복사
-  const char* msg = message;
-  while (*msg) {
-    *p++ = *msg++;
-  }
-
-  *p++ = '\n';
-  *p = '\0';
-
-  return p - buffer;
+  buffer.push_back('[');
+  buffer.append(time_buffer, time_len);
+  buffer.append("] [");
+  buffer.append(level_str);
+  buffer.append("] [");
+  buffer.append(filename);
+  buffer.push_back(':');
+  buffer.append(line_buffer, line_end);
+  buffer.append("] | ");
+  buffer.append(message, message_len);
+  buffer.push_back('\n');
 }
 
 Logger::Logger(const string& debug_log_name, const string& info_log_name,
                const string& warn_log_name, const string& error_log_name,
                const string& backtesting_log_name)
-    : stop_logging_(false) {
+    : backtesting_log_created_in_current_session_(false),
+      has_pending_bar_header_(false),
+      pending_bar_open_time_(0),
+      pending_bar_file_(nullptr),
+      pending_bar_line_(0) {
   // 로그 디렉터리가 아직 설정되지 않은 경우에는 임시 디렉터리에 로그를 생성
   // SetLogDirectory가 호출되면 임시 로그 파일들을 프로젝트의 Logs로 이동
   string initial_log_path;
@@ -213,52 +209,22 @@ Logger::Logger(const string& debug_log_name, const string& info_log_name,
     initial_log_path = temp_log_directory + "/";
   }
 
-  debug_log_.open(initial_log_path + debug_log_name, ios::app);
-  info_log_.open(initial_log_path + info_log_name, ios::app);
-  warn_log_.open(initial_log_path + warn_log_name, ios::app);
-  error_log_.open(initial_log_path + error_log_name, ios::app);
+  debug_log_.Open(initial_log_path + debug_log_name, ios::app);
+  info_log_.Open(initial_log_path + info_log_name, ios::app);
+  warn_log_.Open(initial_log_path + warn_log_name, ios::app);
+  error_log_.Open(initial_log_path + error_log_name, ios::app);
 
   const string backtesting_log_path = initial_log_path + backtesting_log_name;
 
   // 생성자는 새 프로그램 실행이므로 항상 새로 시작
-  backtesting_log_.open(backtesting_log_path, ios::out | ios::trunc);
+  backtesting_log_.Open(backtesting_log_path, ios::out | ios::trunc);
   backtesting_log_temp_path_ = backtesting_log_path;
   backtesting_log_created_in_current_session_ = true;
 
-  // 파일 버퍼 크기 최적화 (128KB - 대용량 배치 쓰기에 최적)
-  static char debug_file_buf[128 * 1024];
-  static char info_file_buf[128 * 1024];
-  static char warn_file_buf[128 * 1024];
-  static char error_file_buf[128 * 1024];
-  static char backtesting_file_buf[128 * 1024];
-
-  debug_log_.rdbuf()->pubsetbuf(debug_file_buf, sizeof(debug_file_buf));
-  info_log_.rdbuf()->pubsetbuf(info_file_buf, sizeof(info_file_buf));
-  warn_log_.rdbuf()->pubsetbuf(warn_file_buf, sizeof(warn_file_buf));
-  error_log_.rdbuf()->pubsetbuf(error_file_buf, sizeof(error_file_buf));
-  backtesting_log_.rdbuf()->pubsetbuf(backtesting_file_buf,
-                                      sizeof(backtesting_file_buf));
-
-  // 고성능 비동기 스레드 시작
-  logging_thread_ = thread(&Logger::ProcessMultiBuffer, this);
-
-  // 스레드 우선순위 최적화 (백그라운드 작업이므로 낮은 우선순위)
-#ifdef _WIN32
-  SetThreadPriority(logging_thread_.native_handle(),
-                    THREAD_PRIORITY_BELOW_NORMAL);
-#else
-  sched_param sch_params;
-  sch_params.sched_priority = sched_get_priority_min(SCHED_IDLE);
-  pthread_setschedparam(logging_thread_.native_handle(), SCHED_IDLE,
-                        &sch_params);
-#endif
+  format_buffer_.reserve(4096);
 }
 
-Logger::~Logger() {
-  stop_logging_ = true;
-
-  FlushAllBuffers();
-}
+Logger::~Logger() { Shutdown(); }
 
 void Logger::Deleter::operator()(Logger* p) const {
   if (p) {
@@ -277,26 +243,14 @@ void Logger::SetLogDirectory(const string& log_directory) {
     // 이전에 생성된 로거 인스턴스가 있으면 파일을 닫고
     // 현재 디렉토리의 로그 파일들을 새 디렉토리로 이동
     if (instance_) {
-      // 파일을 전부 닫음
-      if (instance_->debug_log_.is_open()) {
-        instance_->debug_log_.close();
-      }
+      lock_guard lock(instance_->write_mutex_);
 
-      if (instance_->info_log_.is_open()) {
-        instance_->info_log_.close();
-      }
-
-      if (instance_->warn_log_.is_open()) {
-        instance_->warn_log_.close();
-      }
-
-      if (instance_->error_log_.is_open()) {
-        instance_->error_log_.close();
-      }
-
-      if (instance_->backtesting_log_.is_open()) {
-        instance_->backtesting_log_.close();
-      }
+      // 버퍼를 쓰고 파일을 전부 닫음
+      instance_->debug_log_.Close();
+      instance_->info_log_.Close();
+      instance_->warn_log_.Close();
+      instance_->error_log_.Close();
+      instance_->backtesting_log_.Close();
 
       // 기본 파일 이름 설정
       const string& debug_name = "debug.log";
@@ -334,8 +288,8 @@ void Logger::SetLogDirectory(const string& log_directory) {
               if (const string& target_path =
                       format("{}/{}", log_directory, file);
                   filesystem::exists(target_path)) {
-                ofstream target_file(target_path, ios::app);
-                ifstream source_file(src);
+                ofstream target_file(target_path, ios::app | ios::binary);
+                ifstream source_file(src, ios::binary);
 
                 target_file << source_file.rdbuf();
                 target_file.close();
@@ -354,16 +308,10 @@ void Logger::SetLogDirectory(const string& log_directory) {
       }
 
       // 새 위치에 파일 다시 열기
-      instance_->debug_log_.open(log_directory + "/" + debug_name, ios::app);
-      instance_->info_log_.open(log_directory + "/" + info_name, ios::app);
-      instance_->warn_log_.open(log_directory + "/" + warn_name, ios::app);
-      instance_->error_log_.open(log_directory + "/" + error_name, ios::app);
-
-      // 파일 버퍼 크기 재설정
-      instance_->debug_log_.rdbuf()->pubsetbuf(nullptr, 0);
-      instance_->info_log_.rdbuf()->pubsetbuf(nullptr, 0);
-      instance_->warn_log_.rdbuf()->pubsetbuf(nullptr, 0);
-      instance_->error_log_.rdbuf()->pubsetbuf(nullptr, 0);
+      instance_->debug_log_.Open(log_directory + "/" + debug_name, ios::app);
+      instance_->info_log_.Open(log_directory + "/" + info_name, ios::app);
+      instance_->warn_log_.Open(log_directory + "/" + warn_name, ios::app);
+      instance_->error_log_.Open(log_directory + "/" + error_name, ios::app);
 
       // 백테스팅 로그 경로 업데이트
       instance_->backtesting_log_temp_path_ =
@@ -375,9 +323,8 @@ void Logger::SetLogDirectory(const string& log_directory) {
               ? ios::app
               : ios::out | ios::trunc;
 
-      instance_->backtesting_log_.open(instance_->backtesting_log_temp_path_,
+      instance_->backtesting_log_.Open(instance_->backtesting_log_temp_path_,
                                        mode);
-      instance_->backtesting_log_.rdbuf()->pubsetbuf(nullptr, 0);
 
       // 이제 현재 세션에서 관리되는 것으로 표시
       instance_->backtesting_log_created_in_current_session_ = true;
@@ -409,33 +356,13 @@ shared_ptr<Logger>& Logger::GetLogger(const string& debug_log_name,
 }
 
 void Logger::Shutdown() {
-  stop_logging_ = true;
+  lock_guard lock(write_mutex_);
 
-  if (logging_thread_.joinable()) {
-    logging_thread_.join();
-  }
-
-  FlushAllBuffers();
-
-  if (debug_log_.is_open()) {
-    debug_log_.close();
-  }
-
-  if (info_log_.is_open()) {
-    info_log_.close();
-  }
-
-  if (warn_log_.is_open()) {
-    warn_log_.close();
-  }
-
-  if (error_log_.is_open()) {
-    error_log_.close();
-  }
-
-  if (backtesting_log_.is_open()) {
-    backtesting_log_.close();
-  }
+  debug_log_.Close();
+  info_log_.Close();
+  warn_log_.Close();
+  error_log_.Close();
+  backtesting_log_.Close();
 }
 
 void Logger::ResetLogger(const string& debug_log_name,
@@ -458,281 +385,153 @@ void Logger::ResetLogger(const string& debug_log_name,
   }
 }
 
-NO_INLINE void Logger::ProcessMultiBuffer() {
-  int consecutive_idle_count = 0;
-
-  while (!stop_logging_) {
-    bool any_work = false;
-
-    // 각 버퍼를 순회하면서 플러시할 데이터가 있는지 확인
-    PREFETCH_READ(&info_buffer);
-    any_work |= FlushBufferIfReady(debug_buffer, debug_log_);
-
-    PREFETCH_READ(&warn_buffer);
-    any_work |= FlushBufferIfReady(info_buffer, info_log_);
-
-    PREFETCH_READ(&error_buffer);
-    any_work |= FlushBufferIfReady(warn_buffer, warn_log_);
-
-    PREFETCH_READ(&backtesting_buffer);
-    any_work |= FlushBufferIfReady(error_buffer, error_log_);
-
-    any_work |= FlushBufferIfReady(backtesting_buffer, backtesting_log_);
-
-    // 작업이 없으면 짧은 Sleep (조건 변수보다 빠름)
-    if (!any_work) {
-      consecutive_idle_count++;
-#ifdef _WIN32
-      // Windows: 고정밀 Sleep
-      Sleep(0);  // 즉시 양보만
-#else
-      usleep(sleep_time);
-#endif
-    } else {
-      consecutive_idle_count = 0;  // 작업이 있으면 리셋
-    }
-  }
-
-  FlushAllBuffers();
-}
-
-bool Logger::FlushBufferIfReady(FastLogBuffer& buffer, ofstream& file) {
-  // 현재 사용 중인 버퍼의 반대편 버퍼만 체크 (더블 버퍼링 최적화)
-  const size_t current_idx = buffer.current_buffer.load(memory_order_acquire);
-  const size_t flush_idx = (current_idx + 1) % FastLogBuffer::max_buffers;
-
-  auto& buf = buffer.buffers[flush_idx];
-
-  // ready_to_flush가 true인 버퍼만 플러시
-  if (buf.ready_to_flush.load(memory_order_acquire)) {
-    if (const size_t data_size = buf.write_pos.load(memory_order_acquire);
-        data_size > 0) {
-      file.write(buf.data, static_cast<streamsize>(data_size));
-      file.flush();
-      buf.reset();
-      return true;
-    }
-  }
-
-  return false;
-}
-
 void Logger::FlushAllBuffers() {
-  for (size_t i = 0; i < FastLogBuffer::max_buffers; ++i) {
-    FlushBuffer(debug_buffer, i, debug_log_);
-    FlushBuffer(info_buffer, i, info_log_);
-    FlushBuffer(warn_buffer, i, warn_log_);
-    FlushBuffer(error_buffer, i, error_log_);
-    FlushBuffer(backtesting_buffer, i, backtesting_log_);
-  }
+  lock_guard lock(write_mutex_);
+
+  debug_log_.Flush();
+  info_log_.Flush();
+  warn_log_.Flush();
+  error_log_.Flush();
+  backtesting_log_.Flush();
 }
 
-void Logger::FlushBuffer(FastLogBuffer& buffer, const size_t buffer_idx,
-                         ofstream& file) {
-  auto& buf = buffer.buffers[buffer_idx];
+void Logger::Log(const LogLevel& log_level, const string& message,
+                 const char* file, const int line, const bool log_to_console) {
+  lock_guard lock(write_mutex_);
 
-  if (const size_t data_size = buf.write_pos.load(memory_order_acquire);
-      data_size > 0) {
-    file.write(buf.data, static_cast<streamsize>(data_size));
-    file.flush();
-    buf.reset();
-  }
-}
-
-FORCE_INLINE void Logger::Log(const LogLevel& log_level, const string& message,
-                              const string& file, const int line,
-                              const bool log_to_console) {
-  // 프리페치로 format_cache 미리 로드
-  PREFETCH_WRITE(format_cache);
-
-  // 메시지 포맷팅 (thread-local 캐시 사용)
-  const size_t msg_len = FormatMessageFast(format_cache, log_level,
-                                           file.c_str(), line, message.c_str());
+  // 메시지 포맷팅 (재사용 버퍼)
+  format_buffer_.clear();
+  AppendFormattedMessage(format_buffer_, log_level, file, line, message.data(),
+                         message.size());
 
   // 콘솔 출력 (필요한 경우만)
-  if (UNLIKELY(log_to_console)) {
-    // 브랜치 예측 최적화된 레벨 문자열 선택
-    const char* level_str;
-    switch (log_level) {
-      case INFO_L: {
-        level_str = "INFO_L";
-        break;
-      }
-
-      case BALANCE_L: {
-        level_str = "BALANCE_L";
-        break;
-      }
-
-      case WARN_L: {
-        level_str = "WARN_L";
-        break;
-      }
-
-      case ERROR_L: {
-        level_str = "ERROR_L";
-        break;
-      }
-
-      case DEBUG_L: {
-        level_str = "DEBUG_L";
-        break;
-      }
-
-      default: {
-        level_str = "INFO_L";
-        break;
-      }
-    }
-
-    format_cache[msg_len - 1] = '\0';  // \n 제거
-    ConsoleLog(level_str, format_cache);
-    format_cache[msg_len - 1] = '\n';  // 복원
+  if (log_to_console) [[unlikely]] {
+    ConsoleLog(log_level, format_buffer_.data(), format_buffer_.size() - 1);
   }
 
-  // 멀티 버퍼에 한 번만 쓰기 (로그 레벨 + 백테스팅 로그 동시 처리)
-  WriteToBuffersFast(log_level, format_cache, msg_len);
+  WriteLine(log_level, format_buffer_.data(), format_buffer_.size(),
+            log_to_console);
 }
 
 void Logger::LogNoFormat(const LogLevel& log_level, const string& message,
                          const bool log_to_console) {
+  lock_guard lock(write_mutex_);
+
   // 콘솔 출력 (필요한 경우만)
-  if (UNLIKELY(log_to_console)) {
-    // 브랜치 예측 최적화된 레벨 문자열 선택
-    const char* level_str;
-    switch (log_level) {
-      case INFO_L: {
-        level_str = "INFO_L";
-        break;
-      }
-
-      case BALANCE_L: {
-        level_str = "BALANCE_L";
-        break;
-      }
-
-      case WARN_L: {
-        level_str = "WARN_L";
-        break;
-      }
-
-      case ERROR_L: {
-        level_str = "ERROR_L";
-        break;
-      }
-
-      case DEBUG_L: {
-        level_str = "DEBUG_L";
-        break;
-      }
-
-      default: {
-        level_str = "INFO_L";
-        break;
-      }
-    }
-    ConsoleLog(level_str, message);
+  if (log_to_console) [[unlikely]] {
+    ConsoleLog(log_level, message.data(), message.size());
   }
 
-  // 개행 문자 추가 (최적화된 string 생성)
-  const string formatted_message = message + "\n";
+  string formatted_message;
+  formatted_message.reserve(message.size() + 1);
+  formatted_message.append(message);
+  formatted_message.push_back('\n');
 
-  // 멀티 버퍼에 한 번만 쓰기 (로그 레벨 + 백테스팅 로그 동시 처리)
-  WriteToBuffersFast(log_level, formatted_message.c_str(),
-                     formatted_message.length());
+  WriteLine(log_level, formatted_message.data(), formatted_message.size(),
+            log_to_console);
 }
 
-FORCE_INLINE void Logger::WriteToBuffersFast(const LogLevel log_level,
-                                             const char* RESTRICT data,
-                                             const size_t len) {
-  // 프리페치로 버퍼 메타데이터 미리 로드 (브랜치 예측 최적화)
-  FastLogBuffer* target_buffer;
+void Logger::SetPendingBarHeader(const int64_t open_time, const char* file,
+                                 const int line) {
+  lock_guard lock(write_mutex_);
+
+  has_pending_bar_header_ = true;
+  pending_bar_open_time_ = open_time;
+  pending_bar_file_ = file;
+  pending_bar_line_ = line;
+}
+
+void Logger::ClearPendingBarHeader() {
+  lock_guard lock(write_mutex_);
+
+  has_pending_bar_header_ = false;
+}
+
+void Logger::WriteLine(const LogLevel log_level, const char* data,
+                       const size_t len, const bool log_to_console) {
+  // 대기 중인 트레이딩 바 헤더를 먼저 기록
+  if (has_pending_bar_header_) {
+    has_pending_bar_header_ = false;
+
+    // 구분선
+    static const string separator = string(kSeparatorLength, '=') + "\n";
+    backtesting_log_.Append(separator.data(), separator.size());
+
+    // 진행 시각
+    const string& message =
+        "진행 시각: " + UtcTimestampToUtcDatetime(pending_bar_open_time_);
+
+    // format_buffer_에는 호출한 로그 줄이 들어 있으므로 별도 버퍼 사용
+    string header;
+    header.reserve(128);
+    AppendFormattedMessage(header, INFO_L, pending_bar_file_, pending_bar_line_,
+                           message.data(), message.size());
+    backtesting_log_.Append(header.data(), header.size());
+  }
+
+  // 백테스팅 로그에는 모든 로그를 기록
+  backtesting_log_.Append(data, len);
+
+  // 누적 로그 파일에는 레벨별로 기록
+  // (버퍼에 모았다가 기준 크기, 백테스팅 종료, 로거 종료 시 파일에 씀)
   switch (log_level) {
-    case INFO_L:  // 가장 자주 사용되는 케이스를 맨 위로
-      [[fallthrough]];
+    case INFO_L: {
+      // 매매 상세 INFO는 백테스팅 로그에만 기록하고,
+      // 콘솔에도 출력하는 실행 단계 INFO만 누적 기록
+      if (log_to_console) {
+        info_log_.Append(data, len);
+      }
+
+      return;
+    }
+
     case BALANCE_L: {
-      target_buffer = &info_buffer;  // BALANCE는 INFO와 같은 버퍼 사용
-      PREFETCH_WRITE(target_buffer);
-      break;
+      // 자금 로그는 백테스팅 로그에만 기록
+      return;
     }
 
     case WARN_L: {
-      target_buffer = &warn_buffer;
-      PREFETCH_WRITE(target_buffer);
-      break;
+      warn_log_.Append(data, len);
+      return;
     }
 
     case ERROR_L: {
-      target_buffer = &error_buffer;
-      PREFETCH_WRITE(target_buffer);
-      break;
+      error_log_.Append(data, len);
+      return;
     }
 
     case DEBUG_L: {
-      target_buffer = &debug_buffer;
-      PREFETCH_WRITE(target_buffer);
-      break;
+      debug_log_.Append(data, len);
+      return;
     }
-
-    default: {
-      target_buffer = &info_buffer;  // 기본값
-      PREFETCH_WRITE(target_buffer);
-      break;
-    }
-  }
-
-  // 백테스팅 버퍼 프리페치
-  PREFETCH_WRITE(&backtesting_buffer);
-
-  // 레벨별 버퍼에 쓰기 (가장 빠른 경로)
-  const bool level_written = target_buffer->write_message(data, len);
-
-  // 백테스팅 로그에 쓰기 (동시에 처리)
-  const bool backtesting_written =
-      backtesting_log_.is_open() && backtesting_buffer.write_message(data, len);
-
-  // 극한 상황에서만 직접 파일 쓰기 (매우 드물어야 함)
-  if (UNLIKELY(!level_written)) {
-    switch (log_level) {
-      case INFO_L:
-        [[fallthrough]];
-      case BALANCE_L: {
-        info_log_.write(
-            data, static_cast<streamsize>(len));  // BALANCE는 INFO 로그에 쓰기
-        break;
-      }
-
-      case WARN_L: {
-        warn_log_.write(data, static_cast<streamsize>(len));
-        break;
-      }
-
-      case ERROR_L: {
-        error_log_.write(data, static_cast<streamsize>(len));
-        break;
-      }
-
-      case DEBUG_L: {
-        debug_log_.write(data, static_cast<streamsize>(len));
-        break;
-      }
-    }
-  }
-
-  if (UNLIKELY(!backtesting_written && backtesting_log_.is_open())) {
-    backtesting_log_.write(data, static_cast<streamsize>(len));
   }
 }
 
-void Logger::ConsoleLog(const string& level, const string& message) {
-  if (level == "INFO_L") {
-    cout << "\033[38;2;200;200;200m" << message << "\033[0m" << endl;  // White
-  } else if (level == "BALANCE_L" || level == "DEBUG_L") {
-    cout << "\033[90m" << message << "\033[0m" << endl;  // Gray
-  } else if (level == "WARN_L") {
-    cout << "\033[33m" << message << "\033[0m" << endl;  // Yellow
-  } else if (level == "ERROR_L") {
-    cout << "\033[31m" << message << "\033[0m" << endl;  // Red
+void Logger::ConsoleLog(const LogLevel level, const char* message,
+                        const size_t len) {
+  const string_view text(message, len);
+
+  switch (level) {
+    case INFO_L: {
+      cout << "\033[38;2;200;200;200m" << text << "\033[0m" << endl;  // White
+      return;
+    }
+
+    case BALANCE_L:
+      [[fallthrough]];
+    case DEBUG_L: {
+      cout << "\033[90m" << text << "\033[0m" << endl;  // Gray
+      return;
+    }
+
+    case WARN_L: {
+      cout << "\033[33m" << text << "\033[0m" << endl;  // Yellow
+      return;
+    }
+
+    case ERROR_L: {
+      cout << "\033[31m" << text << "\033[0m" << endl;  // Red
+    }
   }
 }
 

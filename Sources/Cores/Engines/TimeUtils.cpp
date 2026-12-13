@@ -284,9 +284,9 @@ string FormatTimeDiff(const int64_t diff_ms) {
     return "동일봉 거래";
   }
 
-  // 1초 미만
+  // 1초 미만 (예: 0.432초. to_string은 0.432000초처럼 0이 붙음)
   if (diff_ms < kSecond) {
-    return to_string(static_cast<double>(diff_ms) / 1000.0) + "초";
+    return format("{}초", static_cast<double>(diff_ms) / 1000.0);
   }
 
   vector<pair<int64_t, string>> units = {

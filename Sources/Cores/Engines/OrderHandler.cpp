@@ -1543,6 +1543,11 @@ void OrderHandler::ExecuteFunding(const double funding_rate,
   const auto price_precision = symbol_info.GetPricePrecision();
   const auto qty_precision = symbol_info.GetQtyPrecision();
 
+  // 마지막 자금 로그 이후 펀딩비 정산으로 자금이 바뀌었는지 여부.
+  // 같은 펀딩 시각에 포지션이 없는 심볼까지 매번 자금 로그를 남기면
+  // 같은 자금 로그가 연달아 반복되므로 실제 정산이 있을 때만 기록
+  bool balance_changed = false;
+
   const auto& filled_entries = filled_entries_[symbol_idx];
   for (int order_idx = static_cast<int>(filled_entries.size() - 1);
        order_idx >= 0; order_idx--) {
@@ -1670,6 +1675,8 @@ void OrderHandler::ExecuteFunding(const double funding_rate,
                 ToFixedString(adjusted_liquidation_price, price_precision)),
             __FILE__, __LINE__);
       }
+
+      balance_changed = true;
     }
 
     // 펀딩비 지불로 할당 마진을 모두 소진하면 강제 청산
@@ -1693,11 +1700,16 @@ void OrderHandler::ExecuteFunding(const double funding_rate,
                            : bar_->GetBarData(MAGNIFIER, ""))
                           ->GetBar(symbol_idx, bar_->GetCurrentBarIndex())
                           .open);
+
+      // 강제 청산 체결 과정에서 현재 자금 로그를 이미 남김
+      balance_changed = false;
     }
   }
 
   // 펀딩비 정산 후 현재 자금 로그
-  engine_->LogBalance();
+  if (balance_changed) {
+    engine_->LogBalance();
+  }
 }
 
 void OrderHandler::FillLiquidation(const shared_ptr<Order>& filled_entry,

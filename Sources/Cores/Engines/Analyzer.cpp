@@ -1261,8 +1261,17 @@ void Analyzer::SaveBackBoard() const {
 
 void Analyzer::SaveBacktestingLog() const {
   try {
+    {
+      lock_guard lock(logger_->write_mutex_);
+
+      // 마지막 바에 로그가 없었다면 대기 중인 헤더는 기록하지 않음
+      logger_->has_pending_bar_header_ = false;
+
+      logger_->backtesting_log_.Close();
+    }
+
+    // 누적 로그 파일도 이 시점까지의 내용을 파일에 씀
     logger_->FlushAllBuffers();
-    logger_->backtesting_log_.close();
 
     fs::rename(logger_->backtesting_log_temp_path_,
                Backtesting::IsServerMode()

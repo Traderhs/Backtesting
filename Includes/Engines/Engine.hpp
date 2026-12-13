@@ -127,6 +127,9 @@ class BACKTESTING_API Engine final : public BaseEngine {
   vector<size_t>* magnifier_indices_;   // 각 심볼의 돋보기 바 인덱스
   vector<size_t>* mark_price_indices_;  // 각 심볼의 마크 가격 바 인덱스
 
+  // 참조 바 데이터 시작 전 대기 경고를 기록한 심볼 (심볼마다 한 번만 기록)
+  vector<uint8_t> reference_wait_logged_;
+
   // ===========================================================================
   vector<size_t> funding_rates_indices_;     // 각 심볼의 펀딩 비율 인덱스
   vector<double> next_funding_rates_;        // 다음 펀딩 비율
