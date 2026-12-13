@@ -1,0 +1,212 @@
+/* 앱 공용 툴팁 (차트 툴팁과 같은 바탕 · 테두리 · 그림자) */
+.bb-tip {
+    position: fixed;
+    z-index: 10000;
+    box-sizing: border-box;
+    border: 1px solid var(--bb-line2);
+    border-radius: 8px;
+    background: var(--bb-pop);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 50%), 0 2px 6px rgb(0 0 0 / 30%);
+    opacity: 0;
+    color: var(--bb-t2);
+    font-family: var(--bb-font);
+    font-size: 12.5px;
+    line-height: 18px;
+
+    /* 자동 줄바꿈 없음: 줄은 문구의 줄바꿈 문자로만 나눔 (식이 중간에 끊기지 않게) */
+    white-space: nowrap;
+    transform: translateY(4px);
+    pointer-events: none;
+}
+
+.bb-tip.below {
+    transform: translateY(-4px);
+}
+
+/* 등장: 살짝 떠오르며 나타남 (옮겨 가며 바뀔 때는 바로) */
+.bb-tip.on {
+    opacity: 1;
+    transform: none;
+    transition: opacity var(--bb-base) var(--bb-ease), transform var(--bb-base) var(--bb-ease);
+}
+
+.bb-tip.on.instant {
+    transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bb-tip,
+    .bb-tip.below {
+        transform: none;
+    }
+}
+
+/* 한 줄 (값 전체 · 짧은 안내) */
+.bb-tip.plain {
+    padding: 6px 10px;
+    color: var(--bb-t1);
+    font-variant-numeric: tabular-nums;
+}
+
+.bb-tip-d span,
+.bb-tip-f span span,
+.bb-tip-n span {
+    display: block;
+}
+
+/* 이름 → 설명 → 계산 → 참고 */
+.bb-tip.rich {
+    width: max-content;
+    padding: 10px 12px;
+}
+
+.bb-tip p {
+    margin: 0;
+}
+
+.bb-tip-t {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--bb-t1);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.bb-tip-f {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px !important;
+    padding-top: 8px;
+    border-top: 1px solid var(--bb-line);
+    color: var(--bb-t1);
+    font-variant-numeric: tabular-nums;
+}
+
+.bb-tip-f i {
+    flex: none;
+    color: var(--bb-t3);
+    font-style: normal;
+}
+
+.bb-tip-n {
+    margin-top: 6px !important;
+    color: var(--bb-t3);
+    font-size: 12px;
+    line-height: 17px;
+}
+
+.bb-tip-t + .bb-tip-f {
+    margin-top: 4px !important;
+}
+
+/* 차트 십자선의 x · y 축 값 표시: 툴팁(한 줄)과 같은 바탕 · 테두리 · 그림자 · 글자 (축 위라 둥글기 · 여백만 작게) */
+.bb-axis-tip {
+    box-sizing: border-box;
+    padding: 3px 8px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 6px;
+    background: var(--bb-pop);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 50%), 0 2px 6px rgb(0 0 0 / 30%);
+    color: var(--bb-t1);
+    font-family: var(--bb-font);
+    font-size: 12.5px;
+    font-weight: 400;
+    line-height: 18px;
+    white-space: nowrap;
+    pointer-events: none;
+    font-variant-numeric: tabular-nums;
+}
+
+/* =================================================================
+   차트 값 툴팁 (마우스를 올린 자리의 값)
+   - 모든 차트 같은 규칙: 바로 뜸 · 움직임 없음 · 커서 오른쪽 아래 16px (넘치면 왼쪽 · 위로)
+   - 설명 툴팁(.bb-tip)과 같은 바탕 · 테두리 · 그림자 · 글자
+   - 구성: 머리(이름 + 흐린 보조) → 구분선 → 이름 · 값 줄
+   ================================================================= */
+.bb-ctip {
+    position: absolute;
+    z-index: 5;
+    box-sizing: border-box;
+    padding: 10px 12px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 8px;
+    background: var(--bb-pop);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 50%), 0 2px 6px rgb(0 0 0 / 30%);
+    color: var(--bb-t2);
+    font-family: var(--bb-font);
+    font-size: 12.5px;
+    line-height: 18px;
+    white-space: nowrap;
+    pointer-events: none;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 창 좌표로 뜨는 경우 (표 칸 · 작은 막대: ChartTip 에 area 를 주지 않음) */
+.bb-ctip.fixed {
+    position: fixed;
+    z-index: 10000;
+}
+
+.bb-ctip-h {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--bb-line);
+}
+
+.bb-ctip-h > b {
+    color: var(--bb-t1);
+    font-weight: 600;
+}
+
+.bb-ctip-h > span {
+    color: var(--bb-t3);
+    font-size: 12px;
+}
+
+.bb-ctip-b {
+    padding-top: 2px;
+}
+
+.bb-ctip-r {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    margin-top: 6px;
+}
+
+.bb-ctip-r > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--bb-t3);
+}
+
+.bb-ctip-r > span > i {
+    flex: none;
+    width: 10px;
+    height: 2px;
+    border-radius: 1px;
+}
+
+.bb-ctip-r > strong {
+    color: var(--bb-t1);
+    font-weight: 500;
+}
+
+.bb-ctip-r > strong.up {
+    color: var(--bb-up);
+}
+
+.bb-ctip-r > strong.dn {
+    color: var(--bb-dn);
+}
+
+.bb-ctip-sep {
+    height: 1px;
+    margin: 8px 0 2px;
+    background: var(--bb-line);
+}

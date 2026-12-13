@@ -1,0 +1,446 @@
+/* =====================================================================
+ * 앱 공통 날짜 · 시각 선택 창 (Shell/CalendarPanel.tsx)
+ * - 본문 영역(상단바 · 사이드바 제외) 가운데에 띄움, 뒤 화면은 계속 조작 가능
+ * - 머리 부분을 끌어서 옮길 수 있음
+ * ===================================================================== */
+
+.bb-cal-overlay {
+    position: fixed;
+    z-index: 30000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    pointer-events: none;
+    inset: 44px 0 0 var(--bb-side-w);
+}
+
+@keyframes bb-cal-in {
+    from {
+        opacity: 0;
+        transform: translateY(3px);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+.bb-cal {
+    position: relative;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: 320px;
+
+    /* 창이 낮으면 날짜 칸만 스크롤 (머리 · 버튼은 늘 보임) */
+    max-height: 100%;
+    border: 1px solid var(--bb-line2);
+    border-radius: 12px;
+    background: var(--bb-pop);
+    box-shadow: 0 20px 48px rgb(0 0 0 / 55%), 0 2px 8px rgb(0 0 0 / 30%);
+    color: var(--bb-t1);
+    font-family: var(--bb-font);
+    animation: bb-cal-in 160ms var(--bb-ease);
+    pointer-events: auto;
+    user-select: none;
+}
+
+/* 한 줄 글자 세로 중앙 (앱 공통 방식) */
+.bb-cal-title,
+.bb-cal-month,
+.bb-cal-btn > span,
+.bb-cal-weekday,
+.bb-cal .calendar-day > span {
+    text-box: trim-both cap alphabetic;
+}
+
+/* ---------- 머리 ---------- */
+
+.bb-cal-head {
+    padding: 12px 12px 14px 16px;
+    border-bottom: 0;
+    cursor: grab;
+}
+
+.bb-cal-head.dragging {
+    cursor: grabbing;
+}
+
+.bb-cal-title-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    height: 28px;
+}
+
+.bb-cal-title {
+    margin: 0;
+    color: var(--bb-t1);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+}
+
+/* 제목 앞 흐린 이름 (상단 경로와 같은 모양) */
+.bb-cal-ctx {
+    color: var(--bb-t3);
+    font-weight: 500;
+}
+
+.bb-cal-ctx.sep {
+    margin: 0 7px;
+    color: var(--bb-t4);
+    font-weight: 400;
+}
+
+.bb-cal-ib {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--bb-t3);
+    transition: background-color 120ms ease, color 120ms ease;
+    cursor: pointer;
+}
+
+.bb-cal-ib:hover {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t1);
+}
+
+.bb-cal-ib:active {
+    background: var(--bb-ghost-press);
+    color: var(--bb-t1);
+}
+
+.bb-cal-ib:focus-visible,
+.bb-cal-btn:focus-visible,
+.bb-cal .calendar-day:focus-visible {
+    outline: 2px solid var(--bb-focus);
+    outline-offset: 1px;
+}
+
+/* ---------- 입력칸 ---------- */
+
+.bb-cal-fields {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+    margin-right: 4px;
+}
+
+.bb-cal-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    height: 34px;
+    padding: 0 4px 0 10px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 8px;
+    background: var(--bb-inp);
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+    cursor: text;
+}
+
+.bb-cal-field.date {
+    flex: 1.15;
+    min-width: 0;
+    padding-right: 10px;
+}
+
+.bb-cal-time {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+.bb-cal-field:hover {
+    border-color: rgb(255 255 255 / 20%);
+}
+
+.bb-cal-field:focus-within,
+.bb-cal-field.open {
+    border-color: rgb(233 184 78 / 55%);
+    background-color: #111115;
+    box-shadow: 0 0 0 1px rgb(233 184 78 / 18%);
+}
+
+.bb-cal-field-ic {
+    flex: none;
+    color: var(--bb-t3);
+}
+
+.bb-cal-field input {
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--bb-t1);
+    font-family: var(--bb-font);
+    font-size: 13.5px;
+    cursor: text;
+    caret-color: var(--bb-gold);
+    font-variant-numeric: tabular-nums;
+    outline: none;
+}
+
+.bb-cal-field input::placeholder {
+    color: rgb(255 255 255 / 30%);
+}
+
+.bb-cal-time-btn {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--bb-t3);
+    transition: background-color 120ms ease, color 120ms ease;
+    cursor: pointer;
+}
+
+.bb-cal-time-btn:hover:not(:disabled) {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t1);
+}
+
+.bb-cal-time.disabled .bb-cal-field {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.bb-cal-time.disabled input,
+.bb-cal-time-btn:disabled {
+    cursor: not-allowed;
+}
+
+/* 시각 목록 */
+.bb-cal-times {
+    position: absolute; /* 항목 offsetTop 기준 */
+    top: calc(100% + 6px);
+    right: 0;
+    left: 0;
+    z-index: 2;
+    box-sizing: border-box;
+    max-height: 232px;
+    padding: 4px;
+    overflow-y: auto;
+    animation: bb-dd-in 140ms var(--bb-ease);
+}
+
+.bb-cal .time-option {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 6px;
+    color: var(--bb-t1);
+    font-size: 13.5px;
+    line-height: 32px;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+}
+
+.bb-cal .time-option:hover {
+    background: var(--bb-ghost-hover);
+}
+
+.bb-cal .time-option:active {
+    background: var(--bb-ghost-press);
+}
+
+.bb-cal .time-option.selected {
+    background: var(--bb-sel);
+    color: var(--bb-gold2);
+    font-weight: 500;
+}
+
+/* ---------- 달 이동 ---------- */
+
+.bb-cal-nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    height: 44px;
+    padding: 0 12px 0 16px;
+    box-shadow: inset 0 1px 0 var(--bb-line);
+}
+
+.bb-cal-month {
+    color: var(--bb-t1);
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.bb-cal-nav-btns {
+    display: flex;
+    gap: 2px;
+}
+
+/* ---------- 날짜 칸 ---------- */
+
+.bb-cal-head,
+.bb-cal-nav,
+.bb-cal-foot {
+    flex: none;
+}
+
+.bb-cal-body {
+    min-height: 0;
+    padding: 0 12px 10px;
+    overflow-y: auto;
+}
+
+.bb-cal-weekdays,
+.bb-cal-days {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+}
+
+.bb-cal-weekdays {
+    height: 28px;
+}
+
+.bb-cal-weekday {
+    align-self: center;
+    color: var(--bb-t3);
+    font-size: 12px;
+    font-weight: 500;
+    text-align: center;
+}
+
+.bb-cal-weekday.sun {
+    color: rgb(245 80 106 / 75%);
+}
+
+.bb-cal-days {
+    gap: 2px;
+}
+
+.bb-cal .calendar-day {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 36px;
+    border-radius: 8px;
+    color: var(--bb-t1);
+    font-size: 13.5px;
+    transition: background-color 100ms ease, color 100ms ease;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+}
+
+.bb-cal .calendar-day:hover {
+    background: var(--bb-ghost-hover);
+}
+
+.bb-cal .calendar-day:active {
+    background: var(--bb-ghost-press);
+}
+
+.bb-cal .calendar-day.prev-month,
+.bb-cal .calendar-day.next-month {
+    color: var(--bb-t4);
+}
+
+/* 오늘: 금색 글자 + 아래 점 */
+.bb-cal .calendar-day.today {
+    color: var(--bb-gold2);
+    font-weight: 600;
+}
+
+.bb-cal .calendar-day.today::after {
+    position: absolute;
+    bottom: 5px;
+    left: 50%;
+    width: 4px;
+    height: 4px;
+    margin-left: -2px;
+    border-radius: 50%;
+    background: var(--bb-gold);
+    content: "";
+}
+
+/* 선택: 앱 공통 주 버튼과 같은 옅은 금색 면 + 테두리 */
+.bb-cal .calendar-day.selected {
+    background: var(--bb-sel);
+    box-shadow: inset 0 0 0 1px var(--bb-sel-line);
+    color: var(--bb-gold2);
+    font-weight: 600;
+}
+
+.bb-cal .calendar-day.selected:hover {
+    background: var(--bb-sel-hover);
+    box-shadow: inset 0 0 0 1px rgb(233 184 78 / 40%);
+}
+
+.bb-cal .calendar-day.selected:active {
+    background: var(--bb-sel-press);
+}
+
+/* ---------- 확인 · 취소 ---------- */
+
+.bb-cal-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px;
+    box-shadow: inset 0 1px 0 var(--bb-line);
+}
+
+.bb-cal-btn {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    box-sizing: border-box;
+    min-width: 64px;
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 8px;
+    background: var(--bb-fill);
+    color: var(--bb-t1);
+    font-family: var(--bb-font);
+    font-size: 13px;
+    font-weight: 500;
+    transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
+    cursor: pointer;
+}
+
+.bb-cal-btn.ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--bb-t2);
+}
+
+.bb-cal-btn.ghost:hover {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t1);
+}
+
+/* 확인 버튼 모양은 앱 공통 주 버튼 (Styles/theme.css) */
+
+.bb-cal-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}

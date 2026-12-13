@@ -23,6 +23,14 @@ export default tseslint.config(
                 'warn',
                 {allowConstantExport: true},
             ],
+            // 툴팁은 앱 공용 툴팁(Components/Common/Tooltip)만: DOM 요소에 title 대신 data-tip
+            'no-restricted-syntax': [
+                'warn',
+                {
+                    selector: "JSXOpeningElement[name.name=/^[a-z]/] > JSXAttribute[name.name='title']",
+                    message: '윈도우 기본 툴팁 대신 data-tip 을 쓰세요 (Components/Common/Tooltip).',
+                },
+            ],
         },
     },
 )

@@ -1,23 +1,38 @@
 .loading-screen {
+    position: absolute;
     z-index: 1000;
     display: flex;
     justify-content: center;
     align-items: center;
     width: 100%;
     height: 100%;
-    background-color: rgb(17 17 17 / 90%);
+    background-color: rgb(7 7 8 / 90%);
+    animation: loading-in 150ms var(--bb-ease) both;
     pointer-events: all;
     inset: 0;
 }
 
+/* 다른 스피너를 이어받음: 흐려짐 없이 바로 */
+.loading-screen.handoff {
+    animation: none;
+}
+
+@keyframes loading-in {
+    from {
+        opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .loading-screen {
+        animation: none;
+    }
+}
+
 .loading-overlay {
     position: absolute;
-    background-color: rgb(17 17 17 / 95%);
-    transform: translateZ(0);
-    transition: opacity 0.3s ease-out;
-    backface-visibility: hidden;
+    background-color: rgb(7 7 8 / 95%);
     inset: 0;
-    will-change: opacity;
 }
 
 .loading-spinner-frame {
@@ -31,14 +46,14 @@
 }
 
 .loading-spinner-ring {
-    width: 42px;
-    height: 42px;
+    box-sizing: border-box;
+    width: 32px;
+    height: 32px;
     margin: 0 auto;
-    border: 3px solid rgb(20 20 20 / 15%);
+    border: 2.5px solid rgb(255 255 255 / 8%);
     border-radius: 50%;
-    box-shadow: 0 0 20px rgb(255 215 0 / 15%);
     transform: translateZ(0);
     animation: spin 1s cubic-bezier(0.4, 0.1, 0.3, 1) infinite;
-    border-top-color: #FFD700;
+    border-top-color: var(--bb-gold);
     will-change: transform;
 }

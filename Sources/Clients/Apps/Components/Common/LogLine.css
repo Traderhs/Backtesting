@@ -1,0 +1,244 @@
+/* =================================================================
+   로그 한 줄 (전략 에디터 로그 · 백테스팅 로그 공용)
+   감싸는 쪽: container-name: se-log, 글꼴 var(--bb-mono) 12.5px / 22px
+   ================================================================= */
+
+/* 줄: 시:분:초 · 레벨 · 메시지 · 파일(오른쪽 끝, 흐리게 — 줄에 올리면 진하게) */
+.se-log-row {
+    position: relative;
+    display: grid;
+    align-items: start;
+    gap: 16px;
+    grid-template-columns: 64px 66px minmax(0, 1fr) minmax(200px, max-content);
+    padding: 1px 20px;
+}
+
+.se-log-row:hover {
+    background: rgb(255 255 255 / 7%);
+}
+
+/* 경고 · 오류: 왼쪽 2px 띠 + 옅은 바탕 */
+.se-log-row.warn {
+    background: rgb(233 184 78 / 5.5%);
+}
+
+.se-log-row.error {
+    background: rgb(245 80 106 / 7%);
+}
+
+/* 호버: 경고 · 오류 줄은 제 색으로 한 단계 진하게 */
+.se-log-row.warn:hover {
+    background: rgb(233 184 78 / 10%);
+}
+
+.se-log-row.error:hover {
+    background: rgb(245 80 106 / 12%);
+}
+
+.se-log-row.warn::before,
+.se-log-row.error::before {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 2px;
+    background: var(--bb-gold);
+    content: '';
+}
+
+.se-log-row.error::before {
+    background: var(--bb-dn);
+}
+
+.se-log-time {
+    color: var(--bb-t3);
+    white-space: nowrap;
+}
+
+/* 레벨: 점 + 글자. INFO 파랑 · WARN 금색 · ERROR 빨강 · BALANCE 보라 · DEBUG 회색 */
+.se-log-lv {
+    --lv: var(--bb-t3);
+
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    color: var(--lv);
+    font-family: var(--bb-font);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.se-log-lv i {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--lv);
+}
+
+.se-log-lv.info {
+    --lv: #7fb0fa;
+}
+
+.se-log-lv.warn {
+    --lv: var(--bb-gold);
+}
+
+.se-log-lv.error {
+    --lv: #ff7288;
+}
+
+.se-log-lv.balance {
+    --lv: #b49cf6;
+}
+
+/* 메시지: 본문은 한 단계 낮추고 값(숫자 · 칩)을 밝게. 길면 다음 줄로 */
+.se-log-msg {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--bb-t2);
+    white-space: pre-wrap;
+    word-break: keep-all;
+}
+
+.se-log-num {
+    color: #fff;
+    font-weight: 600;
+}
+
+.se-log-num.neg {
+    color: #ff8a9c;
+}
+
+/* 괄호 묶음: 줄에 다 안 들어가면 '(' 앞에서 통째로 다음 줄로 */
+.se-log-paren {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: top;
+}
+
+/* 둘째 항목부터: 자리가 모자라면 통째로 다음 줄로, 한 줄보다 길 때만 안에서 나뉨 */
+.se-log-part ~ .se-log-part {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: top;
+}
+
+.se-log-bar {
+    color: var(--bb-t4);
+}
+
+.se-log-chip {
+    display: inline-block;
+    margin: 0 1px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: var(--bb-fill-hover);
+    color: var(--bb-t1);
+    font-size: 12px;
+    line-height: 18px;
+}
+
+/* 줄 맨 앞 칩은 바탕 왼쪽 끝이 다른 줄 글자 시작선과 같도록 */
+.se-log-chip.lead {
+    margin-left: 0;
+}
+
+.se-log-chip.symbol {
+    padding-left: 4px;
+    font-weight: 600;
+}
+
+.se-log-logo {
+    position: relative;
+    top: 2px;
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-right: 5px;
+    border-radius: 50%;
+    object-fit: cover;
+    vertical-align: top;
+}
+
+.se-log-logo.ph {
+    background: rgb(255 255 255 / 10%);
+}
+
+/* 주문 이름 */
+.se-log-chip.order {
+    background: rgb(86 196 222 / 13%);
+    color: #8fdcee;
+}
+
+.se-log-chip.buy {
+    background: rgb(47 203 140 / 13%);
+    color: #5edcaa;
+}
+
+.se-log-chip.sell {
+    background: rgb(245 80 106 / 14%);
+    color: #ff8a9c;
+}
+
+.se-log-chip.liq {
+    background: rgb(245 80 106 / 85%);
+    color: #fff;
+}
+
+.se-log-chip.name {
+    background: rgb(233 184 78 / 12%);
+    color: var(--bb-gold2);
+}
+
+.se-log-chip.path {
+    background: rgb(138 180 248 / 10%);
+    color: #a9c7fa;
+}
+
+.se-log-chip.dt {
+    color: var(--bb-t2);
+}
+
+/* 파일:줄은 줄이지 않고 다 보임: 보통 이름은 200px 안이라 메시지 칸 폭이 줄마다 같고, 더 긴 이름만 그 줄 메시지 칸을 좁힘 */
+.se-log-file {
+    color: #70707b;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.se-log-row:hover .se-log-file {
+    color: var(--bb-t2);
+}
+
+/* 구분선: 봉 · 단계마다 위아래로 띄워 묶음을 나눔 */
+.se-log-sep {
+    height: 1px;
+    margin: 8px 16px;
+    background: var(--bb-line);
+}
+
+/* 좁으면 파일 열을 접어 메시지 폭을 확보 */
+@container se-log (max-width: 760px) {
+    .se-log-row {
+        grid-template-columns: 64px 66px minmax(0, 1fr);
+    }
+
+    .se-log-file {
+        display: none;
+    }
+}
+
+/* 아주 좁으면 시각 · 레벨 아래에 메시지를 전체 폭으로 */
+@container se-log (max-width: 520px) {
+    .se-log-row {
+        gap: 0 16px;
+        grid-template-columns: 64px minmax(0, 1fr);
+    }
+
+    .se-log-msg {
+        grid-column: 1 / -1;
+    }
+}

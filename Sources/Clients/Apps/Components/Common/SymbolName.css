@@ -1,0 +1,7 @@
+/* 심볼 이름의 페어 부분 (전략 에디터 심볼 카드 기준) */
+.bb-quote {
+    margin-left: 1px;
+    color: var(--bb-t3);
+    font-size: 0.93em;
+    font-weight: 500;
+}

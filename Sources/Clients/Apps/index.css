@@ -237,102 +237,7 @@ button:focus-visible {
     visibility: hidden;
 }
 
-/* 오른쪽에서 들어오는 애니메이션 */
-@keyframes slide-in-from-right {
-    0% {
-        opacity: 0;
-        transform: translateX(100%);
-    }
-
-    100% {
-        opacity: 1;
-        transform: translateX(0);
-    }
-}
-
-/* 왼쪽에서 들어오는 애니메이션 */
-@keyframes slide-in-from-left {
-    0% {
-        opacity: 0;
-        transform: translateX(-100%);
-    }
-
-    100% {
-        opacity: 1;
-        transform: translateX(0);
-    }
-}
-
-/* 왼쪽으로 나가는 애니메이션 */
-@keyframes slide-out-to-left {
-    0% {
-        opacity: 1;
-        transform: translateX(0);
-    }
-
-    100% {
-        opacity: 0;
-        transform: translateX(-100%);
-    }
-}
-
-/* 오른쪽으로 나가는 애니메이션 */
-@keyframes slide-out-to-right {
-    0% {
-        opacity: 1;
-        transform: translateX(0);
-    }
-
-    100% {
-        opacity: 0;
-        transform: translateX(100%);
-    }
-}
-
-/* 애니메이션 적용 - 뒤쪽 탭 선택 */
-.slide-in-right .tab-content-exit {
-    z-index: 1;
-    transform: translateZ(0);
-    animation: slide-out-to-left 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    pointer-events: none;
-    backface-visibility: hidden;
-    will-change: transform, opacity;
-}
-
-.slide-in-right .tab-content-enter {
-    z-index: 2;
-    transform: translateZ(0);
-    animation: slide-in-from-right 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    pointer-events: auto;
-    backface-visibility: hidden;
-    will-change: transform, opacity;
-}
-
-/* 애니메이션 적용 - 앞쪽 탭 선택 */
-.slide-in-left .tab-content-exit {
-    z-index: 1;
-    transform: translateZ(0);
-    animation: slide-out-to-right 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    pointer-events: none;
-    backface-visibility: hidden;
-    will-change: transform, opacity;
-}
-
-.slide-in-left .tab-content-enter {
-    z-index: 2;
-    transform: translateZ(0);
-    animation: slide-in-from-left 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    pointer-events: auto;
-    backface-visibility: hidden;
-    will-change: transform, opacity;
-}
-
-/* 애니메이션 완료 후 GPU 가속 속성 제거 - 텍스트 선명도 복원 */
-.tab-content:not(.tab-content-enter, .tab-content-exit) {
-    transform: none !important;
-    backface-visibility: visible !important;
-    will-change: auto !important;
-}
+/* 화면 전환 움직임은 App.tsx 의 화면 전환 루프가 맡음 (Styles/theme.css 설명, GPU 층 없이) */
 
 /* ===== Global Overlay Scrollbar Styles ===== */
 
@@ -354,14 +259,14 @@ button:focus-visible {
         min-height: 50px;
         border: 2px solid transparent; /* 경계선으로 마진 효과 */
         border-radius: 8px;
-        background-color: rgb(255 215 0 / 50%); /* 금색 계열 썸 */
+        background-color: rgb(233 184 78 / 50%); /* 금색 계열 썸 */
         background-clip: content-box; /* 경계선 영역 제외하고 배경 적용 */
         transition: background-color 0.2s ease; /* 호버 전환 효과 */
     }
 
     /* 호버 효과 */
     *::-webkit-scrollbar-thumb:hover {
-        background-color: rgb(255 215 0 / 70%); /* 호버 시 더 진한 금색 */
+        background-color: rgb(233 184 78 / 70%); /* 호버 시 더 진한 금색 */
     }
 
     /* 스크롤바 모서리 부분 투명하게 처리 */
@@ -380,14 +285,14 @@ button:focus-visible {
 
     /* 가로 스크롤바 호버 효과 */
     *::-webkit-scrollbar-thumb:horizontal:hover {
-        background-color: rgb(255 215 0 / 70%);
+        background-color: rgb(233 184 78 / 70%);
     }
 }
 
 /* WebKit 의사요소를 지원하지 않는 브라우저는 표준 속성 사용 */
 @supports not selector(::-webkit-scrollbar) {
     * {
-        scrollbar-color: rgb(255 215 0 / 50%) transparent;
+        scrollbar-color: rgb(233 184 78 / 50%) transparent;
         scrollbar-width: thin; /* thin이 6px와 가장 비슷함 */
     }
 }
@@ -404,6 +309,3 @@ button:focus-visible {
     isolation: isolate;
 }
 
-.log-list-outer {
-    overflow-x: scroll !important;
-}
