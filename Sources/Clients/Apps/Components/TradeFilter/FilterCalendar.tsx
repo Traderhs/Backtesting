@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import './FilterCalendar.css';
+import CalendarPanel from '@/Components/Shell/CalendarPanel';
 
 interface FilterCalendarProps {
     onClose: () => void;
@@ -9,6 +9,7 @@ interface FilterCalendarProps {
     lastSelectedDate?: Date | null;
     lastSelectedTime?: string;
     title?: string;
+    context?: string;   // 제목 앞 흐린 이름 (예: 진입 시각 / 시작)
 }
 
 // 타임프레임에 따른 시간 간격 생성 함수
@@ -128,6 +129,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
                                                            lastSelectedDate,
                                                            lastSelectedTime,
                                                            title,
+                                                           context,
                                                        }) => {
     const now = new Date();
 
@@ -675,7 +677,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
             const day = prevMonthDays - firstDay + i + 1;
             days.push(
                 <div
-                    key={`prev-${i}`}
+                    key={`prev-${currentYear}-${currentMonth}-${i}`}
                     className="calendar-day prev-month"
                     onClick={() => {
                         // 이전 달로 이동하고 해당 날짜 선택
@@ -688,7 +690,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
                         setDateInputValue(formatDate(newDate));
                     }}
                 >
-                    {day}
+                    <span>{day}</span>
                 </div>
             );
         }
@@ -702,11 +704,11 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
 
             days.push(
                 <div
-                    key={`current-${i}`}
+                    key={`current-${currentYear}-${currentMonth}-${i}`}
                     className={`calendar-day ${isSelected ? 'selected' : ''}`}
                     onClick={() => handleDateClick(i)}
                 >
-                    {i}
+                    <span>{i}</span>
                 </div>
             );
         }
@@ -717,7 +719,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
         for (let i = 1; i <= remainingCells; i++) {
             days.push(
                 <div
-                    key={`next-${i}`}
+                    key={`next-${currentYear}-${currentMonth}-${i}`}
                     className="calendar-day next-month"
                     onClick={() => {
                         // 다음 달로 이동하고 해당 날짜 선택
@@ -730,7 +732,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
                         setDateInputValue(formatDate(newDate));
                     }}
                 >
-                    {i}
+                    <span>{i}</span>
                 </div>
             );
         }
@@ -798,151 +800,54 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
     };
 
     const calendarElement = (
-        <div className="filter-calendar-overlay">
-            <div
-                ref={calendarRef}
-                className="filter-calendar-container"
-            >
-                <div
-                    ref={dragRef}
-                    className="filter-calendar-header"
-                    style={{cursor: isDragging ? 'grabbing' : 'grab'}}
-                    onMouseDown={handleMouseDown}
-                >
-                    {title && (
-                        <div className="calendar-title-row">
-                            <h3 className="filter-calendar-title">{title}</h3>
-                            <button
-                                className="close-button"
-                                onMouseDown={handleCloseButtonMouseDown}
-                                onMouseUp={handleCloseButtonMouseUp}
-                                onMouseLeave={handleCloseButtonMouseLeave}
-                            >×
-                            </button>
-                        </div>
-                    )}
-                    <div className="date-display">
-                        <div className="date-input-container">
-                            <input
-                                type="text"
-                                className="date-input"
-                                value={dateInputValue}
-                                onChange={handleDateInputChange}
-                                onBlur={handleDateInputBlur}
-                                onKeyDown={handleDateInputKeyDown}
-                                placeholder="날짜"
-                            />
-                            <div className="calendar-icon">
-                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16"
-                                     fill="currentColor">
-                                    <path
-                                        d="M19,4H18V2H16V4H8V2H6V4H5C3.89,4 3,4.9 3,6V20A2,2 0 0,0 5,22H19A2,2 0 0,0 21,20V6A2,2 0 0,0 19,4M19,20H5V10H19V20M19,8H5V6H19V8Z"/>
-                                </svg>
-                            </div>
-                        </div>
-                        {!isDailyOrHigher && (
-                            <div className="selected-time">
-                                <div
-                                    className="time-dropdown"
-                                    ref={timeDropdownRef}
-                                >
-                                    <div className="time-display" onClick={() => {
-                                        if (!wasDragging) {
-                                            setIsTimeDropdownOpen(!isTimeDropdownOpen);
-                                        }
-                                    }}>
-                                        <input
-                                            type="text"
-                                            className="time-input"
-                                            value={timeInputValue}
-                                            onChange={handleTimeInputChange}
-                                            onBlur={handleTimeInputBlur}
-                                            onKeyDown={handleTimeInputKeyDown}
-                                            placeholder="시간"
-                                            onClick={handleTimeInputClick}
-                                        />
-                                        <div className="clock-icon" onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (!wasDragging) {
-                                                setIsTimeDropdownOpen(!isTimeDropdownOpen);
-                                            }
-                                        }}>
-                                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16"
-                                                 height="16" fill="currentColor">
-                                                <path
-                                                    d="M12,20A8,8 0 0,0 20,12A8,8 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22C6.47,22 2,17.5 2,12A10,10 0 0,1 12,2M12.5,7V12.25L17,14.92L16.25,16.15L11,13V7H12.5Z"/>
-                                            </svg>
-                                        </div>
-                                    </div>
-                                    {isTimeDropdownOpen && (
-                                        <div className="time-options" ref={timeOptionsRef}>
-                                            {timeOptions.map(time => (
-                                                <div
-                                                    key={time}
-                                                    className={`time-option ${time === selectedTime ? 'selected' : ''}`}
-                                                    onClick={() => handleTimeSelect(time)}
-                                                >
-                                                    {time}
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-                    </div>
-                    {!title && (
-                        <button
-                            className="close-button"
-                            onMouseDown={handleCloseButtonMouseDown}
-                            onMouseUp={handleCloseButtonMouseUp}
-                            onMouseLeave={handleCloseButtonMouseLeave}
-                        >×</button>
-                    )}
-                </div>
-
-                <div className="month-navigator">
-                    <div className="navigator-buttons">
-                        <button onClick={goToPreviousYear} className="year-btn">&lt;&lt;</button>
-                        <button onClick={goToPreviousMonth} className="month-btn">&lt;</button>
-                    </div>
-                    <span className="current-month">{currentYear}년 {months[currentMonth]}</span>
-                    <div className="navigator-buttons">
-                        <button onClick={goToNextMonth} className="month-btn">&gt;</button>
-                        <button onClick={goToNextYear} className="year-btn">&gt;&gt;</button>
-                    </div>
-                </div>
-
-                <div className="calendar-body">
-                    <div className="weekdays">
-                        {weekDays.map(day => (
-                            <div key={day} className="weekday">{day}</div>
-                        ))}
-                    </div>
-
-                    <div className="days-grid">
-                        {renderCalendarGrid()}
-                    </div>
-                </div>
-
-                <div className="calendar-footer">
-                    <div className="footer-buttons">
-                        <button
-                            className="confirm-button"
-                            onClick={handleConfirm}
-                        >
-                            적용
-                        </button>
-                        <button
-                            className="cancel-button"
-                            onClick={onClose}
-                        >
-                            취소
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
+        <CalendarPanel
+            title={title || '날짜 · 시각'}
+            context={context}
+            containerRef={calendarRef}
+            headerRef={dragRef}
+            onHeaderMouseDown={handleMouseDown}
+            isDragging={isDragging}
+            closeButtonProps={{
+                onMouseDown: handleCloseButtonMouseDown,
+                onMouseUp: handleCloseButtonMouseUp,
+                onMouseLeave: handleCloseButtonMouseLeave
+            }}
+            date={{
+                value: dateInputValue,
+                onChange: handleDateInputChange,
+                onBlur: handleDateInputBlur,
+                onKeyDown: handleDateInputKeyDown
+            }}
+            timeMode={isDailyOrHigher ? 'hidden' : 'enabled'}
+            time={{
+                value: timeInputValue,
+                onChange: handleTimeInputChange,
+                onBlur: handleTimeInputBlur,
+                onKeyDown: handleTimeInputKeyDown,
+                onClick: handleTimeInputClick,
+                onToggle: () => {
+                    if (!wasDragging) {
+                        setIsTimeDropdownOpen(!isTimeDropdownOpen);
+                    }
+                },
+                open: isTimeDropdownOpen,
+                options: timeOptions,
+                selected: selectedTime,
+                onSelect: handleTimeSelect,
+                dropdownRef: timeDropdownRef,
+                optionsRef: timeOptionsRef
+            }}
+            monthLabel={`${currentYear}년 ${months[currentMonth]}`}
+            onPrevYear={goToPreviousYear}
+            onPrevMonth={goToPreviousMonth}
+            onNextMonth={goToNextMonth}
+            onNextYear={goToNextYear}
+            weekDays={weekDays}
+            days={renderCalendarGrid()}
+            confirmLabel={'적용'}
+            onConfirm={handleConfirm}
+            onCancel={onClose}
+        />
     );
 
     return createPortal(calendarElement, document.body);

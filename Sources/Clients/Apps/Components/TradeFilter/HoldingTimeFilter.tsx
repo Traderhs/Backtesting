@@ -1,12 +1,12 @@
 import React, {forwardRef, useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {NumberFormatValues, NumericFormat} from 'react-number-format';
 import {useTradeFilter} from "./index.ts";
-import "./HoldingTimeFilter.css";
-import "./NumericFilters.css";
-import ResetFilterButton from "./ResetFilterButton";
+import {ChevronDown} from "lucide-react";
+import Dropdown from "@/Components/Shell/Dropdown";
+import {GroupHead} from "./FilterUI";
 import {RESET_HOLDING_TIME_FILTER} from "./FilterResetEvent";
 
-const HoldingTimeFilter: React.FC = () => {
+const HoldingTimeFilter: React.FC<{ active?: boolean }> = ({active = false}) => {
     const {filter, setFilter} = useTradeFilter();
 
     // 로컬 상태로 값 관리 (입력 중 리렌더링 방지)
@@ -73,10 +73,6 @@ const HoldingTimeFilter: React.FC = () => {
 
     const [isMinDropdownOpen, setIsMinDropdownOpen] = useState(false);
     const [isMaxDropdownOpen, setIsMaxDropdownOpen] = useState(false);
-    const minDropdownRef = useRef<HTMLDivElement>(null);
-    const maxDropdownRef = useRef<HTMLDivElement>(null);
-    const minOptionsRef = useRef<HTMLDivElement>(null);
-    const maxOptionsRef = useRef<HTMLDivElement>(null);
 
     const units = ["초", "분", "시간", "일", "주", "개월", "년"];
 
@@ -241,63 +237,6 @@ const HoldingTimeFilter: React.FC = () => {
     }, [isMinDropdownOpen, isMaxDropdownOpen, updateFilter]);
 
     // 최소 시간 드롭다운 열릴 때 스크롤 조정
-    useEffect(() => {
-        if (isMinDropdownOpen && minOptionsRef.current) {
-            requestAnimationFrame(() => {
-                if (minOptionsRef.current) {
-                    const optionElements = minOptionsRef.current.getElementsByClassName('holding-time-option');
-
-                    for (let i = 0; i < optionElements.length; i++) {
-                        const element = optionElements[i] as HTMLElement;
-
-                        if (element.textContent === localMinUnit) {
-                            element.scrollIntoView({block: 'nearest'});
-                            break;
-                        }
-                    }
-                }
-            });
-        }
-    }, [isMinDropdownOpen, localMinUnit]);
-
-    // 최대 시간 드롭다운 열릴 때 스크롤 조정
-    useEffect(() => {
-        if (isMaxDropdownOpen && maxOptionsRef.current) {
-            requestAnimationFrame(() => {
-                if (maxOptionsRef.current) {
-                    const optionElements = maxOptionsRef.current.getElementsByClassName('holding-time-option');
-
-                    for (let i = 0; i < optionElements.length; i++) {
-                        const element = optionElements[i] as HTMLElement;
-
-                        if (element.textContent === localMaxUnit) {
-                            element.scrollIntoView({block: 'nearest'});
-                            break;
-                        }
-                    }
-                }
-            });
-        }
-    }, [isMaxDropdownOpen, localMaxUnit]);
-
-    // 드롭다운 외부 클릭 감지
-    useEffect(() => {
-        const handleClickOutside = (event: MouseEvent) => {
-            if (minDropdownRef.current && !minDropdownRef.current.contains(event.target as Node)) {
-                setIsMinDropdownOpen(false);
-            }
-
-            if (maxDropdownRef.current && !maxDropdownRef.current.contains(event.target as Node)) {
-                setIsMaxDropdownOpen(false);
-            }
-        };
-
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => {
-            document.removeEventListener('mousedown', handleClickOutside);
-        };
-    }, []);
-
     // 키 입력 이벤트를 처리하는 함수
     // 클릭 이벤트 처리 함수 - 클릭 시 즉시 포커스 설정
     const handleClick = (e: React.MouseEvent<HTMLInputElement>) => {
@@ -575,7 +514,7 @@ const HoldingTimeFilter: React.FC = () => {
                 onBlur={handleBlur}
                 onFocus={handleFocus}
                 onClick={handleClick}
-                placeholder="최소 시간"
+                placeholder="최소"
                 className="common-numeric-input"
                 autoComplete="off"
                 customInput={SimpleCustomInput}
@@ -595,7 +534,7 @@ const HoldingTimeFilter: React.FC = () => {
                 onBlur={handleBlur}
                 onFocus={handleFocus}
                 onClick={handleClick}
-                placeholder="최대 시간"
+                placeholder="최대"
                 className="common-numeric-input"
                 autoComplete="off"
                 customInput={SimpleCustomInput}
@@ -605,79 +544,42 @@ const HoldingTimeFilter: React.FC = () => {
         return {minInput, maxInput};
     }, [localMinValue, localMaxValue]); // 의존성 배열에 필요한 상태만 포함
 
+    // 단위 고르기 (앱 공용 드롭다운, 입력칸 오른쪽에 붙음)
+    const unitPicker = (value: string, onChange: (u: string) => void, onOpenChange: (o: boolean) => void, label: string) => (
+        <Dropdown
+            value={value}
+            options={units.map(u => ({value: u, label: u}))}
+            onChange={onChange}
+            onOpenChange={onOpenChange}
+            ariaLabel={label}
+            className="tf-unit"
+            triggerClassName="tf-unit-btn"
+            align="right"
+            renderTrigger={open => (
+                <>
+                    <span>{value}</span>
+                    <ChevronDown size={13} strokeWidth={1.75} className={`tf-unit-chev${open ? ' open' : ''}`}
+                                 aria-hidden="true"/>
+                </>
+            )}
+        />
+    );
+
     return (
-        <div className="filter-component" style={{marginBottom: '5px'}}>
-            <div className="filter-section-title" style={{display: 'flex', alignItems: 'center', marginBottom: '8px'}}>
-                <ResetFilterButton onClick={resetFilter}/>
-                <span>보유 시간</span>
-            </div>
-
-            <div className="holding-time-container">
-                <div className="holding-time-row">
-                    {/* 최소 */}
-                    <div className="holding-time-field">
-                        {inputComponents.minInput}
-                    </div>
-
-                    <div className="holding-time-field" ref={minDropdownRef}>
-                        <div
-                            className="holding-time-select"
-                            onClick={() => setIsMinDropdownOpen(!isMinDropdownOpen)}
-                        >
-                            {localMinUnit}
-                        </div>
-                        {isMinDropdownOpen && (
-                            <div className="holding-time-options" ref={minOptionsRef}>
-                                {units.map(unit => (
-                                    <div
-                                        key={unit}
-                                        className={`holding-time-option ${unit === localMinUnit ? 'selected' : ''}`}
-                                        onClick={() => {
-                                            setLocalMinUnit(unit);
-                                            setIsMinDropdownOpen(false);
-                                        }}
-                                    >
-                                        {unit}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
+        <section className="tf-group">
+            <GroupHead title="보유 시간" active={active} onReset={resetFilter}/>
+            <div className="tf-minmax">
+                <div className="tf-field with-unit">
+                    <div className="holding-time-field">{inputComponents.minInput}</div>
+                    {unitPicker(localMinUnit, setLocalMinUnit, setIsMinDropdownOpen, '최소 보유 시간 단위')}
                 </div>
-
-                <div className="holding-time-row">
-                    {/* 최대 */}
-                    <div className="holding-time-field">
-                        {inputComponents.maxInput}
-                    </div>
-
-                    <div className="holding-time-field" ref={maxDropdownRef}>
-                        <div
-                            className="holding-time-select"
-                            onClick={() => setIsMaxDropdownOpen(!isMaxDropdownOpen)}
-                        >
-                            {localMaxUnit}
-                        </div>
-                        {isMaxDropdownOpen && (
-                            <div className="holding-time-options" ref={maxOptionsRef}>
-                                {units.map(unit => (
-                                    <div
-                                        key={unit}
-                                        className={`holding-time-option ${unit === localMaxUnit ? 'selected' : ''}`}
-                                        onClick={() => {
-                                            setLocalMaxUnit(unit);
-                                            setIsMaxDropdownOpen(false);
-                                        }}
-                                    >
-                                        {unit}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
+                <span className="tf-dash" aria-hidden="true">~</span>
+                <div className="tf-field with-unit">
+                    <div className="holding-time-field">{inputComponents.maxInput}</div>
+                    {unitPicker(localMaxUnit, setLocalMaxUnit, setIsMaxDropdownOpen, '최대 보유 시간 단위')}
                 </div>
             </div>
-        </div>
+        </section>
     );
 };
 

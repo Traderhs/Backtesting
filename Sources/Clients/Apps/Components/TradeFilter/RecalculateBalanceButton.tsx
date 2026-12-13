@@ -1,44 +1,41 @@
-import React, {useContext, useEffect, useRef} from "react";
+import React, {useContext} from "react";
 import {TradeFilterContext} from "./TradeFilterContext";
-import "./RecalculateBalanceButton.css";
-import {Button} from "@/Components/UI/Button.tsx";
-import {motion, Variants} from "framer-motion";
+import {Info} from "lucide-react";
+import {SwitchRow} from "@/Components/StrategyEditor/EditorUI";
+import {tip} from "@/Components/Common/Tooltip";
 
-// Sidebar와 동일한 애니메이션 변형 정의
-const itemVariants: Variants = {
-    hidden: {opacity: 0, x: 0},
-
-    visible: {
-        opacity: 1,
-        x: 0,
-        transition: {
-            duration: 0.25,
-            ease: 'easeInOut'
-        }
-    },
-
-    hover: {
-        scale: 1.03,
-        borderColor: 'rgba(255, 215, 0, 0.7)',
-        boxShadow: '0 0 5px rgba(255, 215, 0, 0.5)',
-        transition: {duration: 0.2}
-    },
-
-    tap: (custom: { isActive: boolean }) => ({
-        scale: 0.98,
-        backgroundColor: 'rgba(52, 46, 14, 1)',
-        boxShadow: custom.isActive
-            ? 'inset 0 0 0 1000px rgba(255, 215, 0, 0.2), 0 0 5px rgba(255, 215, 0, 0.3)'
-            : 'inset 0 0 0 1000px rgba(255, 215, 0, 0.15), 0 0 5px rgba(255, 215, 0, 0.3)',
-        transition: {duration: 0.1}
-    })
+// 자금 재계산 켜기/끄기 (사이드바 스위치와 필터 패널이 같은 규칙을 쓰도록 분리)
+// 켤 때는 보유 심볼 수 필터를 비운다 (재계산 시 의미가 없음)
+export const setRecalculateBalance = (
+    setFilter: React.Dispatch<React.SetStateAction<any>>,
+    next: boolean
+) => {
+    if (next) {
+        setFilter((prevFilter: any) => ({
+            ...prevFilter,
+            recalculateBalance: next,
+            heldSymbolsCountMin: undefined,
+            heldSymbolsCountMax: undefined
+        }));
+    } else {
+        setFilter((prevFilter: any) => ({
+            ...prevFilter,
+            recalculateBalance: next
+        }));
+    }
 };
 
+const RECALC_TIP = tip({
+    t: '자금 재계산',
+    d: '켜면 걸러진 거래만으로 자금 흐름을 처음부터 다시 계산합니다\n거래마다 진입 시점 자금 대비 손익 비율은 그대로 둡니다',
+    fl: '대상',
+    f: '거래 번호 · 수량 · 수수료 · 펀딩비 · 손익\n현재 자금 · 최고 자금 · 드로우다운 · 누적 손익',
+    n: '자금 규모에 따라 베팅 비중이 바뀌는 전략은 실제 결과와 차이가 큽니다\n자금이 0 아래로 떨어지면 그 뒤 거래는 빠집니다\n켜져 있는 동안 보유 심볼 수 필터는 쓸 수 없습니다',
+});
+
+// 자금 재계산 켜기/끄기 줄 (필터 패널 맨 위)
 const RecalculateBalanceButton: React.FC = () => {
     const context = useContext(TradeFilterContext);
-    const buttonRef = useRef<HTMLButtonElement>(null);
-    const containerRef = useRef<HTMLDivElement>(null);
-    const previousStateRef = useRef<boolean | undefined>(undefined);
 
     if (!context) {
         throw new Error("RecalculateBalanceButton must be used within a TradeFilterProvider");
@@ -46,77 +43,23 @@ const RecalculateBalanceButton: React.FC = () => {
 
     const {setFilter, filter} = context;
 
-    // 상태 변경 시 스타일 확실히 적용하기
-    useEffect(() => {
-        if (buttonRef.current && previousStateRef.current !== filter.recalculateBalance) {
-            // 활성화 -> 비활성화 전환 시 shadow를 명시적으로 제거
-            if (!filter.recalculateBalance) {
-                // 트랜지션이 끝난 후에도 shadow가 남아있지 않도록 확실히 처리
-                setTimeout(() => {
-                    if (buttonRef.current) {
-                        buttonRef.current.style.boxShadow = 'none';
-                    }
-                    if (containerRef.current) {
-                        containerRef.current.style.boxShadow = 'none';
-                    }
-                }, 50); // 짧은 timeout으로 렌더링 주기 이후에 적용
-            }
-
-            previousStateRef.current = filter.recalculateBalance;
-        }
-    }, [filter.recalculateBalance]);
-
-    const handleClick = () => {
-        const newRecalculateBalance = !filter.recalculateBalance;
-
-        // 비활성화 -> 활성화 될 때 `보유 심볼 수` 필터를 초기화
-        if (newRecalculateBalance) {
-            setFilter(prevFilter => ({
-                ...prevFilter,
-                recalculateBalance: newRecalculateBalance,
-                heldSymbolsCountMin: undefined,
-                heldSymbolsCountMax: undefined
-            }));
-        } else {
-            setFilter(prevFilter => ({
-                ...prevFilter,
-                recalculateBalance: newRecalculateBalance
-            }));
-        }
-    };
-
     return (
-        <div style={{paddingTop: '22px', paddingBottom: '6px'}}>
-            <motion.div
-                ref={containerRef}
-                variants={itemVariants}
-                initial="hidden"
-                animate="visible"
-                whileHover="hover"
-                whileTap="tap"
-                custom={{isActive: filter.recalculateBalance}}
-                className={`sidebar-button-container ${filter.recalculateBalance ? "active-sidebar-button" : ""}`}
-                style={{
-                    width: '100%',
-                    height: '44px',
-                    borderRadius: '8px',
-                    overflow: 'visible',
-                    display: 'flex'
-                }}
+        <div className="tf-recalc">
+            <SwitchRow
+                checked={Boolean(filter.recalculateBalance)}
+                onChange={next => setRecalculateBalance(setFilter, next)}
+                extra={
+                    <span
+                        className="tf-recalc-info"
+                        data-tip={RECALC_TIP}
+                        data-tip-align="start"
+                    >
+                        <Info size={14} strokeWidth={1.75} aria-label="자금 재계산 설명"/>
+                    </span>
+                }
             >
-                <Button
-                    ref={buttonRef}
-                    variant="ghost"
-                    onClick={handleClick}
-                    className={`recalculate-button ${filter.recalculateBalance ? 'recalculate-button-active' : ''}`}
-                    style={{
-                        flex: 1,
-                        margin: 0
-                    }}
-                >
-                    자금 재계산
-                </Button>
-            </motion.div>
+                자금 재계산
+            </SwitchRow>
         </div>
     );
 };

@@ -1,39 +1,17 @@
 import React, {useEffect, useMemo, useState} from "react";
 import {useTradeFilter} from "./index.ts";
 import FilterCalendar from "./FilterCalendar";
-import ResetFilterButton from "./ResetFilterButton";
 import {RESET_ENTRY_TIME_FILTER} from "./FilterResetEvent";
-import {Button} from "@/Components/UI/Button.tsx";
-import {motion} from "framer-motion";
-
-// Sidebar와 동일한 애니메이션 변형 정의
-const itemVariants = {
-    hidden: {opacity: 1, x: 0},
-    visible: {
-        opacity: 1,
-        x: 0
-    },
-    hover: {
-        scale: 1.03,
-        borderColor: 'rgba(255, 215, 0, 0.7)',
-        boxShadow: '0 0 5px rgba(255, 215, 0, 0.5)',
-        transition: {duration: 0.2}
-    },
-    tap: (custom: { isActive: boolean }) => ({
-        scale: 0.98,
-        backgroundColor: 'rgba(52, 46, 14, 1)',
-        boxShadow: custom.isActive
-            ? 'inset 0 0 0 1000px rgba(255, 215, 0, 0.2), 0 0 5px rgba(255, 215, 0, 0.3)'
-            : 'inset 0 0 0 1000px rgba(255, 215, 0, 0.15), 0 0 5px rgba(255, 215, 0, 0.3)',
-        transition: {duration: 0.1}
-    })
-};
+import {GroupHead, TimeRangeBox} from "./FilterUI";
 
 interface EntryTimeFilterProps {
     timeframe?: string;
+    active?: boolean;       // 데이터 범위보다 좁게 거르는 중 (머리 초기화 버튼 표시)
+    children?: React.ReactNode;     // 고급 필터 (미리보기 + 버튼)
+    chart?: React.ReactNode;        // 시각 분포 막대 (시작 · 종료 위)
 }
 
-const EntryTimeFilter: React.FC<EntryTimeFilterProps> = ({timeframe = "1h"}) => {
+const EntryTimeFilter: React.FC<EntryTimeFilterProps> = ({timeframe = "1h", active = false, children, chart}) => {
     const {filter, setFilter, openCalendar, setOpenCalendar, allTrades} = useTradeFilter();
     const [isEntryTimeMinOpen, setEntryTimeMinOpen] = useState(false);
     const [isEntryTimeMaxOpen, setEntryTimeMaxOpen] = useState(false);
@@ -253,9 +231,31 @@ const EntryTimeFilter: React.FC<EntryTimeFilterProps> = ({timeframe = "1h"}) => 
         setButtonPressed(null);
     };
 
+    // 키보드로 눌렀을 때 (마우스는 누름 · 뗌 처리 그대로)
+    const toggleEntryTimeMin = () => {
+        if (isEntryTimeMinOpen) {
+            setEntryTimeMinOpen(false);
+            setOpenCalendar(null);
+        } else {
+            setOpenCalendar('entryTimeMin');
+            setEntryTimeMinOpen(true);
+        }
+    };
+
     const handleEntryTimeMinClose = () => {
         setEntryTimeMinOpen(false);
         setOpenCalendar(null);
+    };
+
+    // 키보드로 눌렀을 때 (마우스는 누름 · 뗌 처리 그대로)
+    const toggleEntryTimeMax = () => {
+        if (isEntryTimeMaxOpen) {
+            setEntryTimeMaxOpen(false);
+            setOpenCalendar(null);
+        } else {
+            setOpenCalendar('entryTimeMax');
+            setEntryTimeMaxOpen(true);
+        }
     };
 
     const handleEntryTimeMaxClose = () => {
@@ -286,118 +286,42 @@ const EntryTimeFilter: React.FC<EntryTimeFilterProps> = ({timeframe = "1h"}) => 
     }
 
     return (
-        <div>
-            <div className="filter-section-title" style={{display: 'flex', alignItems: 'center', marginBottom: '8px'}}>
-                <ResetFilterButton onClick={resetFilter}/>
-                <span>진입 시각</span>
-            </div>
-
-            <div className="time-filter-buttons">
-                <div className="time-filter-button-group-vertical">
-                    <motion.div
-                        variants={itemVariants}
-                        initial="hidden"
-                        animate="visible"
-                        whileHover="hover"
-                        whileTap="tap"
-                        custom={{isActive: isEntryTimeMinOpen}}
-                        className={`sidebar-button-container ${isEntryTimeMinOpen ? "active-sidebar-button" : ""}`}
-                        style={{
-                            width: '100%',
-                            height: '55px',
-                            borderRadius: '8px',
-                            overflow: 'visible',
-                            display: 'flex'
-                        }}
-                    >
-                        <Button
-                            variant="ghost"
-                            className="time-filter-button"
-                            onMouseDown={handleEntryTimeMinMouseDown}
-                            onMouseUp={handleEntryTimeMinMouseUp}
-                            onMouseLeave={handleEntryTimeMinMouseLeave}
-                            style={{
-                                display: 'flex',
-                                flexDirection: 'column' as const,
-                                gap: '3px',
-                                padding: '8px 12px',
-                                minHeight: '55px',
-                                whiteSpace: 'nowrap',
-                                width: '100%',
-                                backgroundColor: isEntryTimeMinOpen ? 'rgba(255, 215, 0, 0.4)' : 'rgba(17, 17, 17, 1)',
-                                borderColor: isEntryTimeMinOpen ? 'rgba(255, 215, 0, 0.8)' : 'rgba(255, 215, 0, 0.4)',
-                                borderWidth: '1px',
-                                borderStyle: 'solid',
-                                borderRadius: '8px',
-                                fontWeight: isEntryTimeMinOpen ? 600 : 400,
-                                color: 'white',
-                                outline: 'none',
-                                margin: 0,
-                                flex: 1
-                            }}
-                        >
-                            <span style={{fontSize: '14px', fontWeight: '500'}}>시작 시각</span>
-                            <span style={{fontSize: '13px', opacity: 0.8}}>
-                                {formatDate(filter.entryTimeMin)}
-                            </span>
-                        </Button>
-                    </motion.div>
-
-                    <motion.div
-                        variants={itemVariants}
-                        initial="hidden"
-                        animate="visible"
-                        whileHover="hover"
-                        whileTap="tap"
-                        custom={{isActive: isEntryTimeMaxOpen}}
-                        className={`sidebar-button-container ${isEntryTimeMaxOpen ? "active-sidebar-button" : ""}`}
-                        style={{
-                            width: '100%',
-                            height: '55px',
-                            borderRadius: '8px',
-                            overflow: 'visible',
-                            display: 'flex'
-                        }}
-                    >
-                        <Button
-                            variant="ghost"
-                            className="time-filter-button"
-                            onMouseDown={handleEntryTimeMaxMouseDown}
-                            onMouseUp={handleEntryTimeMaxMouseUp}
-                            onMouseLeave={handleEntryTimeMaxMouseLeave}
-                            style={{
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '3px',
-                                padding: '8px 12px',
-                                minHeight: '55px',
-                                whiteSpace: 'nowrap',
-                                width: '100%',
-                                backgroundColor: isEntryTimeMaxOpen ? 'rgba(255, 215, 0, 0.4)' : 'rgba(17, 17, 17, 1)',
-                                borderColor: isEntryTimeMaxOpen ? 'rgba(255, 215, 0, 0.8)' : 'rgba(255, 215, 0, 0.4)',
-                                borderWidth: '1px',
-                                borderStyle: 'solid',
-                                borderRadius: '8px',
-                                fontWeight: isEntryTimeMaxOpen ? 600 : 400,
-                                color: 'white',
-                                outline: 'none',
-                                margin: 0,
-                                flex: 1
-                            }}
-                        >
-                            <span style={{fontSize: '14px', fontWeight: '500'}}>종료 시각</span>
-                            <span style={{fontSize: '13px', opacity: 0.8}}>
-                                {formatDate(filter.entryTimeMax)}
-                            </span>
-                        </Button>
-                    </motion.div>
-                </div>
+        <section className="tf-group">
+            <GroupHead title="진입 시각" active={active} onReset={resetFilter}/>
+            <div className="tf-time">
+                {chart}
+                <TimeRangeBox
+                    start={{
+                        label: '시작',
+                        value: formatDate(filter.entryTimeMin),
+                        open: isEntryTimeMinOpen,
+                        press: {
+                            onMouseDown: handleEntryTimeMinMouseDown,
+                            onMouseUp: handleEntryTimeMinMouseUp,
+                            onMouseLeave: handleEntryTimeMinMouseLeave,
+                            onToggle: toggleEntryTimeMin,
+                        },
+                    }}
+                    end={{
+                        label: '종료',
+                        value: formatDate(filter.entryTimeMax),
+                        open: isEntryTimeMaxOpen,
+                        press: {
+                            onMouseDown: handleEntryTimeMaxMouseDown,
+                            onMouseUp: handleEntryTimeMaxMouseUp,
+                            onMouseLeave: handleEntryTimeMaxMouseLeave,
+                            onToggle: toggleEntryTimeMax,
+                        },
+                    }}
+                />
+                {children}
             </div>
 
             {/* 캘린더 컴포넌트 */}
             {isEntryTimeMinOpen && (
                 <FilterCalendar
-                    title="[진입 시각]  시작 시각"
+                    context="진입 시각"
+                    title="시작"
                     timeframe={timeframe}
                     onClose={handleEntryTimeMinClose}
                     onDateTimeSelected={handleEntryTimeMinSelected}
@@ -407,7 +331,8 @@ const EntryTimeFilter: React.FC<EntryTimeFilterProps> = ({timeframe = "1h"}) => 
             )}
             {isEntryTimeMaxOpen && (
                 <FilterCalendar
-                    title="[진입 시각]  종료 시각"
+                    context="진입 시각"
+                    title="종료"
                     timeframe={timeframe}
                     onClose={handleEntryTimeMaxClose}
                     onDateTimeSelected={handleEntryTimeMaxSelected}
@@ -415,7 +340,7 @@ const EntryTimeFilter: React.FC<EntryTimeFilterProps> = ({timeframe = "1h"}) => 
                     lastSelectedTime={getLastSelectedTime(filter.entryTimeMax)}
                 />
             )}
-        </div>
+        </section>
     );
 };
 

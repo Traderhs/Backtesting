@@ -1,0 +1,1093 @@
+/* =====================================================================
+   거래 필터 패널 (오른쪽 .bb-fpanel 안쪽) · 고급 시각 필터 창
+   - 위: 자금 재계산 · 필터 종류 (늘 보임) / 아래: 필터 목록 (탭마다 스크롤)
+   - 분포 막대: 필터 안쪽 금색 · 바깥 회색 / 거르고 있는 필터는 이름 뒤 금색 점 · 탭 숫자
+   - 체크 상자는 앱 공용(Common/CheckBox)
+   ===================================================================== */
+
+/* 글자 상자를 대문자 높이로 잘라 세로 중앙을 정확히 (넘침은 가로만 자름: overflow clip visible) */
+.tf-group-t,
+.tf-group-n,
+.tf-opt-name,
+.tf-opt-n,
+.tf-range-k,
+.tf-range-v,
+.tf-adv-t,
+.tf-adv-sum,
+.tf-unit-btn > span,
+.tf-chip > span,
+.tf-num-t,
+.tf-num-sum,
+.tf-pv-h > span,
+.tf-recalc .se-ck-label,
+.bb-fpanel-reset > span {
+    text-box: trim-both cap alphabetic;
+}
+
+.tf {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+/* ---------- 위: 자금 재계산 · 필터 종류 ---------- */
+
+.tf-top {
+    flex: none;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--bb-line);
+}
+
+.tf-recalc .se-ck {
+    gap: 7px;
+    min-height: 46px;
+    padding: 0 16px;
+    border-radius: 0;
+}
+
+.tf-recalc .se-ck:hover {
+    background: transparent;
+}
+
+.tf-recalc .se-ck-label {
+    flex: none;
+    color: var(--bb-t1);
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.tf-recalc .se-ck-extra {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    align-self: stretch;
+    cursor: default;
+}
+
+.tf-recalc-info {
+    display: inline-flex;
+    color: var(--bb-t3);
+}
+
+.tf-recalc-info:hover {
+    color: var(--bb-t1);
+}
+
+.tf-top .se-seg {
+    display: flex;
+    margin: 0 16px;
+}
+
+.tf-top .se-seg button {
+    flex: 1;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 8px;
+}
+
+/* 탭 이름 옆: 그 탭에서 거르고 있는 필터 수 */
+.tf-badge {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    box-sizing: border-box;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: rgb(233 184 78 / 16%);
+    color: var(--bb-gold2);
+    font-size: 10.5px;
+    font-weight: 600;
+    font-style: normal;
+    line-height: 1;
+}
+
+/* 패널 아래 결과 줄: 결과 건수(왼쪽) · 순손익(가운데) · MDD(오른쪽), 이름 위 · 값 아래
+   (가운데 칸이 정확히 가운데에 오도록 양옆 칸은 같은 폭) */
+.tf-foot {
+    display: grid;
+    align-items: end;
+    gap: 12px;
+    grid-template-columns: 1fr auto 1fr;
+}
+
+.tf-stat {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 7px;
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.tf-stat.c {
+    align-items: center;
+}
+
+.tf-stat.r {
+    align-items: flex-end;
+}
+
+.tf-stat > .k {
+    color: var(--bb-t3);
+    font-size: 11.5px;
+    line-height: 14px;
+    text-box: trim-both cap alphabetic;
+}
+
+.tf-stat > .v {
+    color: var(--bb-t1);
+    font-size: 13.5px;
+    font-weight: 500;
+    line-height: 18px;
+    text-box: trim-both cap alphabetic;
+}
+
+.tf-stat > .v > b {
+    font-weight: 500;
+}
+
+/* 순손익 · MDD 색 (위 .v 기본 글자색보다 우선) */
+.tf-stat > .v.bb-up {
+    color: var(--bb-up);
+}
+
+.tf-stat > .v.bb-dn {
+    color: var(--bb-dn);
+}
+
+/* ---------- 아래: 탭마다 따로 스크롤 (오가도 위치 유지) ---------- */
+
+.tf-panes {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+}
+
+.tf-pane {
+    --tf-pad-r: 16px;
+
+    position: absolute;
+    box-sizing: border-box;
+    overflow: hidden auto;
+    inset: 0;
+    scrollbar-gutter: stable;
+}
+
+/* 맨 끝 묶음 · 줄 아래는 바로 결과 줄 (구분선 · 빈 여백을 겹쳐 두지 않음) */
+.tf-pane > :last-child {
+    border-bottom: 0;
+}
+
+/* 스크롤 막대 자리(10px)를 오른쪽 여백에서 빌림 (막대가 없을 때와 내용 폭이 같게) */
+@supports selector(::-webkit-scrollbar) {
+    .tf-pane {
+        --tf-pad-r: 6px;
+    }
+}
+
+.tf-pane[aria-hidden="true"] {
+    visibility: hidden;
+}
+
+/* 낮은 창 (최소 300px): 목록 칸만 스크롤하면 60px 남짓만 남으므로, 재계산 · 탭까지 본문 전체를 한 번에 스크롤 */
+@media (height <= 420px) {
+    .tf {
+        overflow: hidden auto;
+        scrollbar-gutter: stable;
+    }
+
+    .tf-panes {
+        flex: none;
+    }
+
+    .tf-pane {
+        position: static;
+        overflow: visible;
+        scrollbar-gutter: auto;
+    }
+
+    .tf-pane[aria-hidden="true"] {
+        display: none;
+    }
+
+    @supports selector(::-webkit-scrollbar) {
+        .tf-top .se-seg {
+            margin-right: 6px;
+        }
+
+        .tf-recalc .se-ck {
+            padding-right: 6px;
+        }
+    }
+}
+
+/* ---------- 묶음 ---------- */
+
+.tf-group {
+    padding: 14px var(--tf-pad-r) 12px 16px;
+    border-bottom: 1px solid var(--bb-line);
+}
+
+.tf-group-h {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 24px;
+    margin-bottom: 6px;
+}
+
+.tf-group-t {
+    min-width: 0;
+    overflow: clip visible;
+    color: var(--bb-t2);
+    font-size: 12.5px;
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 거르는 중: 이름 뒤 금색 점 */
+.tf-group-t.on::after,
+.tf-num-t.on::after {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    margin-left: 7px;
+    border-radius: 50%;
+    background: var(--bb-gold);
+    content: "";
+    vertical-align: 0.2em;     /* 점 가운데 = 한글 글자 잉크 가운데 */
+}
+
+.tf-group-n {
+    flex: none;
+    margin-left: auto;
+    color: var(--bb-t3);
+    font-size: 11.5px;
+}
+
+/* 머리 오른쪽 초기화 */
+.tf-reset {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    width: 26px;
+    height: 26px;
+    margin-right: -5px;
+    margin-left: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--bb-t3);
+    cursor: pointer;
+}
+
+.tf-reset:hover {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t1);
+}
+
+.tf-reset:active {
+    background: var(--bb-ghost-press);
+}
+
+/* ---------- 이름 목록: 체크 · 이름 · 거래 수 막대 · 거래 수 ---------- */
+
+.tf-check {
+    cursor: pointer;
+    user-select: none;
+}
+
+/* 누르는 묶음 제목(전체 켜기/끄기)도 항목 줄처럼 호버 · 누름 바탕 (자리는 그대로: 위아래로 3px씩 넓힘) */
+.tf-group-h.tf-check {
+    height: 30px;
+    margin: -3px -8px 3px;
+    padding: 0 8px;
+    border-radius: 7px;
+}
+
+.tf-group-h.tf-check:hover {
+    background: var(--bb-row-hover);
+}
+
+.tf-group-h.tf-check:active {
+    background: var(--bb-row-press);
+}
+
+.tf-opts {
+    display: flex;
+    flex-direction: column;
+}
+
+.tf-opt {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 30px;
+    margin: 0 -8px;
+    padding: 0 8px;
+    border-radius: 7px;
+}
+
+.tf-opt:hover {
+    background: var(--bb-row-hover);
+}
+
+.tf-opt:active {
+    background: var(--bb-row-press);
+}
+
+.tf-opt-name {
+    flex: 1;
+    min-width: 0;
+    overflow: clip visible;
+    color: var(--bb-t1);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tf-opt-bar {
+    flex: 0 1 64px;
+    min-width: 28px;
+    height: 4px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: rgb(255 255 255 / 6%);
+}
+
+.tf-opt-bar > i {
+    display: block;
+    height: 100%;
+    border-radius: 2px;
+    background: rgb(233 184 78 / 55%);
+}
+
+.tf-opt-n {
+    flex: none;
+    min-width: 38px;
+    color: var(--bb-t3);
+    font-size: 12px;
+    text-align: right;
+}
+
+/* 뺀 항목: 흐리게 */
+.tf-opt.off .tf-opt-name {
+    color: #6f6f7b;
+}
+
+.tf-opt.off .tf-opt-name .bb-quote {
+    color: var(--bb-t4);
+}
+
+.tf-opt.off .tf-opt-bar > i {
+    background: rgb(255 255 255 / 14%);
+}
+
+.tf-opt.off .tf-logo {
+    opacity: 0.35;
+    filter: grayscale(1);
+}
+
+/* 심볼: 로고 + 이름 (이름 칸은 자르지 않고 로고 · 글자를 각각 가운데로) */
+.tf-opt-name:has(.tf-sym) {
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+    text-box: normal;
+}
+
+.tf-sym {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.tf-sym > span:last-child {
+    min-width: 0;
+    overflow: clip visible;
+    text-overflow: ellipsis;
+    text-box: trim-both cap alphabetic;
+}
+
+.tf-logo {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+}
+
+.tf-logo.ph {
+    background: rgb(255 255 255 / 10%);
+}
+
+/* 진입 방향: 매수 초록 · 매도 빨강 점 */
+
+/* 점은 글자(대문자 높이로 자른 상자)와 같은 세로 가운데: 이름 칸은 자르지 않고 안쪽 글자만 자름 */
+.tf-opt-name:has(.tf-dir) {
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+    text-box: normal;
+}
+
+.tf-dir {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.tf-dir > span {
+    min-width: 0;
+    overflow: clip visible;
+    text-overflow: ellipsis;
+    text-box: trim-both cap alphabetic;
+}
+
+.tf-dir::before {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    content: "";
+}
+
+.tf-dir.buy::before {
+    background: var(--bb-up);
+}
+
+.tf-dir.sell::before {
+    background: var(--bb-dn);
+}
+
+.tf-opt.off .tf-dir::before {
+    opacity: 0.35;
+}
+
+/* ---------- 분포 막대 (공용) ---------- */
+
+.tf-bars {
+    display: flex;
+    align-items: flex-end;
+    box-sizing: border-box;
+    width: 100%;
+}
+
+.tf-bars > i {
+    flex: 1 1 0;
+    min-width: 0;
+    border-radius: 1.5px 1.5px 0 0;
+    background: rgb(255 255 255 / 13%);
+}
+
+.tf-bars > i.on {
+    background: rgb(233 184 78 / 55%);
+}
+
+.tf-bars > i.hv {
+    background: rgb(255 255 255 / 30%);
+}
+
+.tf-bars > i.on.hv {
+    background: var(--bb-gold);
+}
+
+/* ---------- 시각 ---------- */
+
+.tf-time {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.tf-tdist {
+    padding-top: 2px;
+}
+
+.tf-ticks {
+    position: relative;
+    height: 13px;
+    margin-top: 5px;
+    margin-bottom: 2px;
+    color: var(--bb-t3);
+    font-size: 10.5px;
+    line-height: 13px;
+}
+
+.tf-ticks > span {
+    position: absolute;
+    top: 0;
+    white-space: nowrap;
+    transform: translateX(-50%);
+}
+
+/* 시작 · 종료: 한 상자 두 줄 */
+.tf-range {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--bb-line2);
+    border-radius: 9px;
+    background: var(--bb-inp);
+}
+
+.tf-range-end {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 36px;
+    padding: 0 10px 0 12px;
+    border: 0;
+    border-radius: 0;   /* 두 줄 사이 구분선이 둥글게 휘지 않게 (바깥 모서리는 상자가 깎음) */
+    background: transparent;
+    color: var(--bb-t1);
+    font-family: var(--bb-font);
+    text-align: left;
+    cursor: pointer;
+}
+
+.tf-range-end + .tf-range-end {
+    box-shadow: inset 0 1px 0 var(--bb-line);
+}
+
+.tf-range-end:hover {
+    background: var(--bb-row-hover);
+}
+
+.tf-range-end:active {
+    background: var(--bb-row-press);
+}
+
+.tf-range-end.open {
+    background: rgb(233 184 78 / 8%);
+}
+
+.tf-range-k {
+    flex: none;
+    width: 26px;
+    color: var(--bb-t3);
+    font-size: 12px;
+}
+
+.tf-range-end.open .tf-range-k {
+    color: var(--bb-gold2);
+}
+
+.tf-range-v {
+    flex: 1;
+    min-width: 0;
+    overflow: clip visible;
+    font-family: var(--bb-mono);
+    font-size: 12.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tf-range-ic {
+    flex: none;
+    color: var(--bb-t3);
+}
+
+.tf-range-end:focus-visible,
+.tf-adv:focus-visible,
+.tf-reset:focus-visible,
+.tf-unit-btn:focus-visible,
+.tf-chip:focus-visible,
+.tf-num-h:focus-visible,
+.bb-fpanel-reset:focus-visible {
+    outline: 2px solid var(--bb-focus);
+    outline-offset: -2px;
+}
+
+.tf-adv:focus-visible,
+.tf-reset:focus-visible,
+.tf-chip:focus-visible,
+.bb-fpanel-reset:focus-visible {
+    outline-offset: 1px;
+}
+
+/* 고급 필터 미리보기: 요일 · 시간 막대 + 고급 필터 버튼 */
+.tf-pv {
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    border: 1px solid var(--bb-line);
+    border-radius: 10px;
+    background: rgb(255 255 255 / 1.5%);
+}
+
+.tf-pv-h {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    height: 14px;
+    margin-bottom: 7px;
+    color: var(--bb-t2);
+    font-size: 12px;
+}
+
+.tf-pv-h > span:last-child {
+    color: var(--bb-t3);
+    font-size: 11.5px;
+}
+
+.tf-pv-h > span.on {
+    color: var(--bb-gold2);
+}
+
+.tf-pv-l {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    margin: 5px 0 12px;
+    color: var(--bb-t3);
+    font-size: 10.5px;
+    line-height: 13px;
+    text-align: center;
+}
+
+.tf-pv-l > .off {
+    color: var(--bb-t4);
+}
+
+.tf-pv-l.hour {
+    display: flex;
+    justify-content: space-between;
+}
+
+/* 고급 필터 열기: 오른쪽에 고른 조건 요약 */
+.tf-adv {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 36px;
+    padding: 0 8px 0 12px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 9px;
+    background: var(--bb-inp);
+    color: var(--bb-t1);
+    font-family: var(--bb-font);
+    cursor: pointer;
+}
+
+.tf-adv:hover {
+    background: var(--bb-fill-hover);
+}
+
+.tf-adv:active {
+    background: var(--bb-fill-press);
+}
+
+.tf-adv.open {
+    border-color: var(--bb-sel-line);
+    background: var(--bb-sel);
+}
+
+.tf-adv-ic {
+    flex: none;
+    color: var(--bb-t3);
+}
+
+.tf-adv-t {
+    flex: none;
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+.tf-adv-sum {
+    flex: 1;
+    min-width: 0;
+    overflow: clip visible;
+    color: var(--bb-t3);
+    font-size: 12px;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tf-adv-sum.on {
+    color: var(--bb-gold2);
+}
+
+/* ---------- 최소 ~ 최대 입력 ---------- */
+
+.tf-minmax {
+    display: grid;
+    flex: 1;
+    align-items: center;
+    gap: 6px;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    min-width: 0;
+}
+
+.tf-dash {
+    color: var(--bb-t4);
+    font-size: 13px;
+}
+
+.tf-field {
+    min-width: 0;
+}
+
+.tf-field .common-numeric-input {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    height: 34px;
+    padding: 0 10px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 8px;
+    background: var(--bb-inp);
+    color: var(--bb-t1);
+    font-family: var(--bb-mono);
+    font-size: 12.5px;
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+    outline: none;
+}
+
+.tf-field .common-numeric-input::placeholder {
+    color: var(--bb-t4);
+    font-family: var(--bb-font);
+}
+
+.tf-field .common-numeric-input:hover,
+.tf-field.with-unit:hover {
+    border-color: rgb(255 255 255 / 20%);
+}
+
+.tf-field .common-numeric-input:focus,
+.tf-field.with-unit:focus-within {
+    border-color: rgb(233 184 78 / 55%);
+    background-color: #111115;
+    box-shadow: 0 0 0 1px rgb(233 184 78 / 18%);
+}
+
+/* 보유 시간: 입력칸 안 오른쪽에 단위 */
+.tf-field.with-unit {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: 34px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 8px;
+    background: var(--bb-inp);
+    transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.tf-field.with-unit .holding-time-field {
+    flex: 1;
+    min-width: 0;
+}
+
+.tf-field.with-unit .common-numeric-input,
+.tf-field.with-unit .common-numeric-input:hover,
+.tf-field.with-unit .common-numeric-input:focus {
+    height: 32px;
+    padding-right: 4px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.tf-unit {
+    flex: none;
+}
+
+.tf-unit-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 26px;
+    margin-right: 3px;
+    padding: 0 5px 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: rgb(255 255 255 / 5%);
+    color: var(--bb-t2);
+    font-family: var(--bb-font);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.tf-unit-btn:hover,
+.tf-unit-btn[aria-expanded="true"] {
+    background: var(--bb-ghost-press);
+    color: var(--bb-t1);
+}
+
+.tf-unit-btn svg {
+    color: var(--bb-t3);
+}
+
+/* ---------- 수치: 접는 줄 ---------- */
+
+.tf-num {
+    border-bottom: 1px solid var(--bb-line);
+}
+
+.tf-num-h {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 40px;
+    padding: 0 calc(var(--tf-pad-r) - 3px) 0 16px;
+    border: 0;
+    background: transparent;
+    color: var(--bb-t2);
+    font-family: var(--bb-font);
+    text-align: left;
+    cursor: pointer;
+}
+
+.tf-num-h:hover {
+    background: var(--bb-row-hover);
+}
+
+.tf-num-h:active {
+    background: var(--bb-row-press);
+}
+
+.tf-num-t {
+    flex: none;
+    font-size: 12.5px;
+    white-space: nowrap;
+}
+
+.tf-num-t.on,
+.tf-num.open .tf-num-t {
+    color: var(--bb-t1);
+}
+
+.tf-num-sum {
+    flex: 1;
+    min-width: 0;
+    overflow: clip visible;
+    color: var(--bb-t3);
+    font-size: 11.5px;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tf-num-sum.on {
+    color: var(--bb-gold2);
+    font-size: 12px;
+}
+
+.tf-num-ic {
+    flex: none;
+    color: var(--bb-t3);
+}
+
+.tf-num.open .tf-num-ic {
+    transform: rotate(90deg);
+}
+
+.tf-num-body {
+    padding: 2px var(--tf-pad-r) 14px 16px;
+}
+
+.tf-num-body[hidden] {
+    display: none;
+}
+
+.tf-ndist-l {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 5px;
+    color: var(--bb-t3);
+    font-size: 10.5px;
+    line-height: 13px;
+    white-space: nowrap;
+}
+
+.tf-num-in {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 10px;
+}
+
+.tf-num-rs {
+    display: inline-flex;
+    flex: none;
+    justify-content: flex-end;
+    width: 26px;
+}
+
+.tf-num-rs .tf-reset {
+    margin: 0 -4px 0 0;
+}
+
+/* ---------- 패널 머리: 필터 초기화 ---------- */
+
+.bb-fpanel-reset {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--bb-t2);
+    font-family: var(--bb-font);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.bb-fpanel-reset:hover:not(:disabled) {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t1);
+}
+
+.bb-fpanel-reset:active:not(:disabled) {
+    background: var(--bb-ghost-press);
+}
+
+.bb-fpanel-reset:disabled {
+    color: var(--bb-t4);
+    cursor: default;
+}
+
+/* =====================================================================
+   고급 시각 필터 창 (겉모양은 공통 달력 .bb-cal)
+   ===================================================================== */
+
+.bb-cal.tf-advm {
+    width: min(700px, calc(100% - 32px));
+    container: tfadvm / inline-size;
+}
+
+.tf-advm-body {
+    display: grid;
+    flex: 1 1 auto;
+    align-items: start;
+    gap: 0 28px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    min-height: 0;
+    padding: 2px 20px 18px;
+    overflow-y: auto;
+}
+
+.tf-advm-col {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+}
+
+.tf-advm-sec .tf-group-h.tf-check {
+    margin-bottom: 4px;
+}
+
+.tf-chips {
+    display: grid;
+    gap: 3px;
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    touch-action: none;
+}
+
+.tf-chips.auto {
+    grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+}
+
+/* 칩: 켜짐 = 채움 · 꺼짐 = 빈 테두리, 바닥 막대 = 거래 수 */
+.tf-chip {
+    position: relative;
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    min-width: 0;
+    height: 26px;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 5px;
+    background: rgb(255 255 255 / 5%);
+    color: var(--bb-t1);
+    font-family: var(--bb-mono);
+    font-size: 11.5px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.tf-chip > span {
+    position: relative;
+}
+
+.tf-chip-bar {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 2px;
+    background: rgb(233 184 78 / 60%);
+    pointer-events: none;
+}
+
+.tf-chip:hover {
+    background: rgb(255 255 255 / 9%);
+}
+
+.tf-chip:not(.on) {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--bb-line2);
+    color: var(--bb-t4);
+}
+
+.tf-chip:not(.on) .tf-chip-bar {
+    background: rgb(255 255 255 / 14%);
+}
+
+.tf-chip:not(.on):hover {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t3);
+}
+
+/* 아래 버튼 줄 왼쪽: 쓰는 법 */
+.tf-advm-hint {
+    align-self: center;
+    min-width: 0;
+    margin-right: auto;
+    padding-left: 8px;
+    overflow: clip visible;
+    color: var(--bb-t3);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 좁으면 한 줄로 이어 쌓음 */
+@container tfadvm (width < 640px) {
+    .tf-advm-body {
+        gap: 14px;
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .tf-advm-hint {
+        display: none;
+    }
+}
+
+@container tfadvm (width < 400px) {
+    .tf-chips[data-cols="10"],
+    .tf-chips[data-cols="8"] {
+        --cols: 6 !important;
+    }
+}

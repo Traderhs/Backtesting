@@ -143,8 +143,6 @@ export interface TradeFilterContextType {
     allTrades: TradeItem[];
     filteredTrades: TradeItem[];
     loading: boolean;
-    isFiltering: boolean;
-    filteringProgress: number; // 필터링 진행률 (0-100) 추가
     hasBankruptcy: boolean; // 자금 재계산 시 파산 발생 여부
     options: {
         symbols: FilterOption[];
@@ -160,3 +158,22 @@ export interface TradeFilterContextType {
 }
 
 export const TradeFilterContext = createContext<TradeFilterContextType | undefined>(undefined);
+
+// 결과만 쓰는 화면용 (오버뷰 · 성과 · 차트 · 거래 내역 …): 결과가 바뀔 때만 다시 그림
+export interface TradeDataContextType {
+    allTrades: TradeItem[];
+    filteredTrades: TradeItem[];
+    loading: boolean;
+    hasBankruptcy: boolean;
+    recalculateBalance: boolean;
+}
+
+export const TradeDataContext = createContext<TradeDataContextType | undefined>(undefined);
+
+// 필터 패널 열림 상태 (앱 틀)
+export interface TradeFilterPanelContextType {
+    filterExpanded: boolean;
+    setFilterExpanded: React.Dispatch<React.SetStateAction<boolean>>;
+}
+
+export const TradeFilterPanelContext = createContext<TradeFilterPanelContextType | undefined>(undefined);

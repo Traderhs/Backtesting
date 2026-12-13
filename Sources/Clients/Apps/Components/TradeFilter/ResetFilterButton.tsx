@@ -1,42 +1,16 @@
-import React, {useState} from 'react';
-import {VscRefresh} from 'react-icons/vsc';
-import './ResetFilterButton.css';
+import React from 'react';
+import {RotateCcw} from 'lucide-react';
 
 interface ResetFilterButtonProps {
     onClick: () => void;
+    label?: string;
 }
 
-const ResetFilterButton: React.FC<ResetFilterButtonProps> = ({onClick}) => {
-    const [isRotating, setIsRotating] = useState(false);
-
-    const handleClick = () => {
-        // 이미 회전 중이면 무시
-        if (isRotating) return;
-
-        // 회전 애니메이션 시작
-        setIsRotating(true);
-
-        // 원래 클릭 핸들러 호출
-        onClick();
-
-        // 애니메이션이 끝난 후 상태 초기화
-        setTimeout(() => {
-            setIsRotating(false);
-        }, 600); // 애니메이션 시간과 일치
-    };
-
-    return (
-        <div className="reset-filter-button-container sidebar-button-container">
-            <button
-                onClick={handleClick}
-                className={`reset-filter-button ${isRotating ? 'rotating' : ''}`}
-                aria-label="필터 초기화"
-                disabled={isRotating}
-            >
-                <VscRefresh className="reset-icon" size={15} style={{transform: 'rotate(90deg)', strokeWidth: '0.25'}}/>
-            </button>
-        </div>
-    );
-};
+// 필터 하나 초기화 (머리 오른쪽 아이콘 버튼)
+const ResetFilterButton: React.FC<ResetFilterButtonProps> = ({onClick, label = '필터 초기화'}) => (
+    <button type="button" className="tf-reset" onClick={onClick} aria-label={label} data-tip={label}>
+        <RotateCcw size={13} strokeWidth={2}/>
+    </button>
+);
 
 export default ResetFilterButton;

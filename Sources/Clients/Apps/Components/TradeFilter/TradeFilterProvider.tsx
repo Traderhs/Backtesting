@@ -1,5 +1,11 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from "react";
-import {TradeFilter, TradeFilterContext, TradeItem} from "./TradeFilterContext";
+import React, {useEffect, useMemo, useRef, useState} from "react";
+import {
+    TradeDataContext,
+    TradeFilter,
+    TradeFilterContext,
+    TradeFilterPanelContext,
+    TradeItem
+} from "./TradeFilterContext";
 import {
     getDayOfWeekOptions,
     getDayOptions,
@@ -10,7 +16,7 @@ import {
 } from "./TimeFilterOptions.js";
 
 import ServerAlert from "../Server/ServerAlert.tsx";
-import {filterTradesAsync} from "@/Workers/TradeFilterUtils.ts";
+import {applyTradeFilter, buildTradeIndex, FilterOutput} from "./TradeFilterEngine";
 import {useResults} from '@/Contexts/ResultsContext';
 
 // 필터링 로직을 청크 단위로 처리하는 함수
@@ -119,31 +125,19 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
 
     const [tradeListError, setTradeListError] = useState(false)
     const [allTrades, setAllTrades] = useState<TradeItem[]>([]);
-    const [filteredTrades, setFilteredTrades] = useState<TradeItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [symbolOptions, setSymbolOptions] = useState<{ name: string }[]>([]);
     const [strategyOptions, setStrategyOptions] = useState<{ name: string }[]>([]);
     const [entryOptions, setEntryOptions] = useState<{ name: string }[]>([]);
     const [exitOptions, setExitOptions] = useState<{ name: string }[]>([]);
 
-    // 필터링 작업 진행 상태 추가
-    const [isFiltering, setIsFiltering] = useState(false);
-    const filteringTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-
     // 고급 시간 필터 옵션 계산 완료 상태
     const [timeOptionsCalculated, setTimeOptionsCalculated] = useState(false);
-
-    // 필터링 진행률 상태
-    const [filteringProgress, setFilteringProgress] = useState<number>(0);
-
-    // 자금 재계산 시 파산 발생 여부
-    const [hasBankruptcy, setHasBankruptcy] = useState<boolean>(false);
 
     // 현재 선택된 Results 폴더
     const {selectedResult} = useResults();
     const configRequestSeqRef = useRef(0);
     const tradesRequestSeqRef = useRef(0);
-    const filteringRequestSeqRef = useRef(0);
 
     // 앱 시작 시 config.json 불러오기 (전략, 심볼)
     useEffect(() => {
@@ -204,12 +198,9 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
         setLoading(true);
         setTradeListError(false);
         setAllTrades([]);
-        setFilteredTrades([]);
         setEntryOptions([]);
         setExitOptions([]);
         setTimeOptionsCalculated(false);
-        setHasBankruptcy(false);
-        setFilteringProgress(0);
 
         async function fetchTrades() {
             try {
@@ -221,7 +212,6 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
                     // Results가 없으면 에러 UI를 띄우지 말고 빈 상태로 처리
                     setTradeListError(false);
                     setAllTrades([]);
-                    setFilteredTrades([]);
                     setLoading(false);
 
                     return;
@@ -241,7 +231,6 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
                     if (Number(data[0]["거래 번호"]) !== 0) {
                         setTradeListError(true);
                         setAllTrades([]);
-                        setFilteredTrades([]);
                         return;
                     }
 
@@ -397,7 +386,6 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
 
                 console.error("trade_list API 로딩 실패:", error);
                 setAllTrades([]);
-                setFilteredTrades([]);
             } finally {
                 if (requestId === tradesRequestSeqRef.current) {
                     setLoading(false);
@@ -445,136 +433,26 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
         }
     }, [filterExpanded, timeOptionsCalculated, allTrades]);
 
-    // 즉시 필터링 함수 (디바운스 없음)
-    const immediateFiltering = useCallback(async (currentFilter: TradeFilter, trades: TradeItem[]) => {
-        const requestId = ++filteringRequestSeqRef.current;
-
-        // allTrades가 비어있으면 처리하지 않음
-        if (!trades.length) {
-            if (requestId !== filteringRequestSeqRef.current) {
-                return;
-            }
-
-            setFilteredTrades([]);
-            setIsFiltering(false);
-            return;
-        }
-
-        // 필터링 중 상태 설정
-        setIsFiltering(true);
-        setFilteringProgress(0);
-
+    // 필터 적용 (메인 스레드에서 바로 계산 → 클릭한 그 프레임에 결과까지 한 번에 그림)
+    //   거래 목록이 바뀔 때 한 번 열을 읽어 두고, 필터가 바뀌면 그 열만 훑음 (결과는 예전 다중 워커와 같음: TradeFilterEngine)
+    //   통과한 줄이 직전과 같으면 같은 배열을 그대로 써서 화면들이 다시 그리지 않음
+    const tradeIndex = useMemo(() => buildTradeIndex(allTrades), [allTrades]);
+    const lastOutputRef = useRef<FilterOutput | null>(null);
+    const filterOutput = useMemo(() => {
+        let out: FilterOutput;
         try {
-            // 워커의 TradeFilter 형식으로 변환 (recalculateBalance를 boolean으로 확실히 설정)
-            const workerFilter = {
-                ...currentFilter,
-                recalculateBalance: currentFilter.recalculateBalance ?? true,
-                // string | number 타입들을 number로 변환
-                tradeNumberMin: currentFilter.tradeNumberMin !== undefined ? Number(currentFilter.tradeNumberMin) : undefined,
-                tradeNumberMax: currentFilter.tradeNumberMax !== undefined ? Number(currentFilter.tradeNumberMax) : undefined,
-                leverageMin: currentFilter.leverageMin !== undefined ? Number(currentFilter.leverageMin) : undefined,
-                leverageMax: currentFilter.leverageMax !== undefined ? Number(currentFilter.leverageMax) : undefined,
-                entryPriceMin: currentFilter.entryPriceMin !== undefined ? Number(currentFilter.entryPriceMin) : undefined,
-                entryPriceMax: currentFilter.entryPriceMax !== undefined ? Number(currentFilter.entryPriceMax) : undefined,
-                entryQuantityMin: currentFilter.entryQuantityMin !== undefined ? Number(currentFilter.entryQuantityMin) : undefined,
-                entryQuantityMax: currentFilter.entryQuantityMax !== undefined ? Number(currentFilter.entryQuantityMax) : undefined,
-                exitPriceMin: currentFilter.exitPriceMin !== undefined ? Number(currentFilter.exitPriceMin) : undefined,
-                exitPriceMax: currentFilter.exitPriceMax !== undefined ? Number(currentFilter.exitPriceMax) : undefined,
-                exitQuantityMin: currentFilter.exitQuantityMin !== undefined ? Number(currentFilter.exitQuantityMin) : undefined,
-                exitQuantityMax: currentFilter.exitQuantityMax !== undefined ? Number(currentFilter.exitQuantityMax) : undefined,
-                forcedLiquidationPriceMin: currentFilter.forcedLiquidationPriceMin !== undefined ? Number(currentFilter.forcedLiquidationPriceMin) : undefined,
-                forcedLiquidationPriceMax: currentFilter.forcedLiquidationPriceMax !== undefined ? Number(currentFilter.forcedLiquidationPriceMax) : undefined,
-                fundingCountMin: currentFilter.fundingCountMin !== undefined ? Number(currentFilter.fundingCountMin) : undefined,
-                fundingCountMax: currentFilter.fundingCountMax !== undefined ? Number(currentFilter.fundingCountMax) : undefined,
-                fundingFeeMin: currentFilter.fundingFeeMin !== undefined ? Number(currentFilter.fundingFeeMin) : undefined,
-                fundingFeeMax: currentFilter.fundingFeeMax !== undefined ? Number(currentFilter.fundingFeeMax) : undefined,
-                entryFeeMin: currentFilter.entryFeeMin !== undefined ? Number(currentFilter.entryFeeMin) : undefined,
-                entryFeeMax: currentFilter.entryFeeMax !== undefined ? Number(currentFilter.entryFeeMax) : undefined,
-                exitFeeMin: currentFilter.exitFeeMin !== undefined ? Number(currentFilter.exitFeeMin) : undefined,
-                exitFeeMax: currentFilter.exitFeeMax !== undefined ? Number(currentFilter.exitFeeMax) : undefined,
-                forcedLiquidationFeeMin: currentFilter.forcedLiquidationFeeMin !== undefined ? Number(currentFilter.forcedLiquidationFeeMin) : undefined,
-                forcedLiquidationFeeMax: currentFilter.forcedLiquidationFeeMax !== undefined ? Number(currentFilter.forcedLiquidationFeeMax) : undefined,
-                fundingReceiveCountMin: currentFilter.fundingReceiveCountMin !== undefined ? Number(currentFilter.fundingReceiveCountMin) : undefined,
-                fundingReceiveCountMax: currentFilter.fundingReceiveCountMax !== undefined ? Number(currentFilter.fundingReceiveCountMax) : undefined,
-                fundingReceiveFeeMin: currentFilter.fundingReceiveFeeMin !== undefined ? Number(currentFilter.fundingReceiveFeeMin) : undefined,
-                fundingReceiveFeeMax: currentFilter.fundingReceiveFeeMax !== undefined ? Number(currentFilter.fundingReceiveFeeMax) : undefined,
-                fundingPayCountMin: currentFilter.fundingPayCountMin !== undefined ? Number(currentFilter.fundingPayCountMin) : undefined,
-                fundingPayCountMax: currentFilter.fundingPayCountMax !== undefined ? Number(currentFilter.fundingPayCountMax) : undefined,
-                fundingPayFeeMin: currentFilter.fundingPayFeeMin !== undefined ? Number(currentFilter.fundingPayFeeMin) : undefined,
-                fundingPayFeeMax: currentFilter.fundingPayFeeMax !== undefined ? Number(currentFilter.fundingPayFeeMax) : undefined,
-                profitLossMin: currentFilter.profitLossMin !== undefined ? Number(currentFilter.profitLossMin) : undefined,
-                profitLossMax: currentFilter.profitLossMax !== undefined ? Number(currentFilter.profitLossMax) : undefined,
-                netProfitLossMin: currentFilter.netProfitLossMin !== undefined ? Number(currentFilter.netProfitLossMin) : undefined,
-                netProfitLossMax: currentFilter.netProfitLossMax !== undefined ? Number(currentFilter.netProfitLossMax) : undefined,
-                individualProfitRateMin: currentFilter.individualProfitRateMin !== undefined ? Number(currentFilter.individualProfitRateMin) : undefined,
-                individualProfitRateMax: currentFilter.individualProfitRateMax !== undefined ? Number(currentFilter.individualProfitRateMax) : undefined,
-                overallProfitRateMin: currentFilter.overallProfitRateMin !== undefined ? Number(currentFilter.overallProfitRateMin) : undefined,
-                overallProfitRateMax: currentFilter.overallProfitRateMax !== undefined ? Number(currentFilter.overallProfitRateMax) : undefined,
-                currentCapitalMin: currentFilter.currentCapitalMin !== undefined ? Number(currentFilter.currentCapitalMin) : undefined,
-                currentCapitalMax: currentFilter.currentCapitalMax !== undefined ? Number(currentFilter.currentCapitalMax) : undefined,
-                highestCapitalMin: currentFilter.highestCapitalMin !== undefined ? Number(currentFilter.highestCapitalMin) : undefined,
-                highestCapitalMax: currentFilter.highestCapitalMax !== undefined ? Number(currentFilter.highestCapitalMax) : undefined,
-                drawdownMin: currentFilter.drawdownMin !== undefined ? Number(currentFilter.drawdownMin) : undefined,
-                drawdownMax: currentFilter.drawdownMax !== undefined ? Number(currentFilter.drawdownMax) : undefined,
-                maxDrawdownMin: currentFilter.maxDrawdownMin !== undefined ? Number(currentFilter.maxDrawdownMin) : undefined,
-                maxDrawdownMax: currentFilter.maxDrawdownMax !== undefined ? Number(currentFilter.maxDrawdownMax) : undefined,
-                accumulatedProfitLossMin: currentFilter.accumulatedProfitLossMin !== undefined ? Number(currentFilter.accumulatedProfitLossMin) : undefined,
-                accumulatedProfitLossMax: currentFilter.accumulatedProfitLossMax !== undefined ? Number(currentFilter.accumulatedProfitLossMax) : undefined,
-                accumulatedProfitRateMin: currentFilter.accumulatedProfitRateMin !== undefined ? Number(currentFilter.accumulatedProfitRateMin) : undefined,
-                accumulatedProfitRateMax: currentFilter.accumulatedProfitRateMax !== undefined ? Number(currentFilter.accumulatedProfitRateMax) : undefined,
-                heldSymbolsCountMin: currentFilter.heldSymbolsCountMin !== undefined ? Number(currentFilter.heldSymbolsCountMin) : undefined,
-                heldSymbolsCountMax: currentFilter.heldSymbolsCountMax !== undefined ? Number(currentFilter.heldSymbolsCountMax) : undefined,
-            };
-
-            // 멀티 워커로 필터링 실행
-            const result = await filterTradesAsync(
-                trades as any[],
-                workerFilter
-            );
-
-            if (requestId !== filteringRequestSeqRef.current) {
-                return;
-            }
-
-            // 결과 적용
-            setFilteredTrades(result.trades as TradeItem[]);
-            setHasBankruptcy(result.hasBankruptcy); // 파산 여부 저장
-            setFilteringProgress(100);
+            out = applyTradeFilter(tradeIndex, filter, lastOutputRef.current);
         } catch (error) {
-            if (requestId !== filteringRequestSeqRef.current) {
-                return;
-            }
-
-            console.error('멀티 워커 필터링 실패:', error);
-            // 에러 발생 시 빈 배열 대신 원본 데이터 유지
-            setFilteredTrades(trades);
-            setHasBankruptcy(false);
-            setFilteringProgress(0);
-        } finally {
-            if (requestId === filteringRequestSeqRef.current) {
-                setIsFiltering(false);
-            }
+            // 오류가 나면 원본 그대로 (예전과 같음)
+            console.error('거래 필터 적용 실패:', error);
+            out = {trades: allTrades, hasBankruptcy: false, source: allTrades, rows: null, recalc: false};
         }
-    }, []);
-
-    // 필터링 로직을 최적화된 useEffect로 처리
-    useEffect(() => {
-        // 이전 타이머 정리
-        if (filteringTimeoutRef.current) {
-            clearTimeout(filteringTimeoutRef.current);
-        }
-
-        // 즉시 필터링 실행
-        immediateFiltering(filter, allTrades).then();
-
-        return () => {
-            if (filteringTimeoutRef.current) {
-                clearTimeout(filteringTimeoutRef.current);
-            }
-
-            filteringRequestSeqRef.current += 1;
-        };
-    }, [filter, allTrades, immediateFiltering]);
+        lastOutputRef.current = out;
+        return out;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tradeIndex, filter]);
+    const filteredTrades = filterOutput.trades;
+    const hasBankruptcy = filterOutput.hasBankruptcy;
 
     // contextValue도 useMemo로 최적화하여 불필요한 재생성 방지
     const contextValue = useMemo(() => ({
@@ -583,8 +461,6 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
         allTrades,
         filteredTrades,
         loading,
-        isFiltering, // 필터링 진행 상태 추가
-        filteringProgress, // 멀티 워커 진행률 추가
         hasBankruptcy, // 자금 재계산 시 파산 발생 여부 추가
         options: {
             symbols: symbolOptions,
@@ -603,8 +479,6 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
         allTrades,
         filteredTrades,
         loading,
-        isFiltering,
-        filteringProgress,
         hasBankruptcy,
         symbolOptions,
         strategyOptions,
@@ -614,11 +488,24 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
         openCalendar
     ]);
 
+    // 결과만 쓰는 화면용 (필터 입력 · 달력 · 패널 상태가 바뀌어도 결과가 같으면 다시 그리지 않음)
+    const recalculateBalance = Boolean(filter.recalculateBalance);
+    const dataValue = useMemo(() => ({
+        allTrades,
+        filteredTrades,
+        loading,
+        hasBankruptcy,
+        recalculateBalance,
+    }), [allTrades, filteredTrades, loading, hasBankruptcy, recalculateBalance]);
+
+    // 필터 패널 열림 상태만 쓰는 곳용 (앱 틀)
+    const panelValue = useMemo(() => ({filterExpanded, setFilterExpanded}), [filterExpanded]);
+
     // 에러 경고 컴포넌트를 변수로 분리
     const tradeListAlert = (tradeListError && selectedResult) ? (
         <ServerAlert
             serverError={true}
-            message="거래 내역 데이터 오류: 0번 거래(초기 자금 정보)가 올바르게 구성되지 않았습니다."
+            message="거래 내역 데이터 오류: 0번 거래(초기 자금 정보)가 올바르게 구성되지 않았습니다"
         />
     ) : null;
 
@@ -626,9 +513,13 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
     return (
         <>
             {tradeListAlert}
-            <TradeFilterContext.Provider value={contextValue}>
-                {children}
-            </TradeFilterContext.Provider>
+            <TradeFilterPanelContext.Provider value={panelValue}>
+                <TradeDataContext.Provider value={dataValue}>
+                    <TradeFilterContext.Provider value={contextValue}>
+                        {children}
+                    </TradeFilterContext.Provider>
+                </TradeDataContext.Provider>
+            </TradeFilterPanelContext.Provider>
         </>
     );
 };

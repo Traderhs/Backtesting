@@ -1,8 +1,9 @@
 import React, {useEffect} from "react";
 import {toggleOption, useTradeFilter} from "./index.ts";
+import {CheckGroup} from "./FilterUI";
 import {RESET_ENTRY_DIRECTION_FILTER} from "./FilterResetEvent";
 
-const EntryDirectionFilter: React.FC = () => {
+const EntryDirectionFilter: React.FC<{ counts?: Map<string, number> }> = ({counts}) => {
     const {filter, setFilter, allTrades} = useTradeFilter();
 
     // 거래가 없는 경우 (거래 번호 0번만 있는 경우) 필터를 렌더링하지 않음
@@ -36,12 +37,6 @@ const EntryDirectionFilter: React.FC = () => {
         };
     }, [resetFilter]);
 
-    // 헤더 체크박스 상태 계산
-    const totalOptions = directions.length;
-    const checkedOptions = directions.filter(direction => filter.entryDirections.includes(direction)).length;
-    const isAllChecked = totalOptions > 0 && checkedOptions === totalOptions;
-    const isIndeterminate = checkedOptions > 0 && checkedOptions < totalOptions;
-
     // 전체 선택/해제 핸들러
     const handleSelectAll = (checked: boolean) => {
         if (checked) {
@@ -59,75 +54,16 @@ const EntryDirectionFilter: React.FC = () => {
         }
     };
 
-    // 컨테이너 클릭 핸들러 - 체크박스 상태 토글
-    const handleContainerClick = (direction: string, currentChecked: boolean, e: React.MouseEvent) => {
-        // 체크박스 또는 라벨을 직접 클릭한 경우는 무시 (이벤트 중복 방지)
-        if (
-            (e.target as HTMLElement).tagName === 'INPUT' ||
-            (e.target as HTMLElement).tagName === 'LABEL'
-        ) {
-            return;
-        }
-
-        // 체크박스 상태 토글
-        toggleOption("entryDirections", direction, !currentChecked, setFilter);
-    };
-
-    // 마스터 체크박스 컨테이너 클릭 핸들러
-    const handleHeaderContainerClick = (e: React.MouseEvent) => {
-        // 체크박스 또는 라벨을 직접 클릭한 경우는 무시 (이벤트 중복 방지)
-        if (
-            (e.target as HTMLElement).tagName === 'INPUT' ||
-            (e.target as HTMLElement).tagName === 'LABEL'
-        ) {
-            return;
-        }
-
-        // 현재 체크 상태 토글
-        handleSelectAll(!isAllChecked);
-    };
-
     return (
-        <div>
-            <div
-                className="filter-header-with-checkbox"
-                onClick={handleHeaderContainerClick}
-            >
-                <input
-                    id="EntryDirectionFilter-selectAll"
-                    name="EntryDirectionFilter-selectAll"
-                    type="checkbox"
-                    checked={isAllChecked}
-                    ref={(el) => {
-                        if (el) el.indeterminate = isIndeterminate;
-                    }}
-                    onChange={e => handleSelectAll(e.target.checked)}
-                    className="custom-checkbox header-checkbox"
-                />
-                <label htmlFor="EntryDirectionFilter-selectAll" className="filter-section-title">
-                    진입 방향
-                </label>
-            </div>
-            {directions.map(direction => (
-                <div
-                    key={direction}
-                    className="checkbox-container"
-                    onClick={(e) => handleContainerClick(direction, filter.entryDirections.includes(direction), e)}
-                >
-                    <input
-                        id={`EntryDirectionFilter-${direction}`}
-                        name={`EntryDirectionFilter-${direction}`}
-                        type="checkbox"
-                        checked={filter.entryDirections.includes(direction)}
-                        onChange={e => {
-                            toggleOption("entryDirections", direction, e.target.checked, setFilter);
-                        }}
-                        className="custom-checkbox"
-                    />
-                    <label htmlFor={`EntryDirectionFilter-${direction}`} className="checkbox-label">{direction}</label>
-                </div>
-            ))}
-        </div>
+        <CheckGroup
+            title="진입 방향"
+            items={directions}
+            selected={filter.entryDirections}
+            onToggle={(name, checked) => toggleOption("entryDirections", name, checked, setFilter)}
+            onAll={handleSelectAll}
+            counts={counts}
+            render={name => <span className={`tf-dir ${name === "매수" ? "buy" : "sell"}`}><span>{name}</span></span>}
+        />
     );
 };
 

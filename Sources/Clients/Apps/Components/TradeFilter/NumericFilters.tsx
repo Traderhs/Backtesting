@@ -2,8 +2,8 @@ import React, {Dispatch, forwardRef, SetStateAction, useEffect, useMemo, useRef}
 import {toggleOption, useTradeFilter} from "./index.ts";
 import {FilterType, TradeFilter} from "../TradeFilter/TradeFilterContext";
 import {NumberFormatValues, NumericFormat} from 'react-number-format';
-import ResetFilterButton from './ResetFilterButton';
-import './NumericFilters.css';
+import {compactNum, NumDist, NumRow, withUnit} from './FilterUI';
+import {useNumericDist} from './FilterActivity';
 import {RESET_NUMERIC_FILTER} from "./FilterResetEvent";
 
 interface NumericFilterDefinition {
@@ -18,7 +18,7 @@ interface NumericFilterDefinition {
     filterType?: FilterType; // 필터 타입 추가
 }
 
-const numericFilters: NumericFilterDefinition[] = [
+export const numericFilters: NumericFilterDefinition[] = [
     {
         label: "거래 번호",
         minKey: "tradeNumberMin",
@@ -248,8 +248,24 @@ interface CustomInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
     setFilter?: Dispatch<SetStateAction<TradeFilter>>;
 }
 
+// 접힌 줄 요약: 입력한 조건(≥ · ≤ · ~) 또는 데이터 범위
+const fullNum = (v: unknown) => {
+    const x = Number(v);
+    return Number.isFinite(x) ? x.toLocaleString('en-US', {maximumFractionDigits: 20}) : String(v);
+};
+const numSummary = (lo: unknown, hi: unknown, unit: string | undefined, data: number[] | undefined) => {
+    const has = (v: unknown) => v !== undefined && v !== null && String(v) !== '';
+    if (has(lo) && has(hi)) return `${withUnit(fullNum(lo), unit)} ~ ${withUnit(fullNum(hi), unit)}`;
+    if (has(lo)) return `≥ ${withUnit(fullNum(lo), unit)}`;
+    if (has(hi)) return `≤ ${withUnit(fullNum(hi), unit)}`;
+    if (!data || data.length === 0) return '-';
+    return `${withUnit(compactNum(data[0]), unit)} – ${withUnit(compactNum(data[data.length - 1]), unit)}`;
+};
+const toNum = (v: unknown) => v === undefined || v === null || String(v) === '' || !Number.isFinite(Number(v)) ? undefined : Number(v);
+
 const NumericFilters: React.FC = () => {
     const {filter, setFilter} = useTradeFilter();
+    const dist = useNumericDist();
     // 로컬 임시 상태 저장 객체
     const localValuesRef = useRef<{ [key: string]: string }>({});
     // 현재 포커스 요소 ID 저장
@@ -389,26 +405,6 @@ const NumericFilters: React.FC = () => {
     };
 
     // 숫자 필드용 스타일 정의
-    const numericStyles = {
-        container: {
-            display: 'flex',
-            flexDirection: 'column' as const,
-            gap: '8px',
-            width: '100%',
-            marginTop: '16px'
-        },
-        row: {
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            width: '100%'
-        },
-        field: {
-            flex: 1,
-            width: '100%'
-        }
-    };
-
     // 접두사/접미사 위치 결정 ($, # 앞에, 나머지는 뒤에)
     const getPrefixSuffix = (unit?: string) => {
         if (!unit) return {prefix: '', suffix: ''};
@@ -2659,8 +2655,8 @@ const NumericFilters: React.FC = () => {
     }, []);
 
     return (
-        <div className="space-y-4">
-            {numericFilters.map(({label, minKey, maxKey, unit, allowNegative = false}, index) => {
+        <>
+            {numericFilters.map(({label, minKey, maxKey, unit, allowNegative = false}) => {
                 const {prefix, suffix} = getPrefixSuffix(unit);
                 const isIntegerOnly = label === "거래 번호" || label === "레버리지" || label === '펀딩 수령 횟수' || label === '펀딩 지불 횟수' || label === '펀딩 횟수' || label === "보유 심볼 수";
 
@@ -2675,63 +2671,42 @@ const NumericFilters: React.FC = () => {
                     return null;
                 }
 
+                // 최소 · 최대 중 하나라도 입력됐으면 머리에 초기화 버튼
+                const filled = (v: unknown) => v !== undefined && v !== null && String(v) !== '';
+                const active = filled(filter[minKey]) || filled(filter[maxKey]);
+
                 return (
-                    <div key={label} className="filter-component" style={{marginBottom: '10px'}}>
-                        {/* 섹션 구분선 (첫 번째 항목 제외) */}
-                        {index > 0 && (
-                            <div
-                                style={{
-                                    borderBottom: '1px solid rgba(255, 215, 0, 0.4)',
-                                    marginBottom: '16px',
-                                    paddingBottom: '0px'
-                                }}
-                            />
-                        )}
-
-                        {/* 필터 섹션 타이틀 - 기본 필터 스타일과 일치 */}
-                        <div className="filter-section-title"
-                             style={{marginBottom: '0', display: 'flex', alignItems: 'center'}}>
-                            <ResetFilterButton onClick={resetFilter}/>
-                            <span>{label}</span>
-                        </div>
-
-                        {/* 입력 필드 컨테이너 - 숫자 필드용 전용 클래스 사용 */}
-                        <div
-                            className="numeric-container"
-                            style={numericStyles.container}
-                        >
-                            <div
-                                className="numeric-row"
-                                style={numericStyles.row}
-                            >
-                                <div
-                                    className="numeric-field"
-                                    style={numericStyles.field}
-                                >
-                                    <NumericFormat
-                                        {...getNumericFormatProps(minKey, label, true, isIntegerOnly, isNegativeAllowed, prefix, suffix)}
-                                    />
-                                </div>
+                    <NumRow
+                        key={label}
+                        label={label}
+                        active={active}
+                        summary={numSummary(filter[minKey], filter[maxKey], unit, dist.get(label))}
+                        onReset={resetFilter}
+                        dist={<NumDist values={dist.get(label) ?? []} lo={toNum(filter[minKey])}
+                                       hi={toNum(filter[maxKey])}
+                                       unit={unit} integer={isIntegerOnly}/>}
+                    >
+                        <div className="tf-minmax">
+                            <div className="numeric-field tf-field">
+                                <NumericFormat
+                                    {...getNumericFormatProps(minKey, label, true, isIntegerOnly, isNegativeAllowed, prefix, suffix)}
+                                    placeholder="최소"
+                                    aria-label={`최소 ${label}`}
+                                />
                             </div>
-
-                            <div
-                                className="numeric-row"
-                                style={numericStyles.row}
-                            >
-                                <div
-                                    className="numeric-field"
-                                    style={numericStyles.field}
-                                >
-                                    <NumericFormat
-                                        {...getNumericFormatProps(maxKey, label, false, isIntegerOnly, isNegativeAllowed, prefix, suffix)}
-                                    />
-                                </div>
+                            <span className="tf-dash" aria-hidden="true">~</span>
+                            <div className="numeric-field tf-field">
+                                <NumericFormat
+                                    {...getNumericFormatProps(maxKey, label, false, isIntegerOnly, isNegativeAllowed, prefix, suffix)}
+                                    placeholder="최대"
+                                    aria-label={`최대 ${label}`}
+                                />
                             </div>
                         </div>
-                    </div>
+                    </NumRow>
                 );
             })}
-        </div>
+        </>
     );
 };
 

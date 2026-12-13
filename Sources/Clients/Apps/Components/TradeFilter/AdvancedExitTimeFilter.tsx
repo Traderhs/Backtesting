@@ -1,33 +1,10 @@
 import React, {useCallback, useEffect, useMemo, useState} from "react";
 import AdvancedExitTimeFilterModal, {AdvancedExitTimeFilterValues} from "./AdvancedExitTimeFilterModal";
 import {useTradeFilter} from "./index.ts";
-import {Button} from "@/Components/UI/Button.tsx";
-import {motion} from "framer-motion";
+import {AdvancedButton} from "./FilterUI";
 
-// Sidebar와 동일한 애니메이션 변형 정의
-const itemVariants = {
-    hidden: {opacity: 1, x: 0},
-    visible: {
-        opacity: 1,
-        x: 0
-    },
-    hover: {
-        scale: 1.03,
-        borderColor: 'rgba(255, 215, 0, 0.7)',
-        boxShadow: '0 0 5px rgba(255, 215, 0, 0.5)',
-        transition: {duration: 0.2}
-    },
-    tap: (custom: { isActive: boolean }) => ({
-        scale: 0.98,
-        backgroundColor: 'rgba(52, 46, 14, 1)',
-        boxShadow: custom.isActive
-            ? 'inset 0 0 0 1000px rgba(255, 215, 0, 0.2), 0 0 5px rgba(255, 215, 0, 0.3)'
-            : 'inset 0 0 0 1000px rgba(255, 215, 0, 0.15), 0 0 5px rgba(255, 215, 0, 0.3)',
-        transition: {duration: 0.1}
-    })
-};
-
-const AdvancedExitTimeFilter: React.FC = () => {
+// summary: 지금 고른 조건 요약 (예: 요일 5 / 7, 여러 종류면 '조건 3개' · 없으면 빈 글자), summaryTip: 종류별 개수 툴팁
+const AdvancedExitTimeFilter: React.FC<{ summary?: string, summaryTip?: string }> = ({summary = '', summaryTip}) => {
     const [isModalOpen, setModalOpen] = useState(false);
     const [values, setValues] = useState<AdvancedExitTimeFilterValues>({});
     const [buttonPressed, setButtonPressed] = useState(false);
@@ -67,6 +44,17 @@ const AdvancedExitTimeFilter: React.FC = () => {
         setButtonPressed(false);
     }, [buttonPressed, isModalOpen, setOpenCalendar]);
 
+    // 키보드로 눌렀을 때 (마우스는 누름 · 뗌 처리 그대로)
+    const handleToggle = () => {
+        if (isModalOpen) {
+            setModalOpen(false);
+        } else {
+            setOpenCalendar(null);
+            window.dispatchEvent(new CustomEvent('closeChartCalendar'));
+            requestAnimationFrame(() => setModalOpen(true));
+        }
+    };
+
     const handleMouseLeave = () => {
         setButtonPressed(false);
     };
@@ -81,53 +69,18 @@ const AdvancedExitTimeFilter: React.FC = () => {
     }
 
     return (
-        <div style={{marginTop: '14px'}}>
-            <motion.div
-                variants={itemVariants}
-                initial="hidden"
-                animate="visible"
-                whileHover="hover"
-                whileTap="tap"
-                custom={{isActive: isModalOpen}}
-                className={`sidebar-button-container ${isModalOpen ? "active-sidebar-button" : ""}`}
-                style={{
-                    width: '100%',
-                    height: '44px',
-                    borderRadius: '8px',
-                    overflow: 'visible',
-                    display: 'flex'
+        <>
+            <AdvancedButton
+                open={isModalOpen}
+                summary={summary}
+                tip={summaryTip}
+                handlers={{
+                    onMouseDown: handleMouseDown,
+                    onMouseUp: handleMouseUp,
+                    onMouseLeave: handleMouseLeave,
+                    onToggle: handleToggle
                 }}
-            >
-                <Button
-                    variant="ghost"
-                    className="time-filter-button advanced-button"
-                    onMouseDown={handleMouseDown}
-                    onMouseUp={handleMouseUp}
-                    onMouseLeave={handleMouseLeave}
-                    style={{
-                        width: '100%',
-                        height: '44px',
-                        borderRadius: '8px',
-                        border: '1px solid rgba(255, 215, 0, 0.4)',
-                        fontFamily: "'Inter', 'Pretendard', sans-serif",
-                        fontSize: '15px',
-                        fontWeight: isModalOpen ? 600 : 400,
-                        color: 'white',
-                        cursor: 'pointer',
-                        padding: '8px 12px',
-                        outline: 'none',
-                        backgroundColor: isModalOpen ? 'rgba(255, 215, 0, 0.4)' : 'rgba(17, 17, 17, 1)',
-                        borderColor: isModalOpen ? 'rgba(255, 215, 0, 0.8)' : 'rgba(255, 215, 0, 0.4)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        margin: 0,
-                        flex: 1
-                    }}
-                >
-                    고급 필터
-                </Button>
-            </motion.div>
+            />
             <AdvancedExitTimeFilterModal
                 isOpen={isModalOpen}
                 onClose={handleClose}
@@ -135,7 +88,7 @@ const AdvancedExitTimeFilter: React.FC = () => {
                 setValues={setValues}
                 tradeData={allTrades}
             />
-        </div>
+        </>
     );
 };
 
