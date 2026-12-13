@@ -36,6 +36,11 @@ export const LogoProvider: React.FC<LogoProviderProps> = ({children}) => {
 
     // 현재 로고를 fetching 중인지 추적 (원본 심볼 이름 기준)
     const fetchingLogosRef = useRef<Set<string>>(new Set());
+    // 화면을 그리다가 필요해서 받는 로고 (드롭다운 목록 등): 전체 로딩 상태(화면 전체 스피너)에 넣지 않음
+    //   (처음 열 때 받는 동안 화면 전체 스피너가 깜박이고, 그리는 도중에 상태를 바꾸던 문제)
+    const lazyFetchingRef = useRef<Set<string>>(new Set());
+    // 받은 로고 URL을 바로 기억 (캐시 상태는 다음 렌더에 반영돼, 그 사이 옛 캐시를 본 호출이 같은 로고를 다시 요청하던 문제)
+    const resolvedRef = useRef<{ [symbolName: string]: string }>({});
 
     // 로딩 상태 (개별 심볼 기준, 선택적)
     const [loadingStatus, setLoadingStatus] = useState<{ [symbolName: string]: boolean }>({});
@@ -59,14 +64,16 @@ export const LogoProvider: React.FC<LogoProviderProps> = ({children}) => {
         if (logoCache[symbolName]) {
             return logoCache[symbolName]; // 캐시된 URL 반환
         }
+        if (resolvedRef.current[symbolName]) {
+            return resolvedRef.current[symbolName]; // 받았지만 캐시 상태엔 아직 반영 전
+        }
 
         // 3. 현재 fetching 중인지 확인
-        const isFetching = fetchingLogosRef.current.has(symbolName);
+        const isFetching = fetchingLogosRef.current.has(symbolName) || lazyFetchingRef.current.has(symbolName);
 
-        // 4. 캐시에 없고, 현재 fetching 중도 아니면 fetch 시작
+        // 4. 캐시에 없고, 현재 fetching 중도 아니면 fetch 시작 (전체 로딩 상태는 건드리지 않음)
         if (!isFetching) {
-            fetchingLogosRef.current.add(symbolName); // fetching 시작 표시
-            setLoadingStatus(prev => ({...prev, [symbolName]: true})); // 로딩 시작
+            lazyFetchingRef.current.add(symbolName); // fetching 시작 표시
 
             (async () => {
                 try {
@@ -74,12 +81,13 @@ export const LogoProvider: React.FC<LogoProviderProps> = ({children}) => {
                     const resp = await axios.get(`/api/get-logo?symbol=${encodeURIComponent(symbolName)}`);
                     const logoUrl = resp.data?.logoUrl || FINAL_FALLBACK_URL;
 
+                    resolvedRef.current[symbolName] = logoUrl;
                     setLogoCache(prev => ({...prev, [symbolName]: logoUrl}));
-                } catch (err) {
+                } catch {
+                    resolvedRef.current[symbolName] = FINAL_FALLBACK_URL;
                     setLogoCache(prev => ({...prev, [symbolName]: FINAL_FALLBACK_URL}));
                 } finally {
-                    fetchingLogosRef.current.delete(symbolName);
-                    setLoadingStatus(prev => ({...prev, [symbolName]: false}));
+                    lazyFetchingRef.current.delete(symbolName);
                 }
             })();
         }
@@ -98,7 +106,7 @@ export const LogoProvider: React.FC<LogoProviderProps> = ({children}) => {
 
         // 중복 제거 및 아직 캐시되지 않은 심볼만 필터링
         const uniqueSymbolsToLoad = [...new Set(symbolNames)].filter(
-            symbol => !logoCache[symbol] && !fetchingLogosRef.current.has(symbol)
+            symbol => !logoCache[symbol] && !resolvedRef.current[symbol] && !fetchingLogosRef.current.has(symbol) && !lazyFetchingRef.current.has(symbol)
         );
 
         // 한 번에 로드할 로고 수 제한
@@ -128,6 +136,9 @@ export const LogoProvider: React.FC<LogoProviderProps> = ({children}) => {
             });
 
             const results = await Promise.all(promises);
+            results.forEach(({symbol: s, url: u}) => {
+                resolvedRef.current[s] = u;
+            });
             // 한 번에 캐시 업데이트하여 리렌더링 최소화
             setLogoCache(prevCache => {
                 const newCache = {...prevCache};
