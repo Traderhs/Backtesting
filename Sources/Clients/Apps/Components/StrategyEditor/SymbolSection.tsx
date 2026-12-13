@@ -1,11 +1,15 @@
+import {SymbolName} from '@/Components/Common/SymbolName';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {useWebSocket} from '../Server/WebSocketContext';
 import {useStrategy} from './StrategyContext';
+import {ChevronDown, Plus, RotateCcw, Search, X} from 'lucide-react';
+import {EditorGroup} from './EditorUI';
 import './StrategyEditor.css';
 
 // StrategyEditor 전역에서 사용 가능한 드롭다운 자동 스크롤 훅
-import {useDropdownAutoScroll} from './useDropdownAutoScroll';
+import Dropdown from '@/Components/Shell/Dropdown';
+import {scrollListTo} from '../Shell/scrollList';
 
 // 기본 페어 목록 (우선순위대로)
 const DEFAULT_PAIRS = [
@@ -34,19 +38,19 @@ export default function SymbolSection() {
     const [autocompletedBase, setAutocompletedBase] = useState<string | null>(null);
     const [caretPos, setCaretPos] = useState<number | null>(null);
     const suggestionsContainerRef = useRef<HTMLDivElement | null>(null);
+    const suggHoverRef = useRef(false); // 마지막 추천 강조 변경이 마우스에서 왔는지
 
     // 페어 관련 상태
     const [isAddingCustomPair, setIsAddingCustomPair] = useState(false);
     const [customPairInput, setCustomPairInput] = useState('');
     const customPairInputRef = useRef<HTMLInputElement>(null);
-    const [isPairDropdownOpen, setIsPairDropdownOpen] = useState(false);
-    const pairDropdownRef = useRef<HTMLDivElement>(null);
 
     // 드래그 앤 드롭 관련 상태
     const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
     const [dropIndex, setDropIndex] = useState<number | null>(null); // 삽입될 인덱스 (0 ~ length)
+    const [dropRowSide, setDropRowSide] = useState<'above' | 'below'>('below'); // 줄바꿈 지점에서 포인터가 윗줄/아랫줄 중 어디인지
     const scrollContainerRef = useRef<HTMLDivElement>(null);
-    const [dropIndicatorTop, setDropIndicatorTop] = useState<number | null>(null);
+    const [dropIndicator, setDropIndicator] = useState<{ left: number; top: number; height: number } | null>(null);
     const [dragPreviewPos, setDragPreviewPos] = useState<{ x: number; y: number } | null>(null);
     const [dragScrollVersion, setDragScrollVersion] = useState<number>(0);
 
@@ -82,50 +86,63 @@ export default function SymbolSection() {
         };
     }, [draggedIndex]);
 
-    // 가이드선은 레이아웃을 밀지 않도록 absolute overlay로 계산
+    // 가이드선은 레이아웃을 밀지 않도록 absolute overlay로 계산 (타일 사이 세로선)
     useLayoutEffect(() => {
         if (draggedIndex === null || dropIndex === null) {
-            setDropIndicatorTop(null);
+            setDropIndicator(null);
             return;
         }
 
-        // 제자리 이동(바로 위/아래)은 가이드 표시하지 않음
+        // 제자리 이동(바로 앞/뒤)은 가이드 표시하지 않음
         if (dropIndex === draggedIndex || dropIndex === draggedIndex + 1) {
-            setDropIndicatorTop(null);
+            setDropIndicator(null);
             return;
         }
 
         const container = scrollContainerRef.current;
         if (!container) {
-            setDropIndicatorTop(null);
+            setDropIndicator(null);
             return;
         }
 
         const items = Array.from(container.querySelectorAll('.strategy-editor-symbol-item')) as HTMLElement[];
         if (items.length === 0) {
-            setDropIndicatorTop(null);
+            setDropIndicator(null);
             return;
         }
 
         const containerRect = container.getBoundingClientRect();
 
-        // 심볼 테두리에서 살짝 띄워서 가이드선이 "붙어" 보이지 않게 함
-        const indicatorGapPx = 3;
+        // 타일 사이 간격의 가운데에 선을 둠
+        const halfGapPx = 4;
 
-        let top: number;
-        if (dropIndex <= 0) {
-            const firstRect = items[0].getBoundingClientRect();
-            top = (firstRect.top - containerRect.top) + container.scrollTop - indicatorGapPx * 2;
-        } else if (dropIndex >= items.length) {
-            const lastRect = items[items.length - 1].getBoundingClientRect();
-            top = (lastRect.bottom - containerRect.top) + container.scrollTop + indicatorGapPx;
-        } else {
-            const prevRect = items[dropIndex - 1].getBoundingClientRect();
-            top = (prevRect.bottom - containerRect.top) + container.scrollTop + indicatorGapPx;
+        // 기본: 해당 타일 왼쪽. 마지막 뒤거나, 줄바꿈 지점에서 포인터가 윗줄에 있으면 앞 타일 오른쪽
+        const isAfterLast = dropIndex >= items.length;
+        let anchorAfter = isAfterLast;
+
+        if (!isAfterLast && dropIndex > 0) {
+            const cur = items[dropIndex].getBoundingClientRect();
+            const prev = items[dropIndex - 1].getBoundingClientRect();
+            const isRowStart = cur.top > prev.top + 1;
+            const p = lastPointerPosRef.current;
+
+            if (isRowStart && p && p.y < cur.top) {
+                anchorAfter = true;
+            }
         }
 
-        setDropIndicatorTop(top);
-    }, [draggedIndex, dropIndex, symbolConfigs.length, dragScrollVersion]);
+        const rect = items[anchorAfter ? dropIndex - 1 : Math.max(0, dropIndex)].getBoundingClientRect();
+        const rawX = anchorAfter ? rect.right + halfGapPx : rect.left - halfGapPx;
+
+        // 목록 가장자리에서 잘리지 않게 안쪽으로
+        const x = Math.max(containerRect.left + 1, Math.min(containerRect.right - 1, rawX));
+
+        setDropIndicator({
+            left: Math.round(x - containerRect.left + container.scrollLeft) - 1,
+            top: Math.round(rect.top - containerRect.top + container.scrollTop) + 6,
+            height: Math.round(rect.height) - 12,
+        });
+    }, [draggedIndex, dropIndex, dropRowSide, symbolConfigs.length, dragScrollVersion]);
 
     // Pointer 기반 드래그 중 위치 계산 및 드롭 처리
     useEffect(() => {
@@ -213,12 +230,18 @@ export default function SymbolSection() {
                 return;
             }
 
+            // 타일 격자: 포인터보다 아래 줄이 시작되면 그 앞, 같은 줄이면 타일 가운데 기준
+            const rowGapPx = 8;
             let foundIndex = items.length;
             for (let i = 0; i < items.length; i++) {
                 const childRect = items[i].getBoundingClientRect();
-                const midY = childRect.top + (childRect.height / 2);
 
-                if (client_y < midY) {
+                if (client_y < childRect.top - rowGapPx / 2) {
+                    foundIndex = i;
+                    break;
+                }
+
+                if (client_y <= childRect.bottom + rowGapPx / 2 && client_x < childRect.left + (childRect.width / 2)) {
                     foundIndex = i;
                     break;
                 }
@@ -227,6 +250,11 @@ export default function SymbolSection() {
             if (dropIndexRef.current !== foundIndex) {
                 dropIndexRef.current = foundIndex;
                 setDropIndex(foundIndex);
+            }
+
+            // 같은 위치라도 윗줄 끝 / 아랫줄 처음 중 가이드선 자리를 포인터 줄에 맞춤
+            if (foundIndex < items.length) {
+                setDropRowSide(client_y < items[foundIndex].getBoundingClientRect().top ? 'above' : 'below');
             }
         };
 
@@ -409,7 +437,7 @@ export default function SymbolSection() {
                     // 서버에서 이미 베이스 심볼만 반환하므로 그대로 사용
                     setKnownSymbols(data.symbols.map((s: string) => String(s).toUpperCase()).sort());
                 }
-            } catch (e) {
+            } catch {
                 // 무시
             }
         })();
@@ -490,7 +518,7 @@ export default function SymbolSection() {
         }
 
         // 항상 베이스 심볼만 추천
-        let matches = knownSymbols.filter(s => s.startsWith(prefix));
+        const matches = knownSymbols.filter(s => s.startsWith(prefix));
 
         matches.sort((a, b) => {
             const sa = a.length - prefix.length;
@@ -520,7 +548,7 @@ export default function SymbolSection() {
             const url = data && data.logoUrl ? data.logoUrl : null;
 
             setSymbolLogos(prev => ({...prev, [symbol]: {url, loading: false}}));
-        } catch (e) {
+        } catch {
             setSymbolLogos(prev => ({...prev, [symbol]: {url: null, loading: false}}));
         }
     };
@@ -571,7 +599,7 @@ export default function SymbolSection() {
             } else {
                 confirmed = confirm('추가된 심볼들을 초기화하시겠습니까?');
             }
-        } catch (e) {
+        } catch {
             // 실패 시 안전하게 폴백
             confirmed = confirm('추가된 심볼들을 초기화하시겠습니까?');
         }
@@ -637,56 +665,21 @@ export default function SymbolSection() {
         prevSymbolCountRef.current = cur;
     }, [symbolConfigs.length]);
 
-    // 선택된 추천 항목이 바뀔 때 스크롤하여 뷰에 들어오도록 함
+    // 키보드로 바뀐 추천 항목이 보이도록 스크롤
+    // (마우스로 강조한 경우는 스크롤하지 않음: 가장자리 항목에 커서를 대면 목록이 계속 밀리는 문제 방지)
     useEffect(() => {
+        if (suggHoverRef.current) {
+            suggHoverRef.current = false;
+            return;
+        }
+
         if (selectedSuggestionIndex < 0) {
             return;
         }
 
         const container = suggestionsContainerRef.current;
-        if (!container) {
-            return;
-        }
-
-        const el = container.querySelector(`[data-index='${selectedSuggestionIndex}']`) as HTMLElement | null;
-        if (!el) {
-            return;
-        }
-
-        const elTop = el.offsetTop;
-        const elBottom = elTop + el.offsetHeight;
-        const viewTop = container.scrollTop;
-        const viewBottom = viewTop + container.clientHeight;
-
-        if (elTop < viewTop) {
-            container.scrollTop = elTop;
-        } else if (elBottom > viewBottom) {
-            container.scrollTop = elBottom - container.clientHeight;
-        }
+        scrollListTo(container, container?.querySelector<HTMLElement>(`[data-index='${selectedSuggestionIndex}']`) ?? null, 'nearest');
     }, [selectedSuggestionIndex]);
-
-    // 드롭다운 외부 클릭 감지
-    useEffect(() => {
-        const handleClickOutside = (event: MouseEvent) => {
-            if (pairDropdownRef.current && !pairDropdownRef.current.contains(event.target as Node)) {
-                setIsPairDropdownOpen(false);
-            }
-        };
-
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => {
-            document.removeEventListener('mousedown', handleClickOutside);
-        };
-    }, []);
-
-    // 페어 선택 핸들러
-    const handlePairSelect = (pair: string) => {
-        setSelectedPair(pair);
-        setIsPairDropdownOpen(false);
-    };
-
-    // 드롭다운이 열릴 때 선택된 항목으로 자동 스크롤 처리 (전역 훅 사용)
-    useDropdownAutoScroll(pairDropdownRef, isPairDropdownOpen);
 
     const handlePointerDownOnItem = (e: React.PointerEvent<HTMLDivElement>, index: number) => {
         // 좌클릭만 드래그 시작
@@ -704,7 +697,7 @@ export default function SymbolSection() {
         dropIndexRef.current = null;
         try {
             e.currentTarget.setPointerCapture(e.pointerId);
-        } catch (err) {
+        } catch {
             // 무시
         }
 
@@ -712,336 +705,327 @@ export default function SymbolSection() {
         setDraggedIndex(index);
     };
 
+    // 심볼 이름을 '기초 자산 + 페어'로 나눔 (표시용)
+    const splitSymbol = (symbol: string): [string, string] => {
+        const pairs = [...DEFAULT_PAIRS.filter(p => p !== '없음'), ...customPairs].sort((x, y) => y.length - x.length);
+        const pair = pairs.find(p => symbol.length > p.length && symbol.endsWith(p));
+
+        return pair ? [symbol.slice(0, -pair.length), pair] : [symbol, ''];
+    };
+
     return (
-        <div
-            className="strategy-editor-section-container h-full flex flex-col"
-            style={{marginRight: '10px'}}
+        <EditorGroup
+            title="심볼"
+            count={`${symbolConfigs.length}개`}
+            plain
+            className="se-symbols"
+            actions={(
+                <button
+                    type="button"
+                    onClick={handleResetSymbols}
+                    className="se-btn ghost sm"
+                    data-tip="심볼 목록 초기화"
+                >
+                    <RotateCcw size={15} strokeWidth={1.75}/><span>초기화</span>
+                </button>
+            )}
         >
-            <h2 className="strategy-editor-section-header">심볼 설정</h2>
+            <div className="se-symbol-body">
+                {/* 심볼 입력란 · 페어 선택 · 추가 */}
+                <div className="se-symbol-bar">
+                    <div className="se-combo">
+                        <Search size={15} strokeWidth={1.75} className="se-combo-icon" aria-hidden="true"/>
 
-            <div style={{padding: '0 0.5rem', display: 'flex', flexDirection: 'column', flex: 1, marginTop: '8px'}}>
-                {/* 심볼 입력란, 페어 선택, 버튼들 */}
-                <div style={{display: 'flex', gap: '12px'}}>
-                    {/* 심볼 입력 필드 */}
-                    <div style={{position: 'relative', flex: 1}}>
-                        <input
-                            id="strategy-symbol-input"
-                            type="text"
-                            autoComplete="off"
-                            placeholder="심볼 이름"
-                            value={symbolInput}
-                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                                const el = document.getElementById('strategy-symbol-input') as HTMLInputElement | null;
-                                const selStart = el ? el.selectionStart : null;
+                        {/* 심볼 입력 필드 */}
+                        <div className="se-select-wrap se-symbol-input">
+                            <input
+                                id="strategy-symbol-input"
+                                type="text"
+                                autoComplete="off"
+                                placeholder="심볼 이름 입력"
+                                spellCheck={false}
+                                value={symbolInput}
+                                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                                    const el = document.getElementById('strategy-symbol-input') as HTMLInputElement | null;
+                                    const selStart = el ? el.selectionStart : null;
 
-                                const v = e.currentTarget.value.toUpperCase();
-                                setSymbolInput(v);
+                                    const v = e.currentTarget.value.toUpperCase();
+                                    setSymbolInput(v);
 
-                                if (selStart !== null) {
-                                    setCaretPos(Math.min(selStart, v.length));
-                                } else {
-                                    setCaretPos(v.length);
-                                }
+                                    if (selStart !== null) {
+                                        setCaretPos(Math.min(selStart, v.length));
+                                    } else {
+                                        setCaretPos(v.length);
+                                    }
 
-                                setJustAutocompleted(false);
-                                setAutocompletedBase(null);
-                                setSuggestionsVisible(true);
-                                setSelectedSuggestionIndex(0);
+                                    setJustAutocompleted(false);
+                                    setAutocompletedBase(null);
+                                    setSuggestionsVisible(true);
+                                    setSelectedSuggestionIndex(0);
 
-                                if (el && selStart !== null) {
-                                    requestAnimationFrame(() => {
-                                        try {
-                                            const clampedStart = Math.min(selStart, el.value.length);
-                                            el.setSelectionRange(clampedStart, clampedStart);
-                                        } catch (err) {
-                                            // 무시
+                                    if (el && selStart !== null) {
+                                        requestAnimationFrame(() => {
+                                            try {
+                                                const clampedStart = Math.min(selStart, el.value.length);
+                                                el.setSelectionRange(clampedStart, clampedStart);
+                                            } catch {
+                                                // 무시
+                                            }
+                                        });
+                                    }
+                                }}
+                                onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+
+                                        // 바로 전 Enter로 자동완성된 상태라면 두번째 Enter는 바로 추가로 동작하도록 처리
+                                        if (justAutocompleted && autocompletedBase) {
+                                            const finalSymbol = selectedPair === '없음'
+                                                ? autocompletedBase
+                                                : autocompletedBase + selectedPair;
+
+                                            handleAddSymbol(finalSymbol);
+                                            setSymbolInput('');
+                                            setSuggestionsVisible(false);
+                                            setSelectedSuggestionIndex(-1);
+                                            setJustAutocompleted(false);
+                                            setAutocompletedBase(null);
+                                            return;
                                         }
-                                    });
-                                }
-                            }}
-                            onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                                if (e.key === 'Enter') {
-                                    e.preventDefault();
 
-                                    // 바로 전 Enter로 자동완성된 상태라면 두번째 Enter는 바로 추가로 동작하도록 처리
-                                    if (justAutocompleted && autocompletedBase) {
-                                        const finalSymbol = selectedPair === '없음'
-                                            ? autocompletedBase
-                                            : autocompletedBase + selectedPair;
+                                        const suggs = getSuggestions(symbolInput);
 
-                                        handleAddSymbol(finalSymbol);
+                                        if (suggs.length > 0 && selectedSuggestionIndex >= 0) {
+                                            const chosen = suggs[selectedSuggestionIndex];
+
+                                            if (chosen) {
+                                                if (symbolInput === chosen) {
+                                                    const finalSymbol = selectedPair === '없음'
+                                                        ? chosen
+                                                        : chosen + selectedPair;
+
+                                                    handleAddSymbol(finalSymbol);
+                                                    setSymbolInput('');
+                                                    setSuggestionsVisible(false);
+                                                    setSelectedSuggestionIndex(-1);
+                                                    setJustAutocompleted(false);
+                                                    setAutocompletedBase(null);
+                                                } else {
+                                                    setSymbolInput(chosen);
+                                                    setCaretPos(chosen.length);
+                                                    setJustAutocompleted(true);
+                                                    setAutocompletedBase(chosen);
+                                                    setSuggestionsVisible(false);
+
+                                                    const newIndex = suggs.indexOf(chosen);
+                                                    setSelectedSuggestionIndex(newIndex >= 0 ? newIndex : 0);
+
+                                                    requestAnimationFrame(() => {
+                                                        const inputEl = document.getElementById('strategy-symbol-input') as HTMLInputElement | null;
+                                                        if (inputEl) {
+                                                            try {
+                                                                inputEl.focus();
+                                                                inputEl.setSelectionRange(chosen.length, chosen.length);
+                                                            } catch {
+                                                                // 무시
+                                                            }
+                                                        }
+                                                    });
+                                                }
+                                            }
+                                            return;
+                                        }
+
+                                        const normalized = (symbolInput || '').toUpperCase().trim();
+                                        if (!normalized) {
+                                            return;
+                                        }
+
+                                        const fullSymbol = selectedPair === '없음'
+                                            ? normalized
+                                            : (normalized.endsWith(selectedPair) ? normalized : normalized + selectedPair);
+
+                                        handleAddSymbol(fullSymbol);
                                         setSymbolInput('');
                                         setSuggestionsVisible(false);
                                         setSelectedSuggestionIndex(-1);
                                         setJustAutocompleted(false);
                                         setAutocompletedBase(null);
-                                        return;
-                                    }
+                                    } else if (e.key === 'Tab') {
+                                        e.preventDefault();
 
-                                    const suggs = getSuggestions(symbolInput);
-
-                                    if (suggs.length > 0 && selectedSuggestionIndex >= 0) {
-                                        const chosen = suggs[selectedSuggestionIndex];
-
-                                        if (chosen) {
-                                            if (symbolInput === chosen) {
-                                                const finalSymbol = selectedPair === '없음'
-                                                    ? chosen
-                                                    : chosen + selectedPair;
-
-                                                handleAddSymbol(finalSymbol);
-                                                setSymbolInput('');
-                                                setSuggestionsVisible(false);
-                                                setSelectedSuggestionIndex(-1);
-                                                setJustAutocompleted(false);
-                                                setAutocompletedBase(null);
-                                            } else {
+                                        const suggs = getSuggestions(symbolInput);
+                                        if (suggs.length > 0) {
+                                            const idx = selectedSuggestionIndex >= 0 ? selectedSuggestionIndex : 0;
+                                            const chosen = suggs[idx];
+                                            if (chosen) {
                                                 setSymbolInput(chosen);
                                                 setCaretPos(chosen.length);
                                                 setJustAutocompleted(true);
                                                 setAutocompletedBase(chosen);
                                                 setSuggestionsVisible(false);
-
-                                                const newIndex = suggs.indexOf(chosen);
-                                                setSelectedSuggestionIndex(newIndex >= 0 ? newIndex : 0);
-
-                                                requestAnimationFrame(() => {
-                                                    const inputEl = document.getElementById('strategy-symbol-input') as HTMLInputElement | null;
-                                                    if (inputEl) {
-                                                        try {
-                                                            inputEl.focus();
-                                                            inputEl.setSelectionRange(chosen.length, chosen.length);
-                                                        } catch (e) {
-                                                            // 무시
-                                                        }
-                                                    }
-                                                });
+                                                setSelectedSuggestionIndex(idx);
                                             }
                                         }
-                                        return;
-                                    }
+                                    } else if (e.key === 'ArrowDown') {
+                                        e.preventDefault();
+                                        const suggs = getSuggestions(symbolInput);
 
-                                    const normalized = (symbolInput || '').toUpperCase().trim();
-                                    if (!normalized) {
-                                        return;
-                                    }
-
-                                    const fullSymbol = selectedPair === '없음'
-                                        ? normalized
-                                        : (normalized.endsWith(selectedPair) ? normalized : normalized + selectedPair);
-
-                                    handleAddSymbol(fullSymbol);
-                                    setSymbolInput('');
-                                    setSuggestionsVisible(false);
-                                    setSelectedSuggestionIndex(-1);
-                                    setJustAutocompleted(false);
-                                    setAutocompletedBase(null);
-                                } else if (e.key === 'Tab') {
-                                    e.preventDefault();
-
-                                    const suggs = getSuggestions(symbolInput);
-                                    if (suggs.length > 0) {
-                                        const idx = selectedSuggestionIndex >= 0 ? selectedSuggestionIndex : 0;
-                                        const chosen = suggs[idx];
-                                        if (chosen) {
-                                            setSymbolInput(chosen);
-                                            setCaretPos(chosen.length);
-                                            setJustAutocompleted(true);
-                                            setAutocompletedBase(chosen);
-                                            setSuggestionsVisible(false);
-                                            setSelectedSuggestionIndex(idx);
+                                        if (suggs.length === 0) {
+                                            return;
                                         }
+
+                                        setSelectedSuggestionIndex(i => Math.min(i + 1, suggs.length - 1));
+                                    } else if (e.key === 'ArrowUp') {
+                                        e.preventDefault();
+                                        const suggs = getSuggestions(symbolInput);
+
+                                        if (suggs.length === 0) {
+                                            return;
+                                        }
+
+                                        setSelectedSuggestionIndex(i => Math.max(i - 1, 0));
+                                    } else if (e.key === 'Escape') {
+                                        setSuggestionsVisible(false);
                                     }
-                                } else if (e.key === 'ArrowDown') {
-                                    e.preventDefault();
-                                    const suggs = getSuggestions(symbolInput);
-
-                                    if (suggs.length === 0) {
-                                        return;
-                                    }
-
-                                    setSelectedSuggestionIndex(i => Math.min(i + 1, suggs.length - 1));
-                                } else if (e.key === 'ArrowUp') {
-                                    e.preventDefault();
-                                    const suggs = getSuggestions(symbolInput);
-
-                                    if (suggs.length === 0) {
-                                        return;
-                                    }
-
-                                    setSelectedSuggestionIndex(i => Math.max(i - 1, 0));
-                                } else if (e.key === 'Escape') {
-                                    setSuggestionsVisible(false);
-                                }
-                            }}
-                            onBlur={() => {
-                                setTimeout(() => {
-                                    setSuggestionsVisible(false);
-                                }, 150);
-                            }}
-                            onSelect={(e: React.SyntheticEvent<HTMLInputElement>) => {
-                                const el = e.target as HTMLInputElement;
-                                setCaretPos(el.selectionStart ?? null);
-                            }}
-                            onKeyUp={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                                const el = e.currentTarget as HTMLInputElement;
-                                setCaretPos(el.selectionStart ?? null);
-                            }}
-                            onClick={(e: React.MouseEvent<HTMLInputElement>) => {
-                                const el = e.currentTarget as HTMLInputElement;
-                                const pos = el.selectionStart ?? el.value.length;
-
-                                setCaretPos(pos);
-
-                                const prefix = (el.value || '').slice(0, pos).toUpperCase().trim();
-                                const hasSuggestion = prefix.length > 0 && knownSymbols.some(s => s.startsWith(prefix));
-
-                                if (hasSuggestion) {
-                                    setSuggestionsVisible(true);
-                                    setSelectedSuggestionIndex(0);
-                                }
-                            }}
-                            className="strategy-editor-input"
-                            style={{width: '100%'}}
-                        />
-
-                        {/* 추천 목록 */}
-                        {suggestionsVisible && symbolInput && !isCompletedSymbol(symbolInput) && getSuggestions(symbolInput).length > 0 && (
-                            <div className="strategy-editor-dropdown-options" ref={suggestionsContainerRef}>
-                                {getSuggestions(symbolInput).map((sugg, idx) => (
-                                    <div
-                                        key={sugg}
-                                        title={sugg}
-                                        data-index={idx}
-                                        onMouseDown={(ev) => {
-                                            ev.preventDefault();
-
-                                            setSymbolInput(sugg);
-                                            setCaretPos(sugg.length);
-                                            setJustAutocompleted(true);
-                                            setAutocompletedBase(sugg);
-                                            setSuggestionsVisible(false);
-                                            setSelectedSuggestionIndex(idx);
-
-                                            requestAnimationFrame(() => {
-                                                const inputEl = document.getElementById('strategy-symbol-input') as HTMLInputElement | null;
-
-                                                if (inputEl) {
-                                                    try {
-                                                        inputEl.focus();
-                                                        inputEl.setSelectionRange(sugg.length, sugg.length);
-                                                    } catch (e) {
-                                                        // 무시
-                                                    }
-                                                }
-                                            });
-                                        }}
-                                        className={`strategy-editor-dropdown-option ${selectedSuggestionIndex === idx ? 'selected' : ''}`}
-                                    >
-                                        {sugg}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-
-                    {/* 페어 선택 드롭다운 */}
-                    <div className="strategy-editor-dropdown-field" ref={pairDropdownRef} style={{width: '120px'}}>
-                        <div
-                            className="strategy-editor-dropdown-select"
-                            onClick={() => setIsPairDropdownOpen(!isPairDropdownOpen)}
-                        >
-                            <span
-                                className="strategy-editor-dropdown-select-label"
-                                title={selectedPair}
-                                style={{
-                                    display: 'block',
-                                    overflow: 'hidden',
-                                    whiteSpace: 'nowrap',
-                                    textOverflow: 'ellipsis',
-                                    minWidth: 0
                                 }}
-                            >
-                                {selectedPair}
-                            </span>
-                        </div>
+                                onBlur={() => {
+                                    setTimeout(() => {
+                                        setSuggestionsVisible(false);
+                                    }, 150);
+                                }}
+                                onSelect={(e: React.SyntheticEvent<HTMLInputElement>) => {
+                                    const el = e.target as HTMLInputElement;
+                                    setCaretPos(el.selectionStart ?? null);
+                                }}
+                                onKeyUp={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                                    const el = e.currentTarget as HTMLInputElement;
+                                    setCaretPos(el.selectionStart ?? null);
+                                }}
+                                onClick={(e: React.MouseEvent<HTMLInputElement>) => {
+                                    const el = e.currentTarget as HTMLInputElement;
+                                    const pos = el.selectionStart ?? el.value.length;
 
-                        {isPairDropdownOpen && (
-                            <div className="strategy-editor-dropdown-options">
-                                {/* 기본 페어들 */}
-                                {DEFAULT_PAIRS.map(pair => (
-                                    <div
-                                        key={pair}
-                                        title={pair}
-                                        className={`strategy-editor-dropdown-option ${selectedPair === pair ? 'selected' : ''}`}
-                                        onClick={() => handlePairSelect(pair)}
-                                    >
-                                        {pair}
-                                    </div>
-                                ))}
+                                    setCaretPos(pos);
 
-                                {/* 페어들 */}
-                                {customPairs.length > 0 && (
-                                    <>
-                                        {customPairs.map(pair => (
+                                    const prefix = (el.value || '').slice(0, pos).toUpperCase().trim();
+                                    const hasSuggestion = prefix.length > 0 && knownSymbols.some(s => s.startsWith(prefix));
+
+                                    if (hasSuggestion) {
+                                        setSuggestionsVisible(true);
+                                        setSelectedSuggestionIndex(0);
+                                    }
+                                }}
+                                className="se-combo-input"
+                            />
+
+                            {/* 추천 목록 */}
+                            {suggestionsVisible && symbolInput && !isCompletedSymbol(symbolInput) && getSuggestions(symbolInput).length > 0 && (
+                                <div className="bb-pop bb-dd-list se-sugg-list" role="listbox" aria-label="심볼 추천">
+                                    <div className="bb-dd-scroll" ref={suggestionsContainerRef}>
+                                        {getSuggestions(symbolInput).map((sugg, idx) => (
                                             <div
-                                                key={pair}
-                                                className={`strategy-editor-dropdown-option ${selectedPair === pair ? 'selected' : ''}`}
-                                                style={{
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'space-between'
+                                                key={sugg}
+                                                data-index={idx}
+                                                onMouseMove={() => {
+                                                    if (selectedSuggestionIndex !== idx) {
+                                                        suggHoverRef.current = true;
+                                                        setSelectedSuggestionIndex(idx);
+                                                    }
                                                 }}
+                                                onMouseDown={(ev) => {
+                                                    ev.preventDefault();
+
+                                                    setSymbolInput(sugg);
+                                                    setCaretPos(sugg.length);
+                                                    setJustAutocompleted(true);
+                                                    setAutocompletedBase(sugg);
+                                                    setSuggestionsVisible(false);
+                                                    setSelectedSuggestionIndex(idx);
+
+                                                    requestAnimationFrame(() => {
+                                                        const inputEl = document.getElementById('strategy-symbol-input') as HTMLInputElement | null;
+
+                                                        if (inputEl) {
+                                                            try {
+                                                                inputEl.focus();
+                                                                inputEl.setSelectionRange(sugg.length, sugg.length);
+                                                            } catch {
+                                                                // 무시
+                                                            }
+                                                        }
+                                                    });
+                                                }}
+                                                role="option"
+                                                aria-selected={selectedSuggestionIndex === idx}
+                                                className={`bb-opt${selectedSuggestionIndex === idx ? ' active' : ''}`}
                                             >
-                                                <span onClick={() => handlePairSelect(pair)}
-                                                      title={pair}
-                                                      className="strategy-editor-dropdown-option-label"
-                                                      style={{flex: 1, minWidth: 0}}>
-                                                    {pair}
-                                                </span>
-                                                <button
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        handleRemoveCustomPair(pair);
-                                                    }}
-                                                    onMouseDown={(e) => e.stopPropagation()}
-                                                    onPointerDown={(e) => e.stopPropagation()}
-                                                    className="strategy-editor-dropdown-option-remove"
-                                                    title="페어 삭제"
-                                                >
-                                                    ×
-                                                </button>
+                                                <span className="nm">{sugg}</span>
                                             </div>
                                         ))}
-                                    </>
-                                )}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
 
-                                {/* 페어 추가 */}
-                                <div
-                                    className="strategy-editor-dropdown-option"
-                                    style={{
-                                        borderTop: '1px solid rgb(255 215 0 / 20%)',
-                                        marginTop: '4px'
-                                    }}
+                        <kbd className="se-kbd" aria-hidden="true">Enter</kbd>
+
+                        {/* 페어 선택 드롭다운 (공통 드롭다운) */}
+                        <Dropdown
+                            className="se-pair-select"
+                            triggerClassName="se-combo-pair"
+                            listClassName="se-pair-list"
+                            align="right"
+                            ariaLabel="페어"
+                            value={selectedPair}
+                            options={[
+                                ...DEFAULT_PAIRS.map(pair => ({value: pair, label: pair})),
+                                ...customPairs.map(pair => ({
+                                    value: pair,
+                                    label: pair,
+                                    extra: (
+                                        <button
+                                            type="button"
+                                            tabIndex={-1}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleRemoveCustomPair(pair);
+                                            }}
+                                            onMouseDown={(e) => e.stopPropagation()}
+                                            onPointerDown={(e) => e.stopPropagation()}
+                                            className="se-ib sm danger"
+                                            data-tip="페어 삭제"
+                                            aria-label={`${pair} 페어 삭제`}
+                                        >
+                                            <X size={14} strokeWidth={1.75}/>
+                                        </button>
+                                    )
+                                }))
+                            ]}
+                            onChange={(pair) => setSelectedPair(pair)}
+                            footer={(close) => (
+                                <button
+                                    type="button"
+                                    className="bb-opt se-pop-action"
+                                    onMouseDown={(e) => e.preventDefault()}
                                     onClick={() => {
+                                        close();
                                         setIsAddingCustomPair(true);
-                                        setIsPairDropdownOpen(false);
                                     }}
                                 >
-                                    + 페어 추가
-                                </div>
-                            </div>
-                        )}
+                                    <Plus size={16} strokeWidth={1.75}/><span className="nm">페어 추가</span>
+                                </button>
+                            )}
+                            renderTrigger={() => (
+                                <>
+                                    <span>{selectedPair}</span>
+                                    <ChevronDown size={15} strokeWidth={1.75} className="se-chev"/>
+                                </>
+                            )}
+                        />
+
                     </div>
 
-                    {/* 버튼 그룹 */}
-                    <button
-                        onClick={handleResetSymbols}
-                        className="strategy-editor-button"
-                        title="심볼 목록 초기화"
-                    >
-                        초기화
-                    </button>
                     <button
                         onClick={() => {
                             const suggs = getSuggestions(symbolInput);
@@ -1082,19 +1066,19 @@ export default function SymbolSection() {
                             setSelectedSuggestionIndex(-1);
                             setJustAutocompleted(false);
                         }}
-                        className="strategy-editor-button active"
-                        title="심볼 추가"
+                        type="button"
+                        className="se-btn primary"
+                        data-tip="심볼 추가"
                     >
-                        심볼 추가
+                        <Plus size={16} strokeWidth={2}/><span>추가</span>
                     </button>
                 </div>
 
                 {/* 추가된 심볼 리스트 */}
-                <div style={{position: 'relative', flex: 1, minHeight: 0, marginTop: '16px'}}>
+                <div className="se-symbol-list-wrap">
                     <div
                         className="strategy-editor-symbol-list-container"
                         ref={scrollContainerRef}
-                        style={{height: '100%'}}
                     >
                         {draggedIndex !== null && dragPreviewPos !== null && symbolConfigs[draggedIndex] && createPortal(
                             <div
@@ -1104,16 +1088,16 @@ export default function SymbolSection() {
                                     top: `${dragPreviewPos.y + 12}px`,
                                 }}
                             >
-                                <div className="strategy-editor-symbol-number">
+                                <div className="strategy-editor-symbol-number" data-nocopy="">
                                     {draggedIndex + 1}
                                 </div>
 
                                 {symbolLogos[symbolConfigs[draggedIndex]] && symbolLogos[symbolConfigs[draggedIndex]].loading ? (
                                     <div className="chart-loading-indicator" style={{
-                                        width: '26px',
-                                        height: '26px',
+                                        width: '20px',
+                                        height: '20px',
                                         border: '2px solid rgba(20,20,20,0.15) !important',
-                                        borderTopColor: '#FFD700',
+                                        borderTopColor: 'var(--bb-gold)',
                                         boxShadow: 'none'
                                     }}/>
                                 ) : symbolLogos[symbolConfigs[draggedIndex]] && symbolLogos[symbolConfigs[draggedIndex]].url ? (
@@ -1126,17 +1110,21 @@ export default function SymbolSection() {
                                     <div className="strategy-editor-symbol-logo-placeholder"/>
                                 )}
 
-                                <div className="strategy-editor-symbol-name" title={symbolConfigs[draggedIndex]}>
+                                <div className="strategy-editor-symbol-name">
                                     {symbolConfigs[draggedIndex]}
                                 </div>
                             </div>,
                             document.body
                         )}
 
-                        {dropIndicatorTop !== null && (
+                        {dropIndicator !== null && (
                             <div
                                 className="strategy-editor-drop-indicator"
-                                style={{top: `${dropIndicatorTop}px`}}
+                                style={{
+                                    left: `${dropIndicator.left}px`,
+                                    top: `${dropIndicator.top}px`,
+                                    height: `${dropIndicator.height}px`
+                                }}
                             />
                         )}
                         <div
@@ -1144,21 +1132,9 @@ export default function SymbolSection() {
                             // 리스트 전체에 min-height가 설정되어 있어 빈 공간 드래그 가능
                         >
                             {symbolConfigs.length === 0 ? (
-                                <div style={{
-                                    position: 'absolute',
-                                    left: 0,
-                                    right: 0,
-                                    top: 0,
-                                    bottom: 0,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    textAlign: 'center',
-                                    color: 'rgb(255 255 255 / 50%)',
-                                    fontSize: '16px',
-                                    padding: '0 12px'
-                                }}>
-                                    추가된 심볼이 없습니다.
+                                <div className="se-symbol-empty">
+                                    <b>추가된 심볼이 없습니다</b>
+                                    <span>위 칸에 심볼 이름을 입력하고 Enter를 누르면 추가됩니다.</span>
                                 </div>
                             ) : (
                                 symbolConfigs.map((symbol, symbolIndex) => {
@@ -1174,17 +1150,17 @@ export default function SymbolSection() {
                                                 style={{cursor: draggedIndex === symbolIndex ? 'grabbing' : 'grab'}}
                                             >
                                                 {/* 순서 번호 */}
-                                                <div className="strategy-editor-symbol-number">
+                                                <div className="strategy-editor-symbol-number" data-nocopy="">
                                                     {symbolIndex + 1}
                                                 </div>
 
                                                 {/* 심볼 로고 */}
                                                 {info && info.loading ? (
                                                     <div className="chart-loading-indicator" style={{
-                                                        width: '26px',
-                                                        height: '26px',
+                                                        width: '20px',
+                                                        height: '20px',
                                                         border: '2px solid rgba(20,20,20,0.15) !important',
-                                                        borderTopColor: '#FFD700',
+                                                        borderTopColor: 'var(--bb-gold)',
                                                         boxShadow: 'none'
                                                     }}/>
                                                 ) : info && info.url ? (
@@ -1194,9 +1170,9 @@ export default function SymbolSection() {
                                                     <div className="strategy-editor-symbol-logo-placeholder"/>
                                                 )}
 
-                                                {/* 심볼 이름 */}
-                                                <div className="strategy-editor-symbol-name" title={symbol}>
-                                                    {symbol}
+                                                {/* 심볼 이름 (기초 자산 + 페어) */}
+                                                <div className="strategy-editor-symbol-name">
+                                                    <SymbolName symbol={symbol} parts={splitSymbol(symbol)}/>
                                                 </div>
 
                                                 {/* 삭제 버튼 */}
@@ -1207,10 +1183,11 @@ export default function SymbolSection() {
                                                     }}
                                                     onPointerDown={(e) => e.stopPropagation()} // 드래그 시작 방지
                                                     onMouseDown={(e) => e.stopPropagation()} // 드래그 시작 방지
-                                                    className="strategy-editor-symbol-remove"
-                                                    title="심볼 삭제"
+                                                    className="se-ib danger se-tile-x"
+                                                    data-tip="심볼 삭제"
+                                                    aria-label={`${symbol} 삭제`}
                                                 >
-                                                    ×
+                                                    <X size={14} strokeWidth={1.75}/>
                                                 </button>
                                             </div>
                                         </React.Fragment>
@@ -1220,6 +1197,7 @@ export default function SymbolSection() {
                         </div>
                     </div>
                 </div>
+
             </div>
 
             {/* 페어 추가 모달 */}
@@ -1230,12 +1208,14 @@ export default function SymbolSection() {
                 }}>
                     <div className="strategy-editor-modal-container" onClick={(e) => e.stopPropagation()}>
                         <h3 className="strategy-editor-modal-header">페어 추가</h3>
+                        <p className="strategy-editor-modal-desc">심볼 이름 뒤에 붙일 페어를 입력합니다.</p>
 
-                        <div style={{display: 'flex', flexDirection: 'column', gap: '12px'}}>
+                        <div className="strategy-editor-modal-body">
                             <input
                                 ref={customPairInputRef}
                                 type="text"
                                 placeholder="페어 이름"
+                                spellCheck={false}
                                 value={customPairInput}
                                 onChange={(e) => setCustomPairInput(e.target.value.toUpperCase())}
                                 onKeyDown={(e) => {
@@ -1246,31 +1226,33 @@ export default function SymbolSection() {
                                         setCustomPairInput('');
                                     }
                                 }}
-                                className="strategy-editor-input"
+                                className="se-input mono"
                             />
 
-                            <div style={{display: 'flex', gap: '8px', justifyContent: 'flex-end'}}>
+                            <div className="strategy-editor-modal-actions">
                                 <button
                                     onClick={() => {
                                         setIsAddingCustomPair(false);
                                         setCustomPairInput('');
                                     }}
-                                    className="strategy-editor-button"
+                                    type="button"
+                                    className="se-btn ghost"
                                 >
-                                    취소
+                                    <span>취소</span>
                                 </button>
 
                                 <button
+                                    type="button"
                                     onClick={handleAddCustomPair}
-                                    className="strategy-editor-button active"
+                                    className="se-btn primary"
                                 >
-                                    추가
+                                    <span>추가</span>
                                 </button>
                             </div>
                         </div>
                     </div>
                 </div>
             )}
-        </div>
+        </EditorGroup>
     );
 }

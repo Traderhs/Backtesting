@@ -1,7 +1,9 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {ChevronDown, FileText} from 'lucide-react';
 import {useWebSocket} from '../Server/WebSocketContext';
 import {parseTimeframeString, timeframeToString} from '@/Types/BarData.ts';
 import {useStrategy} from './StrategyContext';
+import {LogLine} from '@/Components/Common/LogLine';
 
 interface Props {
     isLogPanelOpen: boolean;
@@ -40,7 +42,6 @@ export default function EditorSection({
     const logContainerRef = useRef<HTMLDivElement | null>(null);
 
     const logPanelWrapperRef = useRef<HTMLDivElement | null>(null);
-    const mainContentRef = useRef<HTMLElement | null>(null);
 
     const resizeLastYRef = useRef<number>(0);
     const resizeRafRef = useRef<number | null>(null);
@@ -67,7 +68,7 @@ export default function EditorSection({
         return () => {
             try {
                 ws.removeEventListener('open', onOpen);
-            } catch (e) { /* 무시 */
+            } catch { /* 무시 */
             }
         };
     }, [ws, configLoaded]);
@@ -421,31 +422,6 @@ export default function EditorSection({
         strategyConfig
     ]);
 
-    const getLogColor = (level: string) => {
-        switch (level) {
-            case 'INFO': {
-                return 'rgb(255, 255, 255)';
-            }
-
-            case 'BALANCE':
-            case 'DEBUG': {
-                return 'rgb(128, 128, 128)';
-            }
-
-            case 'WARN': {
-                return 'rgb(229, 192, 123)';
-            }
-
-            case 'ERROR': {
-                return 'rgb(224, 108, 117)';
-            }
-
-            default: {
-                return '#ffffff';
-            }
-        }
-    };
-
     const handleResizeMouseDown = (e: React.MouseEvent) => {
         e.preventDefault();
         // 초기 Y 위치 설정: 이후 mouseup이 윈도우 바깥에서 발생하더라도 마지막 알려진 위치를 사용
@@ -454,7 +430,7 @@ export default function EditorSection({
 
         try {
             document.body.style.cursor = 'ns-resize';
-        } catch (err) {
+        } catch {
             // 무시
         }
     };
@@ -467,11 +443,6 @@ export default function EditorSection({
 
         const MIN_HEIGHT = 200;
         const MAX_FACTOR = 0.8;
-
-        // 마운트 시 메인 콘텐츠 요소 참조 확보
-        if (!mainContentRef.current) {
-            mainContentRef.current = document.querySelector('.strategy-editor-main-content');
-        }
 
         const handleMouseMove = (e: MouseEvent) => {
             resizeLastYRef.current = e.clientY;
@@ -486,12 +457,6 @@ export default function EditorSection({
                     if (wrapper) {
                         // 로그 패널 높이 직접 적용
                         wrapper.style.height = `${clamped}px`;
-                    }
-
-                    const main = mainContentRef.current;
-                    if (main) {
-                        // 메인 콘텐츠도 inline style로 동기화 (기존 UX 유지)
-                        main.style.height = `calc(100% - ${clamped}px)`;
                     }
 
                     resizeRafRef.current = null;
@@ -514,7 +479,7 @@ export default function EditorSection({
             setIsResizing(false);
             try {
                 document.body.style.cursor = '';
-            } catch (err) {
+            } catch {
                 // 무시
             }
 
@@ -528,15 +493,10 @@ export default function EditorSection({
 
             // 상태가 반영된 다음 프레임에 임시 inline 스타일 제거
             const wrapper = logPanelWrapperRef.current;
-            const main = mainContentRef.current;
 
             // 마지막으로 적용한 inline 높이가 존재하면 먼저 동기화
             if (wrapper) {
                 wrapper.style.height = `${finalHeight}px`;
-            }
-
-            if (main) {
-                main.style.height = `calc(100% - ${finalHeight}px)`;
             }
         };
 
@@ -560,7 +520,7 @@ export default function EditorSection({
 
             try {
                 document.body.style.cursor = '';
-            } catch (err) {
+            } catch {
                 // 무시
             }
         };
@@ -584,7 +544,8 @@ export default function EditorSection({
     };
 
     // 로그가 추가될 때, 사용자가 자동 스크롤을 허용한 경우에만 맨 아래로 스크롤
-    useEffect(() => {
+    // (그리기 전에 옮김: useEffect 는 그린 뒤라 새 줄이 한 프레임 동안 아래쪽에 걸렸다가 튐)
+    useLayoutEffect(() => {
         if (!logContainerRef.current) {
             return;
         }
@@ -601,7 +562,7 @@ export default function EditorSection({
     }, [logs]);
 
     // 로그 패널을 열 때는 자동 스크롤을 재활성화하고 맨 아래로 이동
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (isLogPanelOpen && logContainerRef.current) {
             isAutoScrollRef.current = true;
             isProgrammaticScrollRef.current = true;
@@ -618,7 +579,7 @@ export default function EditorSection({
 
             {/* 로그 패널 */}
             {isLogPanelOpen && (
-                <>
+                <div className="strategy-editor-log-dock">
                     <div
                         role="separator"
                         aria-label="로그 패널 크기 조절"
@@ -634,106 +595,39 @@ export default function EditorSection({
                         className="strategy-editor-log-panel strategy-editor-fade-area flex flex-col"
                         style={{height: `${logPanelHeight}px`}}
                     >
-                        <div className="px-4 py-2 strategy-editor-log-header flex items-center justify-end">
+                        <div className="strategy-editor-log-header">
+                            <FileText size={14} strokeWidth={1.75} className="se-log-icon" aria-hidden="true"/>
+                            <span className="se-log-title">
+                                <b>백테스팅 로그</b>
+                                {logs.length > 0 && <span
+                                    className="se-log-count num">{logs.filter(l => l.level !== 'SEPARATOR').length.toLocaleString()}행</span>}
+                            </span>
+                            <span className="se-sp"/>
                             <button
+                                type="button"
                                 onClick={() => setIsLogPanelOpen(false)}
-                                className="strategy-editor-dropdown-option-remove strategy-editor-log-close-large"
+                                className="se-btn ghost sm"
                                 aria-label="로그 숨기기"
-                                title="로그 숨기기"
+                                data-tip="로그 숨기기"
                             >
-                                ×
+                                <ChevronDown size={14} strokeWidth={1.75}/>숨기기
                             </button>
                         </div>
                         <div ref={logContainerRef} onScroll={handleLogScroll}
-                             className="overflow-y-auto p-4 font-mono text-sm flex-1"
-                             style={{fontFamily: "'Inter', 'Pretendard', monospace"}}>
-                            {logs.length === 0 ? null : (
-                                logs.map((log, index) => {
-                                    if (log.level === 'SEPARATOR') {
-                                        return (
-                                            <div key={index} className="my-0">
-                                                <div style={{
-                                                    whiteSpace: 'pre',
-                                                    fontFamily: "'Inter', 'Pretendard', monospace",
-                                                    fontSize: '14px',
-                                                    lineHeight: '1.4',
-                                                    color: 'rgba(255, 215, 0, 0.4)',
-                                                    marginTop: '-6px',
-                                                    marginBottom: '1px',
-                                                    padding: 0,
-                                                }}>{'─'.repeat(150)}</div>
-                                            </div>
-                                        );
-                                    }
-
-                                    // 메시지 내용에서 날짜 및 파일:라인 패턴 하이라이트
-                                    const highlightMessage = () => {
-                                        const message = log.message;
-                                        const elements: React.ReactNode[] = [];
-                                        const logLevelColor = getLogColor(log.level);
-
-                                        // 대괄호 포함/미포함 모두 처리: 날짜와 파일:라인 패턴
-                                        const regex = /(\[?\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}]?)|(\[?[\w.\/\\-]+\.(?:cpp|hpp):\d+]?)/g;
-                                        let lastIndex = 0;
-                                        let key = 0;
-
-                                        for (const match of message.matchAll(regex)) {
-                                            const matchIndex = match.index ?? 0;
-
-                                            // 일반 텍스트
-                                            if (lastIndex < matchIndex) {
-                                                const text = message.slice(lastIndex, matchIndex);
-                                                elements.push(<span key={key++}
-                                                                    style={{color: logLevelColor}}>{text}</span>);
-                                            }
-
-                                            const token = match[0];
-
-                                            // 대괄호 제거 후 판단용 문자열
-                                            const stripped = token.replace(/^\[/, '').replace(/]$/, '');
-
-                                            if (/^\d{4}-\d{2}-\d{2}/.test(stripped)) {
-                                                // 날짜 패턴
-                                                elements.push(<span key={key++}
-                                                                    style={{color: 'rgb(106, 153, 85)'}}>{token}</span>);
-                                            } else {
-                                                // 파일:라인 패턴
-                                                elements.push(<span key={key++}
-                                                                    style={{color: 'rgb(86, 156, 214)'}}>{token}</span>);
-                                            }
-
-                                            lastIndex = matchIndex + match[0].length;
-                                        }
-
-                                        // 남은 일반 텍스트
-                                        if (lastIndex < message.length) {
-                                            const text = message.slice(lastIndex);
-                                            elements.push(<span key={key++}
-                                                                style={{color: logLevelColor}}>{text}</span>);
-                                        }
-
-                                        return elements;
-                                    };
-
-                                    return (
-                                        <div key={index} className="mb-2">
-                                            {log.timestamp &&
-                                                <span style={{color: 'rgb(106, 153, 85)'}}>[{log.timestamp}]</span>}
-                                            {' '}
-                                            <span className="font-semibold"
-                                                  style={{color: getLogColor(log.level)}}>[{log.level}]</span>
-                                            {' '}
-                                            {log.fileInfo && <><span
-                                                style={{color: 'rgb(86, 156, 214)'}}>[{log.fileInfo}]</span></>}
-                                            {' '}
-                                            <span>{highlightMessage()}</span>
-                                        </div>
-                                    );
-                                })
+                             className="se-log-body">
+                            {logs.length === 0 ? (
+                                <div className="se-log-empty"><span>실행하면 로그가 여기에 표시됩니다</span></div>
+                            ) : (
+                                logs.map((log, index) => (
+                                    log.level === 'SEPARATOR'
+                                        ? <div key={index} className="se-log-sep" role="separator"/>
+                                        : <LogLine key={index} level={String(log.level)} message={String(log.message)}
+                                                   timestamp={log.timestamp} file={log.fileInfo}/>
+                                ))
                             )}
                         </div>
                     </div>
-                </>
+                </div>
             )}
         </>
     );

@@ -1,8 +1,20 @@
-import React, {useRef, useState} from 'react';
-import {FolderOpen} from 'lucide-react';
+import React, {useState} from 'react';
+import {
+    CandlestickChart,
+    ChevronDown,
+    Download,
+    Layers,
+    Percent,
+    Plus,
+    RefreshCw,
+    Target,
+    X,
+    ZoomIn
+} from 'lucide-react';
+import Dropdown from '@/Components/Shell/Dropdown';
 import {BarDataConfig, BarDataType, TimeframeUnit} from '@/Types/BarData.ts';
 import {useStrategy} from './StrategyContext';
-import PathResetButton from './PathResetButton';
+import {EditorGroup, PathField, Switch} from './EditorUI';
 import './StrategyEditor.css';
 
 // 타임프레임 단위 옵션
@@ -42,7 +54,6 @@ export default function BarDataSection({onFetchOrUpdateBarData, isBacktestingRun
 
     // 타임프레임 단위 드롭다운 열린 인덱스
     const [openUnitDropdownIndex, setOpenUnitDropdownIndex] = useState<number | null>(null);
-    const unitDropdownRefs = useRef<(HTMLDivElement | null)[]>([]);
 
     const toPosix = (p: string) => (p || '').replace(/\\/g, '/');
 
@@ -150,21 +161,6 @@ export default function BarDataSection({onFetchOrUpdateBarData, isBacktestingRun
         setFundingRatesDirectory(joinPosix(baseDir, DEFAULT_FUNDING_RATES_PATH));
     };
 
-    // 드롭다운 외부 클릭 감지
-    React.useEffect(() => {
-        const handleClickOutside = (event: MouseEvent) => {
-            if (openUnitDropdownIndex !== null) {
-                const ref = unitDropdownRefs.current[openUnitDropdownIndex];
-                if (ref && !ref.contains(event.target as Node)) {
-                    setOpenUnitDropdownIndex(null);
-                }
-            }
-        };
-
-        document.addEventListener('mousedown', handleClickOutside);
-        return () => document.removeEventListener('mousedown', handleClickOutside);
-    }, [openUnitDropdownIndex]);
-
     // 바 데이터 타입 라벨
     const getBarDataTypeLabel = (type: BarDataType) => {
         switch (type) {
@@ -187,291 +183,207 @@ export default function BarDataSection({onFetchOrUpdateBarData, isBacktestingRun
         return option ? option.label : '단위';
     };
 
-    return (
-        <div
-            className="strategy-editor-section-container flex flex-col"
-            style={{
-                marginTop: '40px',
-                marginRight: '10px'
-            }}
-        >
-            {/* 헤더: 텍스트와 밑줄/버튼을 분리 렌더링 (클래스 외형 유지, 밑줄 간격 보존) */}
-            <div
-                style={{
-                    position: 'relative',
-                    width: '100%',
-                    marginBottom: '8px'
+    // 행 이름 · 설명 · 아이콘 (표 첫 칸)
+    const getRowMeta = (type: BarDataType) => {
+        switch (type) {
+            case BarDataType.TRADING:
+                return {name: '트레이딩', desc: '신호 · 체결 기준 봉', Icon: CandlestickChart};
+            case BarDataType.MAGNIFIER:
+                return {name: '돋보기', desc: '봉 안 체결 순서 정밀 계산', Icon: ZoomIn};
+            case BarDataType.REFERENCE:
+                return {name: '참조', desc: '다른 타임프레임 지표 참조용', Icon: Layers};
+            case BarDataType.MARK_PRICE:
+                return {name: '마크 가격', desc: '미실현 손익 · 강제 청산 판정', Icon: Target};
+            default:
+                return {name: '바 데이터', desc: '', Icon: CandlestickChart};
+        }
+    };
+
+    const actions = (
+        <>
+            <button
+                type="button"
+                onClick={() => {
+                    if (onFetchOrUpdateBarData && !isBacktestingRunning) {
+                        onFetchOrUpdateBarData('download');
+                    }
                 }}
+                className="se-btn sm"
+                data-tip="바 데이터 다운로드"
+                disabled={isBacktestingRunning}
             >
-                <h2
-                    className="strategy-editor-section-header"
-                >
-                    바 데이터 설정
-                </h2>
+                <Download size={15} strokeWidth={1.75}/><span>다운로드</span>
+            </button>
 
-                {/* 버튼은 헤더 우측에 한 줄로 정렬 */}
-                <div
-                    style={{
-                        position: 'absolute',
-                        right: '0%',
-                        top: '-15%',
-                        display: 'flex',
-                        gap: '8px',
-                        alignItems: 'center'
-                    }}
-                >
-                    {/* 그룹: 바 데이터 다운로드, 바 데이터 업데이트 */}
-                    <div style={{display: 'flex', gap: '12px', alignItems: 'center'}}>
-                        <button
-                            onClick={() => {
-                                if (onFetchOrUpdateBarData && !isBacktestingRunning) {
-                                    onFetchOrUpdateBarData('download');
-                                }
-                            }}
-                            className="strategy-editor-button"
-                            title={"바 데이터 다운로드"}
-                            disabled={isBacktestingRunning}
-                            style={{
-                                opacity: isBacktestingRunning ? 0.5 : 1,
-                                cursor: isBacktestingRunning ? 'not-allowed' : 'pointer'
-                            }}
-                        >
-                            바 데이터 다운로드
-                        </button>
+            <button
+                type="button"
+                onClick={() => {
+                    if (onFetchOrUpdateBarData && !isBacktestingRunning) {
+                        onFetchOrUpdateBarData('update');
+                    }
+                }}
+                className="se-btn sm"
+                data-tip="바 데이터 업데이트"
+                disabled={isBacktestingRunning}
+            >
+                <RefreshCw size={15} strokeWidth={1.75}/><span>업데이트</span>
+            </button>
+        </>
+    );
 
-                        <button
-                            onClick={() => {
-                                if (onFetchOrUpdateBarData && !isBacktestingRunning) {
-                                    onFetchOrUpdateBarData('update');
-                                }
-                            }}
-                            className="strategy-editor-button"
-                            title={"바 데이터 업데이트"}
-                            disabled={isBacktestingRunning}
-                            style={{
-                                opacity: isBacktestingRunning ? 0.5 : 1,
-                                cursor: isBacktestingRunning ? 'not-allowed' : 'pointer'
-                            }}
-                        >
-                            바 데이터 업데이트
-                        </button>
-                    </div>
-
-                    {/* 참조 바 데이터 추가 */}
-                    <div style={{marginLeft: '12px'}}>
-                        <button
-                            onClick={handleAddReferenceBarData}
-                            className="strategy-editor-button"
-                            title={"참조 바 데이터 추가"}
-                        >
-                            참조 바 데이터 추가
-                        </button>
-                    </div>
+    return (
+        <EditorGroup
+            title="바 데이터"
+            actions={actions}
+            className="se-bardata"
+        >
+            <div className="se-table" role="table" aria-label="바 데이터">
+                <div className="se-tr se-th" role="row">
+                    <span role="columnheader">종류</span>
+                    <span role="columnheader">타임프레임</span>
+                    <span role="columnheader">폴더</span>
+                    <span aria-hidden="true"/>
                 </div>
-            </div>
 
-            {/* 바 데이터 카드 그리드 (2열) */}
-            <div className="strategy-editor-bardata-grid">
                 {barDataConfigs.map((config, index) => {
                     const isDisabled = config.barDataType === BarDataType.MAGNIFIER && !useBarMagnifier;
                     const canDelete = config.barDataType === BarDataType.REFERENCE;
+                    const {name, desc, Icon} = getRowMeta(config.barDataType);
+                    const isUnitOpen = openUnitDropdownIndex === index && !isDisabled;
 
                     return (
-                        <div
-                            key={index}
-                            className={`strategy-editor-bardata-card ${isDisabled ? 'disabled' : ''}`}
-                        >
-                            {/* 카드 헤더 */}
-                            <div className="strategy-editor-bardata-card-header">
-                                <span className="strategy-editor-bardata-card-title">
-                                    {getBarDataTypeLabel(config.barDataType)}
+                        <div key={index} className={`se-tr${isDisabled ? ' off' : ''}`} role="row">
+                            <div className="se-kind">
+                                <span className="se-kind-icon"><Icon size={16} strokeWidth={1.75}/></span>
+                                <span className="se-kind-text">
+                                    <b>{name}</b>
+                                    <span>{desc}</span>
                                 </span>
 
-                                <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
-                                    {config.barDataType === BarDataType.MAGNIFIER && (
-                                        <label className="checkbox-container">
-                                            <input
-                                                type="checkbox"
-                                                checked={useBarMagnifier}
-                                                onChange={(e) => {
-                                                    setEngineConfig(prev => ({
-                                                        ...prev,
-                                                        useBarMagnifier: e.target.checked
-                                                    }));
-                                                }}
-                                                className="custom-checkbox"
-                                            />
-
-                                            <span className="checkbox-label">바 돋보기 기능</span>
-                                        </label>
-                                    )}
-                                    {canDelete && (
-                                        <button
-                                            onClick={() => handleRemoveReferenceBar(index)}
-                                            className="strategy-editor-bardata-remove"
-                                            title="참조 바 데이터 삭제"
-                                        >
-                                            ×
-                                        </button>
-                                    )}
-                                </div>
+                                {config.barDataType === BarDataType.MAGNIFIER && (
+                                    <Switch
+                                        checked={useBarMagnifier}
+                                        onChange={(checked) => {
+                                            setEngineConfig(prev => ({
+                                                ...prev,
+                                                useBarMagnifier: checked
+                                            }));
+                                        }}
+                                        label="바 돋보기 사용"
+                                    />
+                                )}
                             </div>
 
-                            {/* 카드 바디 */}
-                            <div className="strategy-editor-bardata-card-body">
-                                <div className="strategy-editor-bardata-row-horizontal">
-                                    {/* 타임프레임 */}
-                                    <div className="strategy-editor-bardata-field">
-                                        <span className="strategy-editor-bardata-label-top">타임프레임</span>
+                            {/* 타임프레임: 값 + 단위 */}
+                            <div
+                                className={`se-tf${isUnitOpen ? ' open' : ''}${isDisabled ? ' disabled' : ''}`}
+                            >
+                                <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={config.timeframe.value ?? ''}
+                                    onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
+                                        if (e.ctrlKey || e.metaKey) {
+                                            return;
+                                        }
 
-                                        <div className="strategy-editor-bardata-timeframe-inputs">
-                                            {/* 숫자 입력 */}
-                                            <input
-                                                type="text"
-                                                inputMode="numeric"
-                                                value={config.timeframe.value ?? ''}
-                                                onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                                                    if (e.ctrlKey || e.metaKey) {
-                                                        return;
-                                                    }
+                                        const allowed = /^(?:[0-9]|Backspace|Delete|ArrowLeft|ArrowRight|Tab|Home|End)$/;
+                                        if (!allowed.test(e.key)) {
+                                            e.preventDefault();
+                                        }
+                                    }}
+                                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                                        const raw = e.target.value || '';
+                                        const digits = raw.replace(/\D/g, '');
+                                        const noLeading = digits.replace(/^0+/, '');
+                                        const finalValue = noLeading === '' ? null : parseInt(noLeading, 10);
+                                        updateBarDataConfig(index, {
+                                            timeframe: {...config.timeframe, value: finalValue}
+                                        });
+                                    }}
+                                    disabled={isDisabled}
+                                    className="se-tf-value num"
+                                    placeholder="값"
+                                    aria-label={`${getBarDataTypeLabel(config.barDataType)} 타임프레임 값`}
+                                />
 
-                                                    const allowed = /^(?:[0-9]|Backspace|Delete|ArrowLeft|ArrowRight|Tab|Home|End)$/;
-                                                    if (!allowed.test(e.key)) {
-                                                        e.preventDefault();
-                                                    }
-                                                }}
-                                                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                                                    const raw = e.target.value || '';
-                                                    const digits = raw.replace(/\D/g, '');
-                                                    const noLeading = digits.replace(/^0+/, '');
-                                                    const finalValue = noLeading === '' ? null : parseInt(noLeading, 10);
-                                                    updateBarDataConfig(index, {
-                                                        timeframe: {...config.timeframe, value: finalValue}
-                                                    });
-                                                }}
-                                                disabled={isDisabled}
-                                                className="strategy-editor-input strategy-editor-bardata-timeframe-value"
-                                                placeholder="값"
-                                            />
-
-                                            {/* 단위 드롭다운 */}
-                                            <div
-                                                className="strategy-editor-dropdown-field strategy-editor-bardata-timeframe-unit"
-                                                ref={el => {
-                                                    unitDropdownRefs.current[index] = el;
-                                                }}
-                                            >
-                                                <div
-                                                    className={`strategy-editor-dropdown-select ${isDisabled ? 'disabled' : ''}`}
-                                                    onClick={() => {
-                                                        if (!isDisabled) {
-                                                            setOpenUnitDropdownIndex(prev => prev === index ? null : index);
-                                                        }
-                                                    }}
-                                                >
-                                                    {getUnitLabel(config.timeframe.unit)}
-                                                </div>
-                                                {openUnitDropdownIndex === index && !isDisabled && (
-                                                    <div className="strategy-editor-dropdown-options">
-                                                        {TIMEFRAME_UNIT_OPTIONS.map(option => (
-                                                            <div
-                                                                key={option.value}
-                                                                className={`strategy-editor-dropdown-option ${config.timeframe.unit === option.value ? 'selected' : ''}`}
-                                                                onClick={() => {
-                                                                    updateBarDataConfig(index, {
-                                                                        timeframe: {
-                                                                            ...config.timeframe,
-                                                                            unit: option.value
-                                                                        }
-                                                                    });
-                                                                    setOpenUnitDropdownIndex(null);
-                                                                }}
-                                                            >
-                                                                {option.label}
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* 폴더 경로 */}
-                                    <div className="strategy-editor-bardata-field strategy-editor-bardata-path-field">
-                                        <span className="strategy-editor-bardata-label-top">폴더 경로</span>
-
-                                        <div className="strategy-editor-file-selector">
-                                            <input
-                                                type="text"
-                                                value={config.klinesDirectory}
-                                                readOnly
-                                                tabIndex={-1}
-                                                onFocus={(e) => e.currentTarget.blur()}
-                                                onMouseDown={(e) => e.preventDefault()}
-                                                disabled={isDisabled}
-                                                placeholder="폴더 경로"
-                                                className="strategy-editor-input strategy-editor-input-with-icon"
-                                                title={config.klinesDirectory}
-                                            />
-                                            <div className="strategy-editor-file-selector-buttons">
-                                                <PathResetButton onClick={() => handleResetDirectory(index)}/>
-                                                <button
-                                                    onClick={() => handleSelectDirectory(index)}
-                                                    className="strategy-editor-file-selector-button"
-                                                    title={`${getBarDataTypeLabel(config.barDataType)} 폴더 선택`}
-                                                    disabled={isDisabled}
-                                                >
-                                                    <FolderOpen size={20}/>
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
+                                <Dropdown
+                                    className="se-tf-dd"
+                                    triggerClassName={`se-tf-unit${config.timeframe.unit === TimeframeUnit.NULL ? ' placeholder' : ''}`}
+                                    ariaLabel={`${getBarDataTypeLabel(config.barDataType)} 타임프레임 단위`}
+                                    disabled={isDisabled}
+                                    value={config.timeframe.unit}
+                                    options={TIMEFRAME_UNIT_OPTIONS.map(option => ({
+                                        value: option.value,
+                                        label: option.label
+                                    }))}
+                                    onOpenChange={(open) => setOpenUnitDropdownIndex(prev => open ? index : (prev === index ? null : prev))}
+                                    onChange={(unit) => {
+                                        updateBarDataConfig(index, {
+                                            timeframe: {
+                                                ...config.timeframe,
+                                                unit: unit
+                                            }
+                                        });
+                                    }}
+                                    renderTrigger={() => (
+                                        <>
+                                            <span>{getUnitLabel(config.timeframe.unit)}</span>
+                                            <ChevronDown size={15} strokeWidth={1.75} className="se-chev"/>
+                                        </>
+                                    )}
+                                />
                             </div>
+
+                            {/* 폴더 경로 */}
+                            <PathField
+                                value={config.klinesDirectory}
+                                placeholder="폴더 경로"
+                                onReset={() => handleResetDirectory(index)}
+                                onBrowse={() => handleSelectDirectory(index)}
+                                browseTitle={`${getBarDataTypeLabel(config.barDataType)} 폴더 선택`}
+                                disabled={isDisabled}
+                            />
+
+                            {canDelete ? (
+                                <button
+                                    type="button"
+                                    onClick={() => handleRemoveReferenceBar(index)}
+                                    className="se-ib danger"
+                                    data-tip="참조 바 데이터 삭제"
+                                    aria-label="참조 바 데이터 삭제"
+                                >
+                                    <X size={14} strokeWidth={1.75}/>
+                                </button>
+                            ) : <span aria-hidden="true"/>}
                         </div>
                     );
                 })}
 
-                {/* 펀딩 비율 카드 */}
-                <div className="strategy-editor-bardata-card">
-                    <div className="strategy-editor-bardata-card-header">
-                        <span className="strategy-editor-bardata-card-title">펀딩 비율</span>
+                {/* 펀딩 비율 */}
+                <div className="se-tr" role="row">
+                    <div className="se-kind">
+                        <span className="se-kind-icon"><Percent size={16} strokeWidth={1.75}/></span>
+                        <span className="se-kind-text">
+                            <b>펀딩 비율</b>
+                            <span>펀딩비 정산 기록</span>
+                        </span>
                     </div>
-
-                    <div className="strategy-editor-bardata-card-body">
-                        <div className="strategy-editor-bardata-row-horizontal">
-                            <div className="strategy-editor-bardata-field strategy-editor-bardata-path-field">
-                                <span className="strategy-editor-bardata-label-top">폴더 경로</span>
-
-                                <div className="strategy-editor-file-selector">
-                                    <input
-                                        type="text"
-                                        value={fundingRatesDirectory}
-                                        readOnly
-                                        tabIndex={-1}
-                                        onFocus={(e) => e.currentTarget.blur()}
-                                        onMouseDown={(e) => e.preventDefault()}
-                                        placeholder="폴더 경로"
-                                        title={fundingRatesDirectory}
-                                        className="strategy-editor-input strategy-editor-input-with-icon cursor-text"
-                                    />
-
-                                    <div className="strategy-editor-file-selector-buttons">
-                                        <PathResetButton onClick={handleResetFundingDirectory}/>
-                                        <button
-                                            onClick={handleSelectFundingDirectory}
-                                            className="strategy-editor-file-selector-button"
-                                            title="펀딩 비율 폴더 선택"
-                                        >
-                                            <FolderOpen size={20}/>
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                    <span className="se-tf-none" aria-label="타임프레임 없음">—</span>
+                    <PathField
+                        value={fundingRatesDirectory}
+                        placeholder="펀딩 비율 폴더 경로"
+                        onReset={handleResetFundingDirectory}
+                        onBrowse={handleSelectFundingDirectory}
+                        browseTitle="펀딩 비율 폴더 선택"
+                    />
+                    <span aria-hidden="true"/>
                 </div>
+
+                <button type="button" className="se-addrow" onClick={handleAddReferenceBarData}>
+                    <span className="se-addrow-ic" aria-hidden="true"><Plus size={14} strokeWidth={2}/></span><span>참조 바 데이터 추가</span>
+                </button>
             </div>
-        </div>
+        </EditorGroup>
     );
 }

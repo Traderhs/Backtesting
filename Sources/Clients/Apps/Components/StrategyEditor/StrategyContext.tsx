@@ -266,7 +266,7 @@ export function StrategyProvider({children}: { children: ReactNode }) {
         if (typeof message !== 'string') {
             try {
                 message = String(message);
-            } catch (e) {
+            } catch {
                 message = '';
             }
         }

@@ -26,7 +26,7 @@ export default function PathResetButton({onClick}: PathResetButtonProps) {
                 onClick={handleClick}
                 className={`strategy-editor-path-reset-button ${isRotating ? 'rotating' : ''}`}
                 aria-label="경로 초기화"
-                title="기본 경로로 초기화"
+                data-tip="기본 경로로 초기화"
             >
                 <VscRefresh size={15} style={{strokeWidth: '0.25'}}/>
             </button>

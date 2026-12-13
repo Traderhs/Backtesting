@@ -1,6 +1,5 @@
 import {useStrategy} from './StrategyContext';
-import {FolderOpen} from 'lucide-react';
-import PathResetButton from './PathResetButton';
+import {EditorGroup, EditorRow, PathField} from './EditorUI';
 import './StrategyEditor.css';
 
 // 기본 경로 상수
@@ -86,89 +85,56 @@ export default function ExchangeSection() {
     };
 
     return (
-        <div className="strategy-editor-section-container h-full flex flex-col">
-            <h2 className="strategy-editor-section-header">거래소 설정</h2>
-
-            <div className="flex flex-row flex-1 pt-2 pl-2 pr-6">
-                {/* 좌측: 라벨 영역 */}
-                <div className="flex flex-col gap-4 min-w-[180px] items-end">
-                    <div className="strategy-editor-row-item strategy-editor-label">Binance API Key 환경 변수</div>
-                    <div className="strategy-editor-row-item strategy-editor-label">Binance API Serect 환경 변수</div>
-                    <div className="strategy-editor-row-item strategy-editor-label">거래소 정보 파일 경로</div>
-                    <div className="strategy-editor-row-item strategy-editor-label">레버리지 구간 파일 경로</div>
-                    <div className="strategy-editor-row-item strategy-editor-label">마지막 데이터 업데이트</div>
-                </div>
-
-                {/* 중앙: 긴 금색 구분선 */}
-                <div className="strategy-editor-vertical-divider"></div>
-
-                {/* 우측: 입력 영역 */}
-                <div className="flex flex-col gap-4 flex-1">
+        <div className="se-cols">
+            <EditorGroup title="API 환경 변수">
+                <EditorRow label="API 키" hint="API 키를 담은 환경 변수 이름">
                     <input type="text" value={exchangeConfig.apiKeyEnvVar}
                            onChange={(e) => updateConfig('apiKeyEnvVar', e.currentTarget.value)}
                            placeholder="환경 변수 이름"
-                           className="strategy-editor-input strategy-editor-row-item"
-                           title={exchangeConfig.apiKeyEnvVar}
+                           className="se-input mono w-env"
+                           spellCheck={false}
                     />
+                </EditorRow>
 
+                <EditorRow label="API 시크릿" hint="API 시크릿을 담은 환경 변수 이름">
                     <input type="text" value={exchangeConfig.apiSecretEnvVar}
                            onChange={(e) => updateConfig('apiSecretEnvVar', e.currentTarget.value)}
                            placeholder="환경 변수 이름"
-                           className="strategy-editor-input strategy-editor-row-item"
-                           title={exchangeConfig.apiSecretEnvVar}
+                           className="se-input mono w-env"
+                           spellCheck={false}
                     />
+                </EditorRow>
+            </EditorGroup>
 
-                    <div className="strategy-editor-file-selector strategy-editor-row-item">
-                        <input type="text" value={exchangeConfig.exchangeInfoPath}
-                               readOnly
-                               tabIndex={-1}
-                               onFocus={(e) => e.currentTarget.blur()}
-                               onMouseDown={(e) => e.preventDefault()}
-                               placeholder="거래소 정보 파일 경로"
-                               className="strategy-editor-input strategy-editor-input-with-icon"
-                               title={exchangeConfig.exchangeInfoPath}
-                        />
+            <EditorGroup title="거래소 메타데이터">
+                <EditorRow label="거래소 정보" hint="거래소 정보 파일 경로">
+                    <PathField
+                        kind="file"
+                        value={exchangeConfig.exchangeInfoPath}
+                        placeholder="거래소 정보 파일 경로"
+                        onReset={handleResetExchangeInfoPath}
+                        onBrowse={handleSelectExchangeInfoPath}
+                        browseTitle="거래소 정보 파일 선택"
+                    />
+                </EditorRow>
 
-                        <div className="strategy-editor-file-selector-buttons">
-                            <PathResetButton onClick={handleResetExchangeInfoPath}/>
-                            <button
-                                onClick={handleSelectExchangeInfoPath}
-                                className="strategy-editor-file-selector-button"
-                                title="거래소 정보 파일 선택"
-                            >
-                                <FolderOpen size={20}/>
-                            </button>
-                        </div>
-                    </div>
+                <EditorRow label="레버리지 구간" hint="레버리지 구간 파일 경로">
+                    <PathField
+                        kind="file"
+                        value={exchangeConfig.leverageBracketPath}
+                        placeholder="레버리지 구간 파일 경로"
+                        onReset={handleResetLeverageBracketPath}
+                        onBrowse={handleSelectLeverageBracketPath}
+                        browseTitle="레버리지 구간 파일 선택"
+                    />
+                </EditorRow>
 
-                    <div className="strategy-editor-file-selector strategy-editor-row-item">
-                        <input type="text" value={exchangeConfig.leverageBracketPath}
-                               readOnly
-                               tabIndex={-1}
-                               onFocus={(e) => e.currentTarget.blur()}
-                               onMouseDown={(e) => e.preventDefault()}
-                               placeholder="레버리지 구간 파일 경로"
-                               className="strategy-editor-input strategy-editor-input-with-icon"
-                               title={exchangeConfig.leverageBracketPath}
-                        />
-
-                        <div className="strategy-editor-file-selector-buttons">
-                            <PathResetButton onClick={handleResetLeverageBracketPath}/>
-                            <button
-                                onClick={handleSelectLeverageBracketPath}
-                                className="strategy-editor-file-selector-button"
-                                title="레버리지 구간 파일 선택"
-                            >
-                                <FolderOpen size={20}/>
-                            </button>
-                        </div>
-                    </div>
-
-                    <div className="strategy-editor-info-display strategy-editor-row-item">
-                        {lastDataUpdates || "업데이트 정보 없음"}
-                    </div>
-                </div>
-            </div>
+                <EditorRow label="마지막 업데이트" hint="바 데이터 업데이트 때 함께 갱신">
+                    <span className={`se-value-text num${lastDataUpdates ? '' : ' muted'}`}>
+                        {lastDataUpdates || '업데이트 기록 없음'}
+                    </span>
+                </EditorRow>
+            </EditorGroup>
         </div>
     );
 }

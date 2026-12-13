@@ -1,6 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {motion} from 'framer-motion';
 import {FileText, Play, Square} from 'lucide-react';
 import {useWebSocket} from '../Server/WebSocketContext';
 import {BarDataType, timeframeToString, TimeframeUnit} from '@/Types/BarData.ts';
@@ -10,168 +9,30 @@ import BarDataSection from './BarDataSection';
 import ConfigSection from './ConfigSection';
 import ExchangeSection from './ExchangeSection';
 import StrategySection from './StrategySection';
+import StrategyPicker from './StrategyPicker';
 import {StrategyProvider, useStrategy} from './StrategyContext';
 import '../Common/LoadingSpinner.css';
 import './StrategyEditor.css';
 
+// 에디터 탭 목록
+type EditorTab = 'data' | 'engine' | 'strategy';
+
+const EDITOR_TABS: { id: EditorTab; label: string }[] = [
+    {id: 'data', label: '심볼 · 바 데이터'},
+    {id: 'engine', label: '엔진'},
+    {id: 'strategy', label: '전략 · 거래소'},
+];
+
 function StrategyEditorContent({isActive, onFullyLoaded}: { isActive: boolean, onFullyLoaded?: () => void }) {
+    const mainContentRef = useRef<HTMLDivElement | null>(null);
+
+    // 에디터 탭 (데이터 / 엔진 / 전략 · 거래소)
+    const [editorTab, setEditorTab] = useState<EditorTab>('data');
     const [titleBarPortal, setTitleBarPortal] = useState<HTMLElement | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         setTitleBarPortal(document.getElementById('titlebar-actions-portal'));
-    }, []);
-
-    // 탭 전환 시 페이드 인/아웃 및 잔재 중립화 로직
-    useEffect(() => {
-        const fadeDuration = 300; // ms
-        const listOuterSelector = '.strategy-editor-fade-area';
-
-        const getListOuters = () => {
-            if (!containerRef.current) {
-                return [] as HTMLElement[];
-            }
-
-            return Array.from(containerRef.current.querySelectorAll(listOuterSelector)) as HTMLElement[];
-        };
-
-        const fadeIn = () => {
-            const listOuters = getListOuters();
-            if (listOuters.length === 0) {
-                return;
-            }
-
-            for (const listOuter of listOuters) {
-                listOuter.style.transition = `opacity ${fadeDuration}ms ease-out`;
-                listOuter.style.visibility = 'visible';
-                listOuter.style.pointerEvents = 'auto';
-                listOuter.style.opacity = '0';
-
-                void listOuter.offsetHeight;
-                requestAnimationFrame(() => (listOuter.style.opacity = '1'));
-            }
-        };
-
-        const fadeOut = () => {
-            const listOuters = getListOuters();
-            if (listOuters.length === 0) {
-                return;
-            }
-
-            for (const listOuter of listOuters) {
-                listOuter.style.transition = `opacity ${fadeDuration}ms ease-out`;
-                listOuter.style.opacity = '0';
-                listOuter.style.pointerEvents = 'none';
-            }
-
-            setTimeout(() => {
-                for (const listOuter of listOuters) {
-                    listOuter.style.visibility = 'hidden';
-                }
-            }, fadeDuration + 20);
-        };
-
-        // DOM subtree 내부의 transform / will-change / backface-visibility를 중립화
-        const neutralize = (target: HTMLElement | null) => {
-            if (!target) {
-                return;
-            }
-
-            const walker = document.createTreeWalker(target, NodeFilter.SHOW_ELEMENT, null);
-            const nodes: HTMLElement[] = [];
-
-            let cur = walker.currentNode as HTMLElement | null;
-            while (cur) {
-                nodes.push(cur);
-                cur = walker.nextNode() as HTMLElement | null;
-            }
-
-            for (const el of nodes) {
-                try {
-                    const cs = window.getComputedStyle(el);
-                    const transformStr = cs.transform || '';
-                    const willChangeTransform = cs.willChange && cs.willChange.includes('transform');
-                    const backfaceHidden = cs.backfaceVisibility === 'hidden';
-
-                    // translate(...) 또는 matrix(...)에서 실질적인 translation이 포함된 경우에만 처리
-                    const isTranslateOrMatrixWithTranslation = (t: string) => {
-                        if (!t || t === 'none') {
-                            return false;
-                        }
-
-                        if (/\btranslate(?:3d)?\b/i.test(t)) {
-                            return true;
-                        }
-
-                        const m = t.match(/matrix\(([^)]+)\)/);
-                        if (m) {
-                            const parts = m[1].split(',').map(p => p.trim());
-                            if (parts.length === 6) {
-                                const tx = parseFloat(parts[4]) || 0;
-                                const ty = parseFloat(parts[5]) || 0;
-                                return Math.abs(tx) > 0.0001 || Math.abs(ty) > 0.0001;
-                            }
-                        }
-                        return false;
-                    };
-
-                    const shouldNeutralizeTransform = isTranslateOrMatrixWithTranslation(transformStr);
-
-                    // 인터랙티브 요소 및 명시적 UI 클래스는 유지
-                    const skipSelector = 'button, a, input, textarea, select, .strategy-editor-path-reset-button, .strategy-editor-file-selector-button, .strategy-editor-button, .strategy-editor-toggle-slider, .strategy-editor-log-resize-handle';
-                    const isInteractive = el.matches && el.matches(skipSelector);
-
-                    if ((shouldNeutralizeTransform && !isInteractive) || willChangeTransform || backfaceHidden) {
-                        if (shouldNeutralizeTransform) {
-                            el.style.transform = 'none';
-                        }
-
-                        if (willChangeTransform) {
-                            el.style.willChange = 'auto';
-                        }
-
-                        if (backfaceHidden) {
-                            (el.style as any).backfaceVisibility = 'visible';
-                        }
-                    }
-                } catch (e) {
-                    // 접근 불가 요소 무시
-                }
-            }
-
-            void target.offsetHeight; // 강제 리플로우
-        };
-
-        const handleTabActive = () => {
-            // App의 탭 애니메이션이 끝난 뒤 실행
-            setTimeout(() => {
-                fadeIn();
-
-                setTimeout(() => {
-                    const listOuters = getListOuters();
-                    for (const listOuter of listOuters) {
-                        neutralize(listOuter);
-                    }
-                }, fadeDuration + 30);
-            }, 550);
-        };
-
-        const handleTabInactive = () => {
-            fadeOut();
-        };
-
-        const tabContentElement = containerRef.current?.closest('.tab-content');
-        if (tabContentElement) {
-            tabContentElement.addEventListener('tabActive', handleTabActive);
-            tabContentElement.addEventListener('tabInactive', handleTabInactive);
-        }
-
-        return () => {
-            if (tabContentElement) {
-                tabContentElement.removeEventListener('tabActive', handleTabActive);
-                tabContentElement.removeEventListener('tabInactive', handleTabInactive);
-            }
-        };
     }, []);
 
     // StrategyEditor의 진입 애니메이션(탭 활성화 + fade + motion)이 완전히 끝난 뒤에만 준비 완료 신호 전송
@@ -194,7 +55,7 @@ function StrategyEditorContent({isActive, onFullyLoaded}: { isActive: boolean, o
                 fullyLoadedCalledRef.current = true;
                 try {
                     onFullyLoaded();
-                } catch (e) {
+                } catch {
                     // 안전하게 무시
                 }
             }, 1200);
@@ -572,7 +433,7 @@ function StrategyEditorContent({isActive, onFullyLoaded}: { isActive: boolean, o
             } else {
                 confirmed = confirm(confirmMsg);
             }
-        } catch (e) {
+        } catch {
             // 실패 시 안전하게 폴백
             confirmed = confirm(confirmMsg);
         }
@@ -649,119 +510,83 @@ function StrategyEditorContent({isActive, onFullyLoaded}: { isActive: boolean, o
     return (
         <div ref={(el) => {
             containerRef.current = el;
-        }} className="flex flex-col h-full w-full">
-            {/* 메인 콘텐츠 영역 */}
-            <div className="strategy-editor-main-content h-full w-full flex flex-col p-4 overflow-y-auto"
-                 style={{
-                     height: isLogPanelOpen ? `calc(100% - ${logPanelHeight}px)` : '100%'
-                 }}>
-                {/* 제목 영역 */}
-                <div style={{
-                    position: 'relative',
-                    marginBottom: '25px',
-                    zIndex: 100
-                }}>
-                    <motion.h2
-                        initial={{opacity: 0, x: -20}}
-                        animate={{opacity: 1, x: 0}}
-                        transition={{delay: 0.1, duration: 0.5}}
-                        style={{
-                            color: 'white',
-                            fontSize: '2.5rem',
-                            fontWeight: 700,
-                            textAlign: 'left',
-                            marginLeft: '35px',
-                            marginTop: '10px',
-                            paddingBottom: '8px',
-                            display: 'inline-block',
-                            position: 'relative',
-                        }}
-                    >
-                        전략 에디터
-                        {/* 밑줄 */}
-                        <motion.span
-                            initial={{width: 0}}
-                            animate={{width: '100%'}}
-                            transition={{delay: 0.3, duration: 0.5}}
-                            style={{
-                                position: 'absolute',
-                                bottom: 0,
-                                left: 0,
-                                right: 0,
-                                height: '2px',
-                                background: 'rgba(255, 215, 0, 0.4)',
-                            }}
-                        />
-                    </motion.h2>
-                </div>
-
+        }} className="relative flex flex-col h-full w-full">
+            {/* 메인 콘텐츠 영역 (로그 패널은 이 위에 떠 있음 → 로그를 열어도 본문 높이 · 스크롤은 그대로) */}
+            <div className="strategy-editor-main-content"
+                 ref={mainContentRef}
+                 style={{height: '100%'}}>
                 {isActive && titleBarPortal && createPortal(
                     <div
                         className="flex items-center gap-2"
                         style={{
                             WebkitAppRegion: 'no-drag',
-                            gap: '12px'
+                            gap: '10px'
                         } as any}
                     >
                         <button
                             type="button"
                             onClick={isBacktestingRunning ? handleStopBacktesting : handleRunSingleBacktesting}
-                            title={isBacktestingRunning ? '백테스팅 중지' : '백테스팅 실행'}
+                            data-tip={isBacktestingRunning ? '백테스팅 중지' : '백테스팅 실행'}
                             aria-label={isBacktestingRunning ? '백테스팅 중지' : '백테스팅 실행'}
                             className={`strategy-editor-action-button ${isBacktestingRunning ? 'stop' : 'play'}`}
                         >
-                            {isBacktestingRunning ? <Square size={16}/> : <Play size={16}/>}
+                            {isBacktestingRunning ? <Square size={18} strokeWidth={1.75}/> :
+                                <Play size={18} strokeWidth={1.75}/>}
                         </button>
 
                         <button
                             type="button"
                             onClick={() => setIsLogPanelOpen(prev => !prev)}
-                            title={isLogPanelOpen ? '로그 숨기기' : '로그 표시'}
+                            data-tip={isLogPanelOpen ? '로그 숨기기' : '로그 표시'}
                             aria-pressed={isLogPanelOpen}
                             aria-label={isLogPanelOpen ? '로그 숨기기' : '로그 표시'}
                             className="strategy-editor-action-button log"
                         >
-                            <FileText size={16}/>
+                            <FileText size={18} strokeWidth={1.75}/>
                         </button>
                     </div>,
                     titleBarPortal
                 )}
 
-                <div className="strategy-editor-fade-area" style={{width: '100%'}}>
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                        {/* 거래소 설정 */}
-                        <div className="h-full">
-                            <ExchangeSection/>
-                        </div>
+                <div className="se-page strategy-editor-fade-area">
+                    {/* 전략 이름(전략 선택) · 탭 · 자동 저장을 한 줄에 */}
+                    <header className="se-head">
+                        <StrategyPicker/>
+                        <span className="se-head-div" aria-hidden="true"/>
+                        <nav className="se-tabs" role="tablist" aria-label="전략 에디터">
+                            {EDITOR_TABS.map(tab => (
+                                <button
+                                    key={tab.id}
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={editorTab === tab.id}
+                                    className={`bb-subtab${editorTab === tab.id ? ' on' : ''}`}
+                                    onClick={() => setEditorTab(tab.id)}
+                                >
+                                    <span>{tab.label}</span>
+                                </button>
+                            ))}
+                        </nav>
+                        <span className="se-sp"/>
+                        <span className="se-save" data-tip="변경 사항은 자동 저장됩니다"><i aria-hidden="true"/><span>변경 사항은 자동 저장됩니다</span></span>
+                    </header>
 
-                        {/* 심볼 섹션 */}
-                        <div className="h-full">
-                            <SymbolSection/>
-                        </div>
+                    {/* 탭 내용 (상태를 잃지 않도록 모두 그려두고 숨김) */}
+                    <div className="se-panel" role="tabpanel" hidden={editorTab !== 'data'}>
+                        <SymbolSection/>
+                        <BarDataSection
+                            onFetchOrUpdateBarData={handleFetchOrUpdateBarData}
+                            isBacktestingRunning={isBacktestingRunning}
+                        />
                     </div>
 
-                    {/* 바 데이터 설정 */}
-                    <BarDataSection
-                        onFetchOrUpdateBarData={handleFetchOrUpdateBarData}
-                        isBacktestingRunning={isBacktestingRunning}
-                    />
+                    <div className="se-panel" role="tabpanel" hidden={editorTab !== 'engine'}>
+                        <ConfigSection/>
+                    </div>
 
-                    <div
-                        className="grid grid-cols-1 lg:grid-cols-2 gap-4"
-                        style={{
-                            marginTop: '32px',
-                            marginBottom: '32px'
-                        }}
-                    >
-                        {/* 엔진 설정 */}
-                        <div className="h-full">
-                            <ConfigSection/>
-                        </div>
-
-                        {/* 전략 설정 */}
-                        <div className="h-full">
-                            <StrategySection/>
-                        </div>
+                    <div className="se-panel" role="tabpanel" hidden={editorTab !== 'strategy'}>
+                        <StrategySection/>
+                        <ExchangeSection/>
                     </div>
                 </div>
             </div>
