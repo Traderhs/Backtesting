@@ -15,17 +15,24 @@ import {
     PriceScaleMode,
     Time
 } from 'lightweight-charts';
-import {useTradeFilter} from '@/Components/TradeFilter';
-import NoDataMessage from '@/Components/Common/NoDataMessage';
+import {attachPriceAxisShrink, axisLabelTop} from '@/Components/Common/ChartAxis';
+import {NoTradesMessage, useTradeData} from '@/Components/TradeFilter';
+import {placeChartTip} from '@/Components/Common/Tooltip';
+import {axisMinWidth} from './PlotParts';
 
-// 가격 포맷 함수 (달러 표시) - 0 미만에서 빈 문자열 반환
-const formatPrice = (price: number): string => {
-    if (price < 0) return ''; // 0 미만에서 틱 값 숨김
+// 가격 축 눈금: 큰 금액은 줄여서 ($250M · $12.5K)
+const formatPriceAxis = (price: number): string => {
+    if (price < 0) return '';
 
-    const formattedPrice = Math.abs(price)
-        .toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const units: [number, string][] = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
+    for (const [u, n] of units) {
+        if (price >= u) {
+            const x = price / u;
+            return `$${parseFloat(x.toPrecision(4)).toLocaleString('en-US')}${n}`;
+        }
+    }
 
-    return `$${formattedPrice}`;
+    return `$${price.toLocaleString('en-US', {maximumFractionDigits: 2})}`;
 };
 
 // 드로우다운 포맷 함수 (% 표시) - 0 미만 또는 100 초과에서 빈 문자열 반환
@@ -46,9 +53,26 @@ interface CustomBaselineData extends BaselineData {
 interface EquityCurveProps {
     showMaxBalance?: boolean; // 최고 자금 라인 표시 여부
     showDrawdown?: boolean; // 드로우다운 표시 여부
+    logScale?: boolean; // 밖에서 로그 스케일을 정할 때 (오버뷰 머리의 토글)
+    hideScaleButton?: boolean; // 차트 안 로그 스케일 버튼 숨김 (밖에 토글이 있을 때)
 }
 
-const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDrawdown = false}) => {
+// 차트 글꼴 · 색 (앱 공통 토큰과 같은 값)
+const CHART_FONT = "Geist, Pretendard, 'Noto Sans KR', system-ui, sans-serif";
+const C_TEXT = '#9d9da7';
+const C_LINE = 'rgba(255, 255, 255, 0.07)';
+const C_GOLD = '#e9b84e';
+const C_MAX = '#f8d987'; // 최고 자금 (점선) · 툴팁 값도 같은 색
+const C_UP = '#2fcb8c';
+const C_DN = '#f5506a';
+const POP_LINE = 'rgba(255, 255, 255, 0.12)';
+
+const EquityCurve: React.FC<EquityCurveProps> = ({
+                                                     showMaxBalance = false,
+                                                     showDrawdown = false,
+                                                     logScale,
+                                                     hideScaleButton = false
+                                                 }) => {
     const chartContainerRef = useRef<HTMLDivElement>(null);
     const chartRef = useRef<IChartApi | null>(null);
     const baselineSeriesRef = useRef<any | null>(null); // 타입을 any로 변경하여 우회
@@ -64,12 +88,18 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
     const yearGridContainerRef = useRef<HTMLDivElement | null>(null); // 년도 그리드 컨테이너 ref
     const isComponentMounted = useRef(true);
     const seriesDataRef = useRef<CustomBaselineData[]>([]); // seriesData를 위한 ref
-    const hasTooltipAppeared = useRef(false); // 툴팁 첫 등장 여부 추적 ref
-    const {filteredTrades} = useTradeFilter();
+    const {filteredTrades} = useTradeData();
     const filteredTradesRef = useRef(filteredTrades); // filteredTrades를 ref로 저장
     const prevFilteredTradesLengthRef = useRef(filteredTrades.length); // 이전 filteredTrades 길이를 저장하는 ref
     const [isLogScale, setIsLogScale] = useState(false); // 로그 스케일 상태
     const initialDrawdownHeightSet = useRef(false); // 드로우다운 초기 높이 설정 여부 ref
+
+    // 밖에서 정한 로그 스케일 반영
+    useEffect(() => {
+        if (logScale !== undefined) {
+            setIsLogScale(logScale);
+        }
+    }, [logScale]);
 
     // 로그 스케일 토글 함수
     const toggleLogScale = useCallback(() => {
@@ -89,7 +119,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                     if (showDrawdown && drawdownPaneRef.current) {
                         try {
                             chartRef.current.priceScale('left', 1).applyOptions({
-                                mode: newValue ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+                                mode: PriceScaleMode.Normal, // 드로우다운(%)은 로그 스케일이 의미 없어 항상 일반
                             });
                         } catch (error) {
                             console.error('드로우다운 페인 로그 스케일 적용 중 오류:', error);
@@ -261,15 +291,8 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
 
         timeAxisLabel.style.display = 'none';
         priceAxisLabel.style.display = 'none';
-        tooltip.style.opacity = '0';
-        tooltip.style.transform = 'translate3d(0, 0, 0) scale(0.95)';
-
-        // 애니메이션 완료 후 visibility 숨김
-        setTimeout(() => {
-            if (tooltipRef.current) {
-                tooltipRef.current.style.visibility = 'hidden';
-            }
-        }, 200); // 페이드 아웃 애니메이션 시간과 일치시킴
+        // 차트 값 툴팁은 바로 숨김 (모든 차트 같은 규칙)
+        tooltip.style.display = 'none';
     }, []);
 
     // 년도 세로 그리드를 그리는 함수
@@ -337,7 +360,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
             line.style.top = '0';
             line.style.width = '1px';
             line.style.height = `calc(100% - ${timeScaleHeight}px)`; // x축 높이만큼 빼기
-            line.style.backgroundColor = 'rgba(255, 215, 0, 0.15)';
+            line.style.backgroundColor = 'rgba(255, 255, 255, 0.05)';
             line.style.pointerEvents = 'none';
             gridContainer.appendChild(line);
         }
@@ -379,6 +402,15 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                 baselineSeriesRef.current.setData(seriesData);
             }
 
+            // 세로축 최소 너비: 축 너비는 눈금 글자로만 정해져, 눈금보다 긴 십자선 값(예: $668.7B)이 그림 쪽으로 넘침
+            //   → 값 범위에서 나올 수 있는 가장 긴 표시(자금 · 드로우다운 중 긴 쪽)가 축 안에 들어가게
+            chartRef.current.priceScale('left').applyOptions({
+                minimumWidth: Math.max(
+                    axisMinWidth(seriesData.map(p => p.value), formatPriceAxis),
+                    showDrawdown ? axisMinWidth(seriesData.map(p => (p as CustomBaselineData).drawdown ?? 0), formatDrawdown) : 0,
+                ),
+            });
+
             // 초기 자금 라인 다시 추가
             if (seriesData.length > 0) {
                 const startTime = seriesData[0].time;
@@ -390,9 +422,10 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
 
                 const initialBalanceLine = chartRef.current.addSeries(LineSeries, {
                     priceScaleId: 'left', // 스케일 ID 지정 (기본 왼쪽 스케일)
-                    color: 'rgb(255, 255, 255)',
-                    lineWidth: 2,
-                    lineStyle: LineStyle.Dashed,
+                    // 초기 자금선 = 손익 0선: 성과 분석 모든 차트의 0선과 같은 색 · 실선
+                    color: 'rgba(255, 255, 255, 0.18)',
+                    lineWidth: 1,
+                    lineStyle: LineStyle.Solid,
                     lastValueVisible: false,
                     priceLineVisible: false,
                     crosshairMarkerVisible: false, // 십자선 마커 비활성화하기
@@ -413,14 +446,15 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                     if (maxBalanceLineData.length > 0) {
                         const maxBalanceLine = chartRef.current.addSeries(LineSeries, {
                             priceScaleId: 'left', // 스케일 ID 지정 (기본 왼쪽 스케일)
-                            color: 'rgba(0, 128, 0, 0.9)', // 진한 초록색
-                            lineWidth: 2,
+                            color: C_MAX, // 밝은 금색 점선 (현재 자금 실선과 구분)
+                            lineWidth: 1,
+                            lineStyle: LineStyle.Dotted,
                             lastValueVisible: false,
                             priceLineVisible: false,
                             crosshairMarkerVisible: true, // 십자선 마커 활성화
-                            priceFormat: { // 가격 포맷 적용
+                            priceFormat: { // 가격 포맷 적용 (축 눈금은 줄인 형식)
                                 type: 'custom',
-                                formatter: formatPrice,
+                                formatter: formatPriceAxis,
                             },
                         });
 
@@ -439,7 +473,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                     const drawdownData = seriesData.map(item => ({
                         time: item.time,
                         value: item.drawdown !== undefined ? item.drawdown : 0,
-                        color: (item.drawdown === 0 || item.drawdown === undefined) ? '#4caf50' : '#f23645' // 0 또는 undefined면 초록색, 아니면 빨간색
+                        color: (item.drawdown === 0 || item.drawdown === undefined) ? 'rgba(47, 203, 140, 0.45)' : 'rgba(245, 80, 106, 0.55)' // 0 또는 undefined면 초록색, 아니면 빨간색
                     })).filter(data => !isNaN(data.value)); // 유효한 데이터만 필터링
 
                     if (drawdownData.length > 0) {
@@ -466,13 +500,13 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                         if (maxDrawdownData.length > 0) {
                             const maxDrawdownLine = chartRef.current.addSeries(BaselineSeries, {
                                 baseValue: {type: 'price', price: 1e-14}, // 기준선 0에 매우 가깝게 설정 (과학 표기법)
-                                topLineColor: '#a01722',
-                                bottomLineColor: '#008000',
+                                topLineColor: C_DN,
+                                bottomLineColor: C_UP,
                                 topFillColor1: 'transparent',
                                 topFillColor2: 'transparent',
                                 bottomFillColor1: 'transparent',
                                 bottomFillColor2: 'transparent',
-                                lineWidth: 2,
+                                lineWidth: 1,
                                 priceScaleId: 'left', // 스케일 ID 지정
                                 lastValueVisible: false,
                                 priceLineVisible: false,
@@ -531,9 +565,9 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                             chartRef.current.applyOptions({
                                 layout: {
                                     background: {type: ColorType.Solid, color: 'transparent'},
-                                    textColor: '#ffffff',
-                                    fontFamily: "'Inter', 'Pretendard', sans-serif",
-                                    fontSize: 14,
+                                    textColor: C_TEXT,
+                                    fontFamily: CHART_FONT,
+                                    fontSize: 12,
                                 },
                             });
                         }
@@ -688,10 +722,10 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
             const timeScaleHeight = chartRef.current?.timeScale().height();
 
             if (container && timeScaleHeight !== undefined) {
-                // 컨테이너 높이에서 시간 축 높이를 빼서 시간 축의 상단 위치 계산
-                // showDrawdown 값에 따라 y 오프셋 조정
-                const yOffset = showDrawdown ? 3 : 2; // 드로우다운 안 그릴 때 1px 더 내리기
-                timeAxisLabel.style.top = `${container.clientHeight - timeScaleHeight + yOffset}px`;
+                // 시간 축 칸 가운데, 아래가 차트 밖으로 잘리지 않게 (모든 차트 같은 자리)
+                const h = timeAxisLabel.offsetHeight;
+                const H = container.clientHeight;
+                timeAxisLabel.style.top = `${Math.round(Math.min(H - h, H - timeScaleHeight + Math.max(0, (timeScaleHeight - h) / 2)))}px`;
             } else {
                 // 혹시 계산 못하면 예전처럼 아래쪽에 두기 ( fallback )
                 timeAxisLabel.style.bottom = '8px';
@@ -714,7 +748,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                 labelX = Math.max(labelX, leftPriceScaleWidth);
             }
 
-            timeAxisLabel.style.left = `${labelX}px`;
+            timeAxisLabel.style.left = `${Math.round(labelX)}px`;   // 정수 픽셀 (반 픽셀이면 글자가 흐려짐)
         }
 
         if (priceAxisLabel) {
@@ -733,7 +767,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                     if (price !== null && price !== undefined) {
                         // 드로우다운용 백분율 포맷 적용
                         priceAxisLabel.innerHTML = formatDrawdown(price);
-                        priceAxisLabel.style.color = '#ffffff'; // 드로우다운 글자색도 흰색으로 통일
+                        priceAxisLabel.style.color = '#f4f4f5'; // 드로우다운 글자색도 흰색으로 통일
                     }
                 }
             } else {
@@ -743,8 +777,8 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
 
                     if (price !== null && price !== undefined) {
                         // 기존 달러 포맷 적용
-                        priceAxisLabel.innerHTML = formatPrice(price);
-                        priceAxisLabel.style.color = '#ffffff'; // 기본 색상으로 복원
+                        priceAxisLabel.innerHTML = formatPriceAxis(price);
+                        priceAxisLabel.style.color = '#f4f4f5'; // 기본 색상으로 복원
                     }
                 }
             }
@@ -769,6 +803,19 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
 
                     // Y좌표 계산
                     let yPosition: number = param.point.y as number; // 기본값은 현재 y 좌표 (타입 number로 명시하고 캐스팅)
+                    // 표시가 머무를 페인 범위 (기본: 시간 축 위 전체)
+                    let paneTop = 0;
+                    let paneBottom = (chartContainerRef.current?.clientHeight ?? 0) - (chartRef.current?.timeScale().height() ?? 0);
+                    try {
+                        const panes = chartRef.current?.panes() ?? [];
+                        if (panes.length > 1) {
+                            const mainH = panes[0].getHeight();
+                            paneTop = isDrawdownPane ? mainH + 1 : 0;
+                            paneBottom = isDrawdownPane ? mainH + 1 + panes[1].getHeight() : mainH;
+                        }
+                    } catch {
+                        // 페인 정보를 못 얻으면 기본 범위
+                    }
 
                     // 드로우다운 페인인 경우 좌표 조정
                     if (isDrawdownPane && chartRef.current && param.point) {
@@ -785,13 +832,13 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                         }
                     }
 
-                    priceAxisLabel.style.top = `${yPosition - priceAxisLabel.offsetHeight / 2}px`;
+                    priceAxisLabel.style.top = `${axisLabelTop(yPosition, priceAxisLabel.offsetHeight, paneTop, paneBottom)}px`;
                     priceAxisLabel.style.right = 'auto';
 
                     const priceScaleWidth = chartRef.current?.priceScale('left').width();
                     if (priceScaleWidth !== undefined) {
                         // 가격 축 너비에서 레이블 너비를 뺌
-                        priceAxisLabel.style.left = `${priceScaleWidth - priceAxisLabel.offsetWidth - 2}px`;
+                        priceAxisLabel.style.left = `${Math.round(Math.max(priceScaleWidth - priceAxisLabel.offsetWidth - 2, 0))}px`;
                     } else {
                         priceAxisLabel.style.left = '3px';
                     }
@@ -805,149 +852,52 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
         // 마우스를 따라다니는 툴팁 업데이트
         if (tooltip && pointData.tradeNum) {
             // 최고 자금 정보 생성 (showMaxBalance가 true일 때만)
-            const maxBalanceHtml = showMaxBalance ? `
-        <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px;">
-          <span style="color: #aaa; font-size: 13px; padding: 0 6px; margin-right: 8px; position: relative; left: -6px;">최고 자금</span>
-          <strong style="color: #008000; font-weight: 600; font-size: 14px;">${'$' + (pointData.maxBalance || pointData.value).toLocaleString(undefined, {
+            const maxBalanceHtml = showMaxBalance ? `<div class="bb-ctip-r"><span>최고 자금</span><strong style="color: ${C_MAX};">${'$' + (pointData.maxBalance || pointData.value).toLocaleString(undefined, {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2
-            })}</strong>
-        </div>
-      ` : '';
+            })}</strong></div>` : '';
 
             // 드로우다운 정보 추가
-            const drawdownColor = (pointData.drawdown === 0 || pointData.drawdown === undefined) ? '#4caf50' : '#f23645';
-            const drawdownHtml = showDrawdown ? `
-        <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px;">
-          <span style="color: #aaa; font-size: 13px; padding: 0 6px; margin-right: 8px; position: relative; left: -6px;">드로우다운</span>
-          <strong style="color: ${drawdownColor}; font-weight: 600; font-size: 14px;">${
-                (pointData.drawdown !== undefined ? Number(pointData.drawdown).toFixed(2) : '0.00') + '%'
-            }</strong>
-        </div>
-      ` : '';
+            const drawdownColor = (pointData.drawdown === 0 || pointData.drawdown === undefined) ? C_UP : C_DN;
+            const drawdownHtml = showDrawdown ? `<div class="bb-ctip-r"><span>드로우다운</span><strong style="color: ${drawdownColor};">${(pointData.drawdown !== undefined ? Number(pointData.drawdown).toFixed(2) : '0.00') + '%'}</strong></div>` : '';
 
             // 최고 드로우다운 정보 추가
-            const maxDrawdownColor = (pointData.maxDrawdown === 0 || pointData.maxDrawdown === undefined) ? '#008000' : '#a01722';
-            const maxDrawdownHtml = showDrawdown ? `
-        <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px;">
-          <span style="color: #aaa; font-size: 13px; padding: 0 6px; margin-right: 8px; position: relative; left: -6px;">최고 드로우다운</span>
-          <strong style="color: ${maxDrawdownColor}; font-weight: 600; font-size: 14px;">${
-                (pointData.maxDrawdown !== undefined ? Number(pointData.maxDrawdown).toFixed(2) : '0.00') + '%'
-            }</strong>
-        </div>
-      ` : '';
+            const maxDrawdownColor = (pointData.maxDrawdown === 0 || pointData.maxDrawdown === undefined) ? C_UP : C_DN;
+            const maxDrawdownHtml = showDrawdown ? `<div class="bb-ctip-r"><span>최대 드로우다운</span><strong style="color: ${maxDrawdownColor};">${(pointData.maxDrawdown !== undefined ? Number(pointData.maxDrawdown).toFixed(2) : '0.00') + '%'}</strong></div>` : '';
 
             // 구분선 HTML (최고 자금과 드로우다운 사이)
-            const dividerHtml = (showMaxBalance && showDrawdown) ? `
-        <div style="border-bottom: 1px solid rgba(255, 215, 0, 0.4); margin-bottom: 8px;"></div>
-      ` : '';
+            const dividerHtml = (showMaxBalance && showDrawdown) ? `<div class="bb-ctip-sep"></div>` : '';
+
+            // 거래 시각 (청산)
+            const tipDate = new Date(Number(pointData.time) * 1000);
+            const tp = (n: number) => String(n).padStart(2, '0');
+            const tipTime = `${tipDate.getFullYear()}-${tp(tipDate.getMonth() + 1)}-${tp(tipDate.getDate())} ${tp(tipDate.getHours())}:${tp(tipDate.getMinutes())}:${tp(tipDate.getSeconds())} (${'일월화수목금토'[tipDate.getDay()]})`;   // 축 표시와 같은 형식
 
             // 내용 업데이트
-            tooltip.innerHTML = `
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; border-bottom: 1px solid rgba(255, 215, 0, 0.4); padding-bottom: 5px;">
-           <strong style="color: #ffffff; font-size: 15px; font-weight: 600;">거래 번호 #${Number(pointData.tradeNum).toLocaleString()}</strong>
-        </div>
-        <div style="margin: 8px 0 0 0;">
-          <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px;">
-            <span style="color: #aaa; font-size: 13px; padding: 0 6px; margin-right: 8px; position: relative; left: -6px;">현재 자금</span>
-            <strong style="color: ${pointData.value >= initialBalance ? '#4caf50' : '#f23645'}; font-weight: 600; font-size: 14px;">${'$' + pointData.value.toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2
-            })}</strong>
-          </div>
-          ${maxBalanceHtml}
-          ${dividerHtml}
-          ${drawdownHtml}
-          ${maxDrawdownHtml}
-        </div>
-      `;
+            tooltip.innerHTML = `<div class="bb-ctip-h"><b>${Number(pointData.tradeNum) === 0 ? '시작' : '거래 #' + Number(pointData.tradeNum).toLocaleString()}</b><span>${tipTime}</span></div>`
+                + `<div class="bb-ctip-b"><div class="bb-ctip-r"><span>현재 자금</span><strong style="color: ${pointData.value >= initialBalance ? C_GOLD : C_DN};">${'$' + (pointData.value).toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2
+                })}</strong></div>`
+                + `${maxBalanceHtml}${dividerHtml}${drawdownHtml}${maxDrawdownHtml}</div>`;
 
-            // 가장 가까운 데이터 포인트의 위치를 기준으로 툴팁 위치 조정
-            // param.point.x를 사용하여 y축 너비 변화에 영향받지 않도록 수정
+            // 자리: 모든 차트 같은 규칙 (커서 오른쪽 아래 16px, 넘치면 왼쪽 · 위로), 바로 뜸 · 움직임 없음
             const leftPriceScaleWidth = chartRef.current?.priceScale('left').width() || 0;
-            const pointX = (param.point.x as number) + leftPriceScaleWidth;
-            const pointY = param.point.y;
-
-            requestAnimationFrame(() => {
-                if (!isComponentMounted.current || !tooltipRef.current) return;
-
-                // 위치 업데이트 먼저 수행 (십자선 우하단에 표시)
-                let finalX = pointX + 25; // 마우스 커서에서 오른쪽으로 이동
-                let finalY = pointY + 25; // 마우스 커서에서 아래쪽으로 이동
-
-                // 드로우다운 페인인 경우 Y좌표 조정
-                const isDrawdownPane = param.paneIndex === 1;
-                if (isDrawdownPane && chartRef.current && param.point) {
-                    try {
-                        const panes = chartRef.current.panes();
-                        if (panes.length > 1) {
-                            // 0번 페인(메인 차트 페인)의 높이 가져오기
-                            const mainPaneHeight = panes[0].getHeight();
-                            // 드로우다운 페인 내 마우스 Y좌표 기준으로 최종 위치 조정
-                            finalY = mainPaneHeight + (param.point.y as number) + 25;
-                        }
-                    } catch (e) {
-                        console.error("툴팁 위치 조정 중 오류:", e);
-                    }
+            const timeScaleHeight = chartRef.current?.timeScale().height() ?? 0;
+            let pointY = param.point.y as number;
+            if (param.paneIndex === 1 && chartRef.current) {
+                const panes = chartRef.current.panes();
+                if (panes.length > 1) {
+                    pointY += panes[0].getHeight() + 1;   // 드로우다운 칸: 위 칸 높이 + 구분선
                 }
-
-                // 툴팁이 화면 밖으로 나가지 않도록 위치 조정
-                const container = chartContainerRef.current;
-                if (container) {
-                    const containerRect = container.getBoundingClientRect();
-                    const tooltipWidth = tooltip.offsetWidth;
-                    const tooltipHeight = tooltip.offsetHeight;
-
-                    // 오른쪽 경계 체크
-                    const rightEdge = finalX + tooltipWidth;
-                    if (rightEdge > containerRect.width) {
-                        finalX = pointX - tooltipWidth - 25; // 오른쪽으로 벗어나면 왼쪽에 표시
-                    }
-
-                    // 아래쪽 경계 체크
-                    const bottomEdge = finalY + tooltipHeight;
-                    const timeScaleHeight = chartRef.current?.timeScale().height() ?? 0;
-                    const chartBottomBoundary = containerRect.height - timeScaleHeight;
-
-                    if (bottomEdge > chartBottomBoundary) {
-                        // 드로우다운 페인인 경우와 아닌 경우 분리해서 처리
-                        if (isDrawdownPane && chartRef.current && param.point) {
-                            try {
-                                const panes = chartRef.current.panes();
-                                if (panes.length > 1) {
-                                    const mainPaneHeight = panes[0].getHeight();
-                                    // 드로우다운 페인에서는 현재 Y 위치에서 툴팁 높이만큼 위로 이동
-                                    finalY = mainPaneHeight + (param.point.y as number) - tooltipHeight - 25;
-                                }
-                            } catch (e) {
-                                console.error("툴팁 위치 조정 중 오류:", e);
-                            }
-                        } else {
-                            // 기본 페인에서는 원래 로직 사용
-                            finalY = pointY - tooltipHeight - 25; // 아래로 벗어나면 마우스 위에 표시
-                        }
-                    }
-                }
-
-                // 위치 설정
-                tooltip.style.left = `${finalX}px`;
-                tooltip.style.top = `${finalY}px`;
-
-                // 트랜지션 동적 설정 (위치 설정 후)
-                if (!hasTooltipAppeared.current) {
-                    // 첫 등장: top/left 애니메이션 없음
-                    tooltip.style.transition = 'opacity 0.2s ease-in-out, transform 0.2s cubic-bezier(0.23, 1, 0.32, 1)';
-                    hasTooltipAppeared.current = true; // 첫 등장 플래그 설정 (스타일 적용 직후)
-                } else {
-                    // 이후 등장: top/left 애니메이션 포함
-                    tooltip.style.transition = 'opacity 0.2s ease-in-out, top 0.25s cubic-bezier(0.23, 1, 0.32, 1), left 0.25s cubic-bezier(0.23, 1, 0.32, 1), transform 0.2s cubic-bezier(0.23, 1, 0.32, 1)';
-                }
-
-                // 툴팁 표시 및 애니메이션 효과 적용
-                tooltip.style.visibility = 'visible'; // visibility를 먼저 변경
-                tooltip.style.opacity = '1';
-                tooltip.style.transform = 'translate3d(0, 0, 0) scale(1)';
-            });
+            }
+            const container = chartContainerRef.current;
+            tooltip.style.display = 'block';
+            if (container) {
+                placeChartTip(tooltip, leftPriceScaleWidth + (param.point.x as number), pointY, {
+                    l: leftPriceScaleWidth, t: 0, r: container.clientWidth, b: container.clientHeight - timeScaleHeight,
+                });
+            }
         }
 
     }, [hideTooltips, showMaxBalance, showDrawdown]);
@@ -960,22 +910,23 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
             height,
             layout: {
                 background: {type: ColorType.Solid, color: 'transparent'},
-                textColor: '#ffffff',
-                fontSize: 14,
-                fontFamily: "'Inter', 'Pretendard', sans-serif",
+                textColor: C_TEXT,
+                fontSize: 12,
+                fontFamily: CHART_FONT,
+                attributionLogo: false,
                 ...(showPanes ? {
                     panes: {
-                        separatorColor: 'rgba(255, 215, 0, 0.4)', // pane 구분선 색상 (테두리와 같게)
+                        separatorColor: C_LINE, // pane 구분선 색상 (테두리와 같게)
                         separatorHoverColor: 'transparent', // hover 색상을 투명하게 설정
                     }
                 } : {})
             },
             grid: {
                 vertLines: {visible: false},
-                horzLines: {visible: false},
+                horzLines: {color: 'rgba(255, 255, 255, 0.04)'},
             },
             leftPriceScale: {
-                borderColor: '#ffffff',
+                borderColor: C_LINE,
                 scaleMargins: {
                     top: 0.1,
                     bottom: 0.1,
@@ -989,7 +940,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                 visible: false,
             },
             timeScale: {
-                borderColor: '#ffffff',
+                borderColor: C_LINE,
                 timeVisible: true,
                 secondsVisible: true,
                 borderVisible: true,
@@ -1001,14 +952,14 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
             crosshair: {
                 mode: CrosshairMode.Normal,
                 vertLine: {
-                    color: 'rgba(255, 215, 0, 0.5)',
+                    color: 'rgba(255, 255, 255, 0.28)',
                     width: 1,
                     style: LineStyle.Dashed,
                     labelVisible: false,
                     visible: true
                 },
                 horzLine: {
-                    color: 'rgba(255, 215, 0, 0.5)',
+                    color: 'rgba(255, 255, 255, 0.28)',
                     width: 1,
                     style: LineStyle.Dashed,
                     labelVisible: false,
@@ -1132,6 +1083,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
 
             // 6. 차트 생성
             const chart = createChart(container, chartOptions);
+            attachPriceAxisShrink(chart); // 축 초기화 후 너비 복구 (요소와 함께 해제)
             chartRef.current = chart;
 
             // 차트 인스턴스를 전역 객체에 등록
@@ -1151,19 +1103,19 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
             const baselineSeries = chart.addSeries(BaselineSeries, {
                 priceScaleId: 'left', // 스케일 ID 지정 (기본 왼쪽 스케일)
                 baseValue: {type: 'price', price: initialBalance},
-                topLineColor: '#4caf50', // 초기 자금 이상일 때 초록색
-                topFillColor1: 'rgba(76, 175, 80, 0.6)', // 위쪽 영역 그라데이션 시작 색 (선 색 기반)
-                topFillColor2: 'rgba(76, 175, 80, 0.05)', // 위쪽 영역 그라데이션 끝 색 (투명하게)
-                bottomLineColor: '#f23645', // 초기 자금 미만일 때 빨간색
-                bottomFillColor1: 'rgba(242, 54, 69, 0.05)', // 아래쪽 영역 그라데이션 시작 색 (투명하게)
-                bottomFillColor2: 'rgba(242, 54, 69, 0.6)', // 아래쪽 영역 그라데이션 끝 색 (선 색 기반)
-                lineWidth: 1,
+                topLineColor: C_GOLD, // 초기 자금 이상일 때 금색
+                topFillColor1: 'rgba(233, 184, 78, 0.24)', // 위쪽 영역 그라데이션 시작 색 (선 색 기반)
+                topFillColor2: 'rgba(233, 184, 78, 0.02)', // 위쪽 영역 그라데이션 끝 색 (투명하게)
+                bottomLineColor: C_DN, // 초기 자금 미만일 때 빨간색
+                bottomFillColor1: 'rgba(245, 80, 106, 0.02)', // 아래쪽 영역 그라데이션 시작 색 (투명하게)
+                bottomFillColor2: 'rgba(245, 80, 106, 0.24)', // 아래쪽 영역 그라데이션 끝 색 (선 색 기반)
+                lineWidth: 2,
                 lastPriceAnimation: 0, // 애니메이션 비활성화
                 lastValueVisible: false, // 마지막 값 라벨 숨김
                 priceLineVisible: false, // 마지막 값 라인 숨김
-                priceFormat: { // 가격 포맷 적용
+                priceFormat: { // 가격 포맷 적용 (축 눈금은 줄인 형식)
                     type: 'custom',
-                    formatter: formatPrice,
+                    formatter: formatPriceAxis,
                     minMove: 1, // 최소 이동 단위를 1로 설정 (정수)
                 }
             });
@@ -1178,16 +1130,8 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
             timeAxisLabel.style.position = 'absolute';
             timeAxisLabel.style.display = 'none';
             timeAxisLabel.style.top = 'auto';
-            timeAxisLabel.style.backgroundColor = 'rgba(28, 28, 36, 0.95)';
-            timeAxisLabel.style.color = '#ffffff';
-            timeAxisLabel.style.padding = '2px 7px 3px 7px';
-            timeAxisLabel.style.borderRadius = '3px';
-            timeAxisLabel.style.fontSize = '14px';
-            timeAxisLabel.style.fontWeight = 'normal';
+            timeAxisLabel.className = 'bb-axis-tip';   // 앱 공용 툴팁과 같은 모양 (Tooltip.css)
             timeAxisLabel.style.zIndex = '60';
-            timeAxisLabel.style.border = '1px solid rgba(255, 215, 0, 0.4)';
-            timeAxisLabel.style.whiteSpace = 'nowrap';
-            timeAxisLabel.style.fontFamily = "'Inter', 'Pretendard', sans-serif"; // 폰트 적용
             container.appendChild(timeAxisLabel);
             timeAxisLabelRef.current = timeAxisLabel;
 
@@ -1195,75 +1139,57 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
             priceAxisLabel.style.position = 'absolute';
             priceAxisLabel.style.display = 'none';
             priceAxisLabel.style.right = 'auto';
-            priceAxisLabel.style.backgroundColor = 'rgba(28, 28, 36, 0.95)';
-            priceAxisLabel.style.color = '#ffffff';
-            priceAxisLabel.style.padding = '2px 7px 3px 7px';
-            priceAxisLabel.style.borderRadius = '3px';
-            priceAxisLabel.style.fontSize = '14px';
-            priceAxisLabel.style.fontWeight = 'normal';
+            priceAxisLabel.className = 'bb-axis-tip';   // 앱 공용 툴팁과 같은 모양 (Tooltip.css)
             priceAxisLabel.style.zIndex = '51';
-            priceAxisLabel.style.border = '1px solid rgba(255, 215, 0, 0.4)';
-            priceAxisLabel.style.whiteSpace = 'nowrap';
-            priceAxisLabel.style.fontFamily = "'Inter', 'Pretendard', sans-serif"; // 폰트 적용
             container.appendChild(priceAxisLabel);
             priceAxisLabelRef.current = priceAxisLabel;
 
             // 마우스를 따라다니는 툴팁 추가
             const tooltip = document.createElement('div');
-            tooltip.style.position = 'absolute';
-            tooltip.style.padding = '10px 15px 5px 15px';
-            tooltip.style.boxSizing = 'border-box';
-            tooltip.style.fontSize = '12.5px';
-            tooltip.style.color = '#eee';
-            tooltip.style.background = 'rgba(28, 28, 36, 0.95)';
-            tooltip.style.borderRadius = '6px';
-            tooltip.style.border = '1px solid rgba(255, 215, 0, 0.4)';
-            tooltip.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.6)';
-            tooltip.style.pointerEvents = 'none';
+            tooltip.className = 'bb-ctip';  // 앱 공용 차트 값 툴팁 (Tooltip.css)
             tooltip.style.zIndex = '100';
-            tooltip.style.fontFamily = "'Inter', 'Pretendard', sans-serif"; // 폰트 적용 (기존에도 있었지만 명시적으로 다시 설정)
-            tooltip.style.lineHeight = '1.6';
-            tooltip.style.opacity = '0';
-            tooltip.style.visibility = 'hidden'; // 초기에는 완전히 숨김
-            tooltip.style.transform = 'translate3d(0, 0, 0) scale(0.95)'; // 하드웨어 가속 활성화 및 초기 약간 작게 시작
-            tooltip.style.left = '-9999px'; // 화면 바깥으로 초기 위치 이동
-            tooltip.style.top = '-9999px'; // 화면 바깥으로 초기 위치 이동
-            tooltip.style.whiteSpace = 'nowrap'; // 줄바꿈 방지 추가
+            tooltip.style.display = 'none';
             container.appendChild(tooltip);
             tooltipRef.current = tooltip;
 
             // 로그 스케일 토글 버튼 추가
             const scaleButton = document.createElement('div');
             scaleButton.style.position = 'absolute';
-            scaleButton.style.top = '5px';
-            scaleButton.style.right = '5px';
-            scaleButton.style.width = '25px';
-            scaleButton.style.height = '25px';
-            scaleButton.style.display = 'flex';
+            scaleButton.style.top = '6px';
+            scaleButton.style.right = '6px';
+            scaleButton.style.width = '26px';
+            scaleButton.style.height = '26px';
+            scaleButton.style.display = hideScaleButton ? 'none' : 'flex';
             scaleButton.style.alignItems = 'center';
             scaleButton.style.justifyContent = 'center';
-            scaleButton.style.color = '#fff'; // 항상 흰색 텍스트
-            scaleButton.style.border = '1px solid #ffffff'; // 흰색 테두리
-            scaleButton.style.borderRadius = '4px';
+            scaleButton.style.boxSizing = 'border-box';
+            scaleButton.style.border = `1px solid ${POP_LINE}`;
+            scaleButton.style.borderRadius = '6px';
             scaleButton.style.cursor = 'pointer';
             scaleButton.style.zIndex = '100';
-            scaleButton.style.fontSize = '14px';
-            scaleButton.style.fontFamily = "'Inter', 'Pretendard', sans-serif";
-            scaleButton.style.fontWeight = 'bold';
-            scaleButton.style.transition = 'background-color 0.2s ease-in-out, transform 0.1s ease';
+            scaleButton.style.fontSize = '12px';
+            scaleButton.style.fontFamily = CHART_FONT;
+            scaleButton.style.fontWeight = '600';
+            scaleButton.style.transition = 'background-color 120ms ease, border-color 120ms ease, color 120ms ease';
+            scaleButton.dataset.tip = '로그 스케일';
+            scaleButton.setAttribute('aria-label', '로그 스케일');
             scaleButton.textContent = 'L';
 
             // CSS 스타일을 head에 추가
             const styleElement = document.createElement('style');
             styleElement.textContent = `
         .log-scale-inactive {
-          background-color: transparent !important;
+          background-color: rgba(255, 255, 255, 0.04) !important;
+          color: #c6c6cd !important;
         }
         .log-scale-active {
-          background-color: rgba(255, 215, 0, 0.7) !important;
+          border-color: rgba(233, 184, 78, 0.3) !important;
+          background-color: rgba(233, 184, 78, 0.1) !important;
+          color: #f8d987 !important;
         }
         .log-scale-hover {
-          background-color: rgba(255, 215, 0, 0.4) !important;
+          background-color: rgba(255, 255, 255, 0.08) !important;
+          color: #f4f4f5 !important;
         }
         /* 스케일 전환 애니메이션 스타일 추가 (제거됨) */
         /*
@@ -1364,10 +1290,14 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                 }
 
                 // 약간의 지연 후에 차트 제거 (비동기 작업이 완료될 시간을 주기 위함)
+                // 그 사이 표시 옵션이 바뀌어 새 차트가 만들어졌으면 건드리지 않음 (새 차트는 생성 시 이전 차트를 이미 정리함)
                 setTimeout(() => {
+                    if (chartRef.current && chartRef.current !== chart) {
+                        return;
+                    }
+
                     try {
                         cleanUp();
-                        hasTooltipAppeared.current = false; // 차트 정리 시 툴팁 등장 플래그 초기화
                     } catch (error) {
                         console.error("차트 제거 중 오류 발생:", error);
                     }
@@ -1408,7 +1338,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                 if (showDrawdown && drawdownPaneRef.current) {
                     try {
                         chartRef.current.priceScale('left', 1).applyOptions({
-                            mode: isLogScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+                            mode: PriceScaleMode.Normal, // 드로우다운(%)은 로그 스케일이 의미 없어 항상 일반
                         });
                     } catch (error) {
                         console.error('드로우다운 페인 스케일 모드 업데이트 중 오류:', error);
@@ -1421,7 +1351,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                 console.error('로그 스케일 상태 변경 시 차트 업데이트 오류:', error);
             }
         }
-    }, [isLogScale, showDrawdown]);
+    }, [isLogScale, showDrawdown, showMaxBalance]); // 표시 옵션이 바뀌어 차트가 다시 만들어지면 스케일도 다시 적용
 
     // 컴포넌트 마운트/언마운트 시 window resize 이벤트 감지 추가
     useEffect(() => {
@@ -1588,7 +1518,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({showMaxBalance = false, showDr
                     justifyContent: 'center'
                 }}
             >
-                <NoDataMessage message="거래 내역이 존재하지 않습니다."/>
+                <NoTradesMessage/>
             </div>
         );
     }

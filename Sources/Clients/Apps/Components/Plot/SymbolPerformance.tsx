@@ -1,9 +1,13 @@
+import {symbolHtml} from '@/Components/Common/SymbolName';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ColorType, createChart, CrosshairMode, LineSeries, LineStyle, PriceScaleMode} from 'lightweight-charts';
-import {useTradeFilter} from '@/Components/TradeFilter';
-import {Box, FormControl, InputLabel, MenuItem, Select} from '@mui/material';
+import {attachPriceAxisShrink, axisLabelTop} from '@/Components/Common/ChartAxis';
+import {useTradeData} from '@/Components/TradeFilter';
 import {parseHoldingTime} from '@/Components/TradeFilter/ParseHoldingTime';
 import {formatDuration} from '@/Components/Performance/Utils';
+import {placeChartTip} from '@/Components/Common/Tooltip';
+import {Acc, accAdd, emptyAcc, metricAxisFormat, metricFormat, METRICS} from './PlotMetrics';
+import {axisMinWidth, toDeals} from './PlotParts';
 
 // 시간 상수 정의 (초 단위)
 const Minute = 60;
@@ -12,7 +16,47 @@ const Day = 24 * Hour;
 const Week = 7 * Day;
 const Month = 30 * Day; // 대략적인 한 달
 const TOTAL_SYMBOL = '전체';
-const TOTAL_LINE_COLOR = 'rgb(236, 239, 243)';
+const TOTAL_LINE_COLOR = '#e9b84e';   // 전체 = 금색 (자산 곡선과 같은 강조색)
+
+/**
+ * 심볼 선 색 (모두 실선, 색으로만 구분)
+ * - 5개까지: 어두운 바탕에서 밝기 · 채도 · 색약 구분 검사를 통과한 고정 순서 5색
+ * - 6개부터: 무지개처럼 색상환을 고르게 나누되 노랑(전체 금색) · 초록 · 빨강(손익 색) 구간은 건너뜀
+ *   이웃한 심볼이 비슷한 색이 되지 않게 순서를 섞고, 색상환에서 이웃한 색은 밝기를 번갈아 줌
+ * - 색은 설정의 심볼 순서 · 개수로만 정해짐 (필터로 심볼이 빠져도 다른 심볼 색이 바뀌지 않음)
+ */
+export const SYMBOL_PALETTE = ['#338ced', '#e76624', '#1d9fbb', '#e24d8b', '#9887ef'];
+// 쓸 수 있는 색상 구간 (HSL 색상각): 주황 · 연두 · 청록 ~ 분홍 (금색 40° 안팎 · 손익 초록 155° 안팎 · 빨강은 뺌)
+const HUE_ARCS: [number, number][] = [[12, 30], [78, 108], [180, 335]];
+export const symbolColor = (i: number, count: number) => {
+    if (count <= SYMBOL_PALETTE.length) {
+        return SYMBOL_PALETTE[i];
+    }
+    const total = HUE_ARCS.reduce((a, [lo, hi]) => a + hi - lo, 0);
+    // 이웃 심볼끼리 떨어진 색이 되도록 count 와 서로소인 간격으로 건너뜀
+    let step = Math.max(1, Math.round(count / 2.6));
+    const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+    while (gcd(step, count) !== 1) {
+        step++;
+    }
+    const k = (i * step) % count;           // 색상환 위 자리
+    let pos = (k + 0.5) / count * total;
+    // 색상환에서 이웃한 색끼리는 밝기를 번갈아 (색상 간격이 좁아도 구분되게)
+    const light = k % 2 ? 72 : 58;
+    for (const [lo, hi] of HUE_ARCS) {
+        if (pos <= hi - lo) {
+            return `hsl(${Math.round(lo + pos)}, 75%, ${light}%)`;
+        }
+        pos -= hi - lo;
+    }
+    return SYMBOL_PALETTE[0];
+};
+const CHART_FONT = "Geist, Pretendard, 'Noto Sans KR', system-ui, sans-serif";
+const C_TEXT = '#9d9da7';
+const C_LINE = 'rgba(255, 255, 255, 0.07)';
+const C_T1 = '#f4f4f5';
+const C_UP = '#2fcb8c';
+const C_DN = '#f5506a';
 type ChartDataPoint = { time: number; value: number };
 type SymbolChartData = { symbol: string; data: ChartDataPoint[] };
 
@@ -83,17 +127,26 @@ const timeframeUnitToKorean = (timeframe: string): string => {
 };
 
 // 메트릭별 포맷 함수 매핑
+// 축 눈금 금액: 짧게 ($240M · $12.5K · −$950)
+const axisMoney = (v: number) => {
+    const a = Math.abs(v);
+    const sg = v < 0 ? '−' : '';
+    for (const [u, k] of [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']] as [number, string][]) {
+        if (a >= u) {
+            const x = a / u;
+            return `${sg}$${x.toFixed(x < 10 ? 2 : x < 100 ? 1 : 0)}${k}`;
+        }
+    }
+    return `${sg}$${a.toLocaleString('en-US', {maximumFractionDigits: a < 10 ? 2 : 0})}`;
+};
+
 const getFormatFunction = (metric: string, timeframeStr?: string) => {
+    if (ACC_METRICS.has(metric)) {
+        return metricAxisFormat(metric);
+    }
     switch (metric) {
-        case '누적 순손익':
-            return (price: number) => {
-                const absPrice = Math.abs(price);
-                const sign = price >= 0 ? '$' : '-$';
-                return `${sign}${Number(absPrice.toFixed(2)).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                })}`;
-            };
+        case '순손익 합계':
+            return axisMoney;
         case '진입 횟수':
             return (price: number) => {
                 if (price < 0) return '';
@@ -112,15 +165,8 @@ const getFormatFunction = (metric: string, timeframeStr?: string) => {
 
                 return `${Math.round(price).toLocaleString()}회`;
             };
-        case '펀딩비':
-            return (price: number) => {
-                const absPrice = Math.abs(price);
-                const sign = price >= 0 ? '$' : '-$';
-                return `${sign}${Number(absPrice.toFixed(2)).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                })}`;
-            };
+        case '펀딩비 합계':
+            return axisMoney;
         case '승률':
             return (price: number) => {
                 if (price < 0 || price > 100) return '';
@@ -141,14 +187,7 @@ const getFormatFunction = (metric: string, timeframeStr?: string) => {
                 });
             };
         case '기대값':
-            return (price: number) => {
-                const absPrice = Math.abs(price);
-                const sign = price >= 0 ? '$' : '-$';
-                return `${sign}${Number(absPrice.toFixed(2)).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                })}`;
-            };
+            return axisMoney;
         case '보유 시간 합계':
             return (seconds: number) => {
                 if (seconds < 0) return '';
@@ -170,8 +209,11 @@ const getFormatFunction = (metric: string, timeframeStr?: string) => {
 
 // 메인 툴팁 전용 포맷 함수 (개별 함수 없이 인라인)
 const getTooltipFormatFunction = (metric: string, timeframeStr?: string) => {
+    if (ACC_METRICS.has(metric)) {
+        return metricFormat(metric);
+    }
     switch (metric) {
-        case '누적 순손익':
+        case '순손익 합계':
             return (price: number) => {
                 const absPrice = Math.abs(price);
                 const sign = price >= 0 ? '$' : '-$';
@@ -192,7 +234,7 @@ const getTooltipFormatFunction = (metric: string, timeframeStr?: string) => {
             return (price: number) => {
                 return `${Math.round(price).toLocaleString()}회`;
             };
-        case '펀딩비':
+        case '펀딩비 합계':
             return (price: number) => {
                 const absPrice = Math.abs(price);
                 const sign = price >= 0 ? '$' : '-$';
@@ -243,14 +285,23 @@ const getTooltipFormatFunction = (metric: string, timeframeStr?: string) => {
 
 export interface SymbolPerformanceProps {
     config: any;
+    metric: string;     // 성과 지표 (카드 머리에서 고름)
 }
 
-const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
+// 고를 수 있는 성과 지표
+// 성과 지표 화면 순서 (비용 → 손익 → 승률 · 손익비 → 거래 → 시장 참여)
+// (롤링 성과와 같은 지표 정의 · 이름. 진입 횟수 · 보유 시간 합계는 누적에서만 의미가 있어 여기만)
+export const SYMBOL_METRICS = ['펀딩 횟수', '펀딩비 합계', '수수료 합계', '순손익 합계', '평균 순손익', '평균 개별 순손익률',
+    '평균 전체 순손익률', '승률', '손익비', '수익 팩터', '진입 횟수', '강제 청산 횟수', '보유 시간 합계', '평균 보유 시간'];
+
+// 공용 지표 정의(PlotMetrics)로 계산하는 지표 (거래 번호 단위 합계에서 바로 나옴)
+const ACC_METRICS = new Set(['수수료 합계', '평균 순손익', '평균 개별 순손익률', '평균 전체 순손익률', '수익 팩터', '평균 보유 시간']);
+
+const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) => {
     const chartContainerRef = useRef<HTMLDivElement>(null);
     const chartRef = useRef<any>(null);
-    const {filteredTrades, loading} = useTradeFilter();
-    const [selectedMetric, setSelectedMetric] = useState<string>('누적 순손익');
-    const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+    const {filteredTrades, loading} = useTradeData();
+    const selectedMetric = metric;
 
     // config에서 심볼 순서 추출 - useMemo로 메모이제이션
     const configSymbols: string[] = useMemo(() =>
@@ -290,6 +341,10 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
             filteredTrades ? filteredTrades.filter((trade: any) => trade["거래 번호"] !== 0) : [],
         [filteredTrades]
     );
+
+    // 거래 번호 단위 (공용 지표 정의용, 청산 시각 순)
+    // 이 차트의 다른 지표와 같은 시각 기준(new Date(문자열))으로 찍음
+    const deals = useMemo(() => toDeals(actualTrades), [actualTrades]);
 
     // 거래별 전처리된 데이터 - 한 번만 계산해서 모든 메트릭에서 재사용
     const preprocessedData = useMemo(() => {
@@ -379,14 +434,6 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
     }, [timeframePeriod]);
 
     // 드롭다운 핸들러
-    const handleMetricChange = (event: any) => {
-        setSelectedMetric(event.target.value);
-    };
-
-    const toggleDropdown = useCallback(() => {
-        setIsDropdownOpen(prev => !prev);
-    }, []);
-
     const interpolateData = (data: ChartDataPoint[], allTimes: number[]) => {
         if (data.length === 0) return allTimes.map(time => ({time, value: 0}));
 
@@ -410,6 +457,21 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
 
     const addTotalSeries = (metric: string, allTimes: number[], symbolDataArray: SymbolChartData[]) => {
         const totalData = (() => {
+            // 비율 · 평균 지표는 심볼 값을 더하지 않고 전체 거래로 다시 계산
+            if (ACC_METRICS.has(metric)) {
+                const def = METRICS[metric];
+                const acc = emptyAcc();
+                const data: { time: number; value: number }[] = [];
+                for (const d of deals) {
+                    accAdd(acc, d);
+                    const v = def.value(acc);
+                    if (v !== null && isFinite(v)) {
+                        data.push({time: new Date(d.exitStr).getTime() / 1000, value: v});
+                    }
+                }
+                return data;
+            }
+
             if (metric === '승률') {
                 const data = getInitialTotalData(allTimes);
                 let wins = 0;
@@ -511,7 +573,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                         const exitTime = new Date(trade["청산 시각"] as string).getTime() / 1000;
                         const newRange = {start: entryTime, end: exitTime};
                         const overlappingRanges: number[] = [];
-                        let mergedRange = {...newRange};
+                        const mergedRange = {...newRange};
 
                         for (let i = 0; i < timeRanges.length; i++) {
                             const existing = timeRanges[i];
@@ -569,7 +631,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
 
         let result;
         switch (metric) {
-            case '누적 순손익':
+            case '순손익 합계':
                 result = generateCumPnlData();
                 break;
             case '진입 횟수':
@@ -581,7 +643,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
             case '펀딩 횟수':
                 result = generateFundingCountData();
                 break;
-            case '펀딩비':
+            case '펀딩비 합계':
                 result = generateFundingFeeData();
                 break;
             case '승률':
@@ -597,12 +659,36 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                 result = generateHoldingTimeTotalData();
                 break;
             default:
-                result = generateCumPnlData();
+                result = ACC_METRICS.has(metric) ? generateAccData(metric) : generateCumPnlData();
                 break;
         }
 
         return addTotalSeries(metric, result.allTimes, result.symbolDataArray);
     }, [preprocessedData, timeframePeriod, configSymbols]);
+
+    // 공용 지표 정의로 계산 (거래 번호 단위, 청산 시각마다 그 심볼의 처음부터 지금까지)
+    const generateAccData = (metric: string) => {
+        const def = METRICS[metric];
+        const allExitTimes = getTimesWithZeroPoint(preprocessedData.allExitTimes);
+        const symbolDataArray = configSymbols.map((symbol: string) => ({
+            symbol,
+            data: [] as { time: number; value: number }[]
+        }));
+        const accs = new Map<string, Acc>(configSymbols.map((s: string) => [s, emptyAcc()]));
+        for (const d of deals) {
+            const acc = accs.get(d.symbol);
+            const row = symbolDataArray.find(x => x.symbol === d.symbol);
+            if (!acc || !row) {
+                continue;
+            }
+            accAdd(acc, d);
+            const v = def.value(acc);
+            if (v !== null && isFinite(v)) {
+                row.data.push({time: new Date(d.exitStr).getTime() / 1000, value: v});
+            }
+        }
+        return {allTimes: allExitTimes, symbolDataArray};
+    };
 
     // 누적 순손익 데이터 생성 - 최적화된 버전
     const generateCumPnlData = () => {
@@ -991,8 +1077,8 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                     const newRange = {start: entryTime, end: exitTime};
 
                     // 기존 범위들과 겹치는지 확인하고 병합
-                    let overlappingRanges: number[] = [];
-                    let mergedRange = {...newRange};
+                    const overlappingRanges: number[] = [];
+                    const mergedRange = {...newRange};
 
                     for (let i = 0; i < timeRanges.length; i++) {
                         const existing = timeRanges[i];
@@ -1314,7 +1400,6 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
     const colorsRef = useRef<string[]>([]); // 색상 목록 ref 추가
     const yearGridContainerRef = useRef<HTMLDivElement | null>(null); // 년도 그리드 컨테이너 ref 추가
     const isComponentMounted = useRef(true);
-    const hasTooltipAppeared = useRef(false);
 
     // 심볼 아이콘 URL 캐시
     const [logoMap, setLogoMap] = useState<Map<string, string>>(new Map());
@@ -1332,7 +1417,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
         if (tooltipRef.current && lastCrosshairParamRef.current) {
             try {
                 handleCrosshairMove(lastCrosshairParamRef.current);
-            } catch (e) {
+            } catch {
                 // 무시
             }
         }
@@ -1360,7 +1445,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
 
                     // 폴백: 로컬 아이콘 파일 경로를 기본으로 설정
                     map.set(sym, `/Logos/${sym.replace(/[^a-zA-Z0-9]/g, '_')}.png`);
-                } catch (e) {
+                } catch {
                     // 실패 시 USDT 폴백 사용
                     map.set(sym, '/Logos/USDT.png');
                 }
@@ -1376,16 +1461,6 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
         };
     }, [configSymbols]);
 
-    // Rainbow 색상 생성 함수
-    const generateRainbowColors = (count: number): string[] => {
-        const colors: string[] = [];
-        for (let i = 0; i < count; i++) {
-            const hue = (i * 360) / count;
-            colors.push(`hsl(${hue}, 70%, 60%)`);
-        }
-        return colors;
-    };
-
     // 툴팁 숨김 함수 추가
     const hideTooltips = useCallback(() => {
         if (!timeAxisLabelRef.current || !priceAxisLabelRef.current || !tooltipRef.current) return;
@@ -1396,15 +1471,8 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
 
         timeAxisLabel.style.display = 'none';
         priceAxisLabel.style.display = 'none';
-        tooltip.style.opacity = '0';
-        tooltip.style.transform = 'translate3d(0, 0, 0) scale(0.95)';
-
-        // 애니메이션 완료 후 visibility 숨김
-        setTimeout(() => {
-            if (tooltipRef.current) {
-                tooltipRef.current.style.visibility = 'hidden';
-            }
-        }, 200); // 페이드 아웃 애니메이션 시간과 일치시킴
+        // 차트 값 툴팁은 바로 숨김 (모든 차트 같은 규칙)
+        tooltip.style.display = 'none';
     }, []);
 
     // 년도 세로 그리드를 그리는 함수
@@ -1430,7 +1498,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                 if (data && Array.isArray(data)) {
                     allDataPoints.push(...data);
                 }
-            } catch (error) {
+            } catch {
                 // 데이터 가져오기 실패 시 무시
             }
         });
@@ -1491,7 +1559,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
             line.style.top = '0';
             line.style.width = '1px';
             line.style.height = `calc(100% - ${timeScaleHeight}px)`; // x축 높이만큼 빼기
-            line.style.backgroundColor = 'rgba(255, 215, 0, 0.15)';
+            line.style.backgroundColor = 'rgba(255, 255, 255, 0.05)';
             line.style.pointerEvents = 'none';
             gridContainer.appendChild(line);
         }
@@ -1540,8 +1608,10 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
             const timeScaleHeight = chartRef.current?.timeScale().height();
 
             if (container && timeScaleHeight !== undefined) {
-                const yOffset = 1;
-                timeAxisLabel.style.top = `${container.clientHeight - timeScaleHeight + yOffset}px`;
+                // 시간 축 칸 가운데, 아래가 차트 밖으로 잘리지 않게 (모든 차트 같은 자리)
+                const h = timeAxisLabel.offsetHeight;
+                const H = container.clientHeight;
+                timeAxisLabel.style.top = `${Math.round(Math.min(H - h, H - timeScaleHeight + Math.max(0, (timeScaleHeight - h) / 2)))}px`;
             } else {
                 timeAxisLabel.style.bottom = '8px';
             }
@@ -1562,7 +1632,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                 labelX = Math.max(labelX, leftPriceScaleWidth);
             }
 
-            timeAxisLabel.style.left = `${labelX}px`;
+            timeAxisLabel.style.left = `${Math.round(labelX)}px`;   // 정수 픽셀 (반 픽셀이면 글자가 흐려짐)
         }
 
         if (priceAxisLabel && param.point) {
@@ -1575,33 +1645,26 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
 
             if (price !== null && price !== undefined) {
                 // 먼저 innerHTML 업데이트 (offsetWidth를 읽기 전에)
-                if (selectedMetric === '누적 순손익') {
-                    const absPrice = Math.abs(price);
-                    const sign = price >= 0 ? '$' : '-$';
-                    priceAxisLabel.innerHTML = `${sign}${Number(absPrice.toFixed(2)).toLocaleString('en-US', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2
-                    })}`;
-                } else {
-                    priceAxisLabel.innerHTML = getFormatFunction(selectedMetric, timeframeStr)(price);
-                }
-                priceAxisLabel.style.color = '#ffffff';
+                // 축 눈금과 같은 줄임 형식 (정확한 값은 툴팁에)
+                priceAxisLabel.innerHTML = getFormatFunction(selectedMetric, timeframeStr)(price);
+                priceAxisLabel.style.color = C_T1;
 
                 // y축 툴팁 숨김 조건
                 if (
-                    ((selectedMetric === '진입 횟수' || selectedMetric === '강제 청산 횟수' || selectedMetric === '펀딩 횟수' || selectedMetric === '승률' || selectedMetric === '손익비' || selectedMetric === '보유 시간 합계') && price < 0) ||
+                    ((selectedMetric === '진입 횟수' || selectedMetric === '강제 청산 횟수' || selectedMetric === '펀딩 횟수' || selectedMetric === '승률' || selectedMetric === '손익비' || selectedMetric === '보유 시간 합계'
+                        || (ACC_METRICS.has(selectedMetric) && !METRICS[selectedMetric].signed)) && price < 0) ||
                     (selectedMetric === '승률' && price > 100)
                 ) {
                     priceAxisLabel.style.display = 'none';
                 } else {
                     priceAxisLabel.style.display = 'block';
-                    priceAxisLabel.style.top = `${param.point.y - priceAxisLabel.offsetHeight / 2}px`;
+                    priceAxisLabel.style.top = `${axisLabelTop(param.point.y, priceAxisLabel.offsetHeight, 0, (chartRef.current?.panes()[0]?.getHeight() ?? Infinity))}px`;
                     priceAxisLabel.style.right = 'auto';
 
                     const priceScaleWidth = chartRef.current?.priceScale('left').width();
                     if (priceScaleWidth !== undefined) {
                         // innerHTML을 업데이트한 후 offsetWidth를 읽어서 위치 계산
-                        priceAxisLabel.style.left = `${priceScaleWidth - priceAxisLabel.offsetWidth - 2}px`;
+                        priceAxisLabel.style.left = `${Math.round(Math.max(0, priceScaleWidth - priceAxisLabel.offsetWidth - 2))}px`;
                     } else {
                         priceAxisLabel.style.left = '3px';
                     }
@@ -1728,7 +1791,10 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                             }
                         }
 
-                        if (selectedMetric === '진입 횟수' || selectedMetric === '강제 청산 횟수' || selectedMetric === '펀딩 횟수' || selectedMetric === '승률' || selectedMetric === '손익비' || selectedMetric === '보유 시간 합계') {
+                        // 기존 지표와 같은 규칙: 횟수 · 누적(수수료 · 보유 시간 합계)은 바뀌면 강조, 비율 · 평균(승률 · 손익비 · 수익 팩터 · 평균 보유 시간)은 오르면 초록 · 내리면 빨강
+                        //   부호에 뜻이 있는 값(순손익 · 평균 순손익 · 평균 순손익률 · 펀딩비)은 아래 기본 규칙(+ 초록 · − 빨강)
+                        if (selectedMetric === '진입 횟수' || selectedMetric === '강제 청산 횟수' || selectedMetric === '펀딩 횟수' || selectedMetric === '승률' || selectedMetric === '손익비' || selectedMetric === '보유 시간 합계'
+                            || selectedMetric === '수수료 합계' || selectedMetric === '수익 팩터' || selectedMetric === '평균 보유 시간') {
                             // 진입 횟수, 승률, 강제 청산 횟수, 펀딩 횟수, 손익비일 때 이전 값과 비교
                             let previousValue = 0;
                             let currentValue = value;
@@ -1816,8 +1882,8 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                                 }
                             }
 
-                            // 승률과 손익비는 증가/감소에 따라 색상 결정
-                            if (selectedMetric === '승률' || selectedMetric === '손익비') {
+                            // 승률과 손익비는 증가/감소에 따라 색상 결정 (수익 팩터 · 평균 보유 시간도 같은 규칙)
+                            if (selectedMetric === '승률' || selectedMetric === '손익비' || selectedMetric === '수익 팩터' || selectedMetric === '평균 보유 시간') {
                                 // 무한대 처리를 포함한 비교
                                 let isIncreased = false;
                                 let isDecreased = false;
@@ -1839,36 +1905,38 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                                 }
 
                                 if (isIncreased) {
-                                    valueColor = '#4caf50'; // 녹색 (증가)
+                                    valueColor = C_UP; // 녹색 (증가)
                                 } else if (isDecreased) {
-                                    valueColor = '#f23645'; // 빨간색 (감소)
+                                    valueColor = C_DN; // 빨간색 (감소)
                                 } else {
-                                    valueColor = '#ffffff'; // 흰색 (변화 없음)
+                                    valueColor = C_T1; // 흰색 (변화 없음)
                                 }
                             } else {
-                                // 진입 횟수, 강제 청산 횟수, 펀딩 횟수, 보유 시간 합계는 변화만 감지
+                                // 진입 횟수, 강제 청산 횟수, 펀딩 횟수, 보유 시간 합계, 수수료 합계는 변화만 감지
                                 const hasChanged = currentValue !== previousValue;
-                                valueColor = hasChanged ? '#4caf50' : '#ffffff';
+                                valueColor = hasChanged ? C_UP : C_T1;
                             }
                         } else {
                             // 다른 메트릭은 기존 색상 사용
-                            valueColor = value > 0 ? '#4caf50' : value == 0 ? '#ffffff' : '#f23645';
+                            valueColor = value > 0 ? C_UP : value == 0 ? C_T1 : C_DN;
                         }
 
                         const logoUrl = symbol === TOTAL_SYMBOL ? '' : (logoMapRef.current && logoMapRef.current.get && logoMapRef.current.get(symbol)) || `/Logos/${symbol.replace(/[^a-zA-Z0-9]/g, '_')}.png`;
+                        // 선 색 표시 + 로고. 이름 글자는 글자색 (색은 선 표시가 맡음)
+                        const lineMark = `<span style="width:12px;height:2px;border-radius:1px;background:${symbol === TOTAL_SYMBOL ? TOTAL_LINE_COLOR : color};margin-right:6px;display:inline-block;flex:0 0 auto;"></span>`;
                         const symbolMarkerHtml = symbol === TOTAL_SYMBOL
-                            ? `<span style="width:16px;height:2px;margin-right:6px;background:${TOTAL_LINE_COLOR};display:inline-block;flex:0 0 auto;"></span>`
-                            : `<img src="${logoUrl}" style="width:16px;height:16px;border-radius:50%;margin-right:6px;object-fit:cover;flex:0 0 auto;" alt=""/>`;
+                            ? `${lineMark}<span style="width:16px;margin-right:6px;flex:0 0 auto;"></span>`
+                            : `${lineMark}<img src="${logoUrl}" style="width:16px;height:16px;border-radius:50%;margin-right:6px;object-fit:cover;flex:0 0 auto;" alt=""/>`;
 
                         return `
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; gap: 6px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; gap: 6px;">
               <div style="display:flex; align-items:center; min-width:100px; max-width:200px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;">
                 ${symbolMarkerHtml}
-                <span style="color: ${color}; font-size: 13px; overflow:hidden; text-overflow:ellipsis;">${symbol}</span>
+                <span style="color: ${symbol === TOTAL_SYMBOL ? C_T1 : '#c6c6cd'}; font-size: 12.5px; overflow:hidden; text-overflow:ellipsis;">${symbol === TOTAL_SYMBOL ? symbol : symbolHtml(symbol)}</span>
               </div>
               
               <div style="text-align: right; min-width:76px; padding-left:8px; flex:0 0 auto;">
-                <strong style="color: ${valueColor}; font-weight: 600; font-size: 14px;">${getTooltipFormatFunction(selectedMetric, timeframeStr)(displayValue)}</strong>
+                <strong style="color: ${valueColor}; font-weight: 500; font-size: 12.5px;">${getTooltipFormatFunction(selectedMetric, timeframeStr)(displayValue)}</strong>
               </div>
             </div> 
           `;
@@ -1880,84 +1948,32 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                 for (let i = 0; i < columnCount; i++) {
                     columnElements.push(`<div style="flex: 1;">${columnHtmls[i]}</div>`);
                     if (i < columnCount - 1) {
-                        columnElements.push(`<div style="border-right: 1px solid rgba(255, 215, 0, 0.3); margin: 4px 15px 8px;"></div>`);
+                        columnElements.push(`<div style="border-right: 1px solid ${C_LINE}; margin: 8px 14px 0;"></div>`);
                     }
                 }
 
-                tooltip.innerHTML = `
-          <div style="display: flex; align-items: stretch; margin: 0;">
-            ${columnElements.join('')}
-          </div>
-        `;
+                // 머리: 지표 이름 + 시각 (자산 곡선 툴팁과 같은 구성)
+                const tipDate = new Date(Number(param.time) * 1000);
+                const tp = (n: number) => String(n).padStart(2, '0');
+                const tipTime = `${tipDate.getFullYear()}-${tp(tipDate.getMonth() + 1)}-${tp(tipDate.getDate())} ${tp(tipDate.getHours())}:${tp(tipDate.getMinutes())}:${tp(tipDate.getSeconds())} (${'일월화수목금토'[tipDate.getDay()]})`;   // 축 표시와 같은 형식
+                tooltip.innerHTML = `<div class="bb-ctip-h"><b>${selectedMetric}</b><span>${tipTime}</span></div>`
+                    + `<div class="bb-ctip-b" style="display: flex; align-items: stretch;">${columnElements.join('')}</div>`;
 
-                // 가장 가까운 데이터 포인트의 위치를 기준으로 툴팁 위치 조정
-                const pointX = param.point.x;
-                const pointY = param.point.y;
-
-                requestAnimationFrame(() => {
-                    if (!isComponentMounted.current || !tooltipRef.current) return;
-
-                    // y축(왼쪽 price scale) width 구하기
-                    const leftPriceScaleWidth = chartRef.current?.priceScale('left').width() || 0;
-                    const container = chartContainerRef.current;
-
-                    // 위치 업데이트 (차트 내부 기준)
-                    let finalX = leftPriceScaleWidth + pointX + 25; // y축 오른쪽에서 시작
-                    let finalY = pointY + 25;
-
-                    if (container) {
-                        const containerRect = container.getBoundingClientRect();
-                        const tooltipWidth = tooltip.offsetWidth;
-                        const tooltipHeight = tooltip.offsetHeight;
-                        const chartWidth = containerRect.width;
-
-                        // 오른쪽 경계 체크 (툴팁이 차트 내부에서만 왼쪽 전환)
-                        const rightEdge = finalX + tooltipWidth;
-                        if (rightEdge > chartWidth) {
-                            finalX = leftPriceScaleWidth + pointX - tooltipWidth - 25;
-                        }
-
-                        // 왼쪽 경계 체크 (툴팁이 y축보다 왼쪽으로 안가게)
-                        if (finalX < leftPriceScaleWidth) {
-                            finalX = leftPriceScaleWidth;
-                        }
-
-                        // 아래쪽 경계 체크
-                        const bottomEdge = finalY + tooltipHeight;
-                        const timeScaleHeight = chartRef.current?.timeScale().height() ?? 0;
-                        const chartBottomBoundary = containerRect.height - timeScaleHeight;
-                        if (bottomEdge > chartBottomBoundary) {
-                            finalY = pointY - tooltipHeight - 25;
-                        }
-                    }
-
-                    tooltip.style.left = `${finalX}px`;
-                    tooltip.style.top = `${finalY}px`;
-
-                    // 트랜지션 동적 설정 (위치 설정 후)
-                    if (!hasTooltipAppeared.current) {
-                        // 첫 등장: top/left 애니메이션 없음
-                        tooltip.style.transition = 'opacity 0.2s ease-in-out, transform 0.2s cubic-bezier(0.23, 1, 0.32, 1)';
-                        hasTooltipAppeared.current = true; // 첫 등장 플래그 설정 (스타일 적용 직후)
-                    } else {
-                        // 이후 등장: top/left 애니메이션 포함
-                        tooltip.style.transition = 'opacity 0.2s ease-in-out, top 0.25s cubic-bezier(0.23, 1, 0.32, 1), left 0.25s cubic-bezier(0.23, 1, 0.32, 1), transform 0.2s cubic-bezier(0.23, 1, 0.32, 1)';
-                    }
-
-                    // 툴팁 표시 및 애니메이션 효과 적용
-                    tooltip.style.visibility = 'visible'; // visibility를 먼저 변경
-                    tooltip.style.opacity = '1';
-                    tooltip.style.transform = 'translate3d(0, 0, 0) scale(1)';
-                });
+                // 자리: 모든 차트 같은 규칙 (커서 오른쪽 아래 16px, 넘치면 왼쪽 · 위로), 바로 뜸 · 움직임 없음
+                const leftPriceScaleWidth = chartRef.current?.priceScale('left').width() || 0;
+                const timeScaleHeight = chartRef.current?.timeScale().height() ?? 0;
+                const container = chartContainerRef.current;
+                tooltip.style.display = 'block';
+                if (container) {
+                    placeChartTip(tooltip, leftPriceScaleWidth + param.point.x, param.point.y, {
+                        l: leftPriceScaleWidth,
+                        t: 0,
+                        r: container.clientWidth,
+                        b: container.clientHeight - timeScaleHeight,
+                    });
+                }
             } else {
-                tooltip.style.opacity = '0';
-                tooltip.style.transform = 'translate3d(0, 0, 0) scale(0.95)';
-                hasTooltipAppeared.current = false;
-                setTimeout(() => {
-                    if (tooltipRef.current) {
-                        tooltipRef.current.style.visibility = 'hidden';
-                    }
-                }, 200);
+                tooltip.style.display = 'none';
             }
         }
     }, [hideTooltips, selectedMetric, timeframeStr]);
@@ -1992,9 +2008,6 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
             chartRef.current = null;
         }
 
-        // 툴팁 상태 리셋
-        hasTooltipAppeared.current = false;
-
 
         const width = chartContainerRef.current.clientWidth || 400;
         const height = chartContainerRef.current.clientHeight || 300;
@@ -2002,7 +2015,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
         // 진입 횟수일 때는 다른 priceScale 옵션 적용
         const formatFunction = getFormatFunction(selectedMetric);
         const priceScaleOptions = {
-            borderColor: '#ffffff',
+            borderColor: C_LINE,
             scaleMargins: {
                 top: 0.1,
                 bottom: 0.1,
@@ -2022,20 +2035,21 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
             height,
             layout: {
                 background: {type: ColorType.Solid, color: 'transparent'},
-                textColor: '#ffffff',
-                fontSize: 14,
-                fontFamily: "'Inter', 'Pretendard', sans-serif",
+                textColor: C_TEXT,
+                fontSize: 12,
+                attributionLogo: false,
+                fontFamily: CHART_FONT,
             },
             grid: {
                 vertLines: {visible: false},
-                horzLines: {visible: false},
+                horzLines: {color: 'rgba(255, 255, 255, 0.04)'},
             },
             leftPriceScale: priceScaleOptions,
             rightPriceScale: {
                 visible: false,
             },
             timeScale: {
-                borderColor: '#ffffff',
+                borderColor: C_LINE,
                 timeVisible: true,
                 secondsVisible: true,
                 borderVisible: true,
@@ -2047,14 +2061,14 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
             crosshair: {
                 mode: CrosshairMode.Normal,
                 vertLine: {
-                    color: 'rgba(255, 215, 0, 0.5)',
+                    color: 'rgba(255, 255, 255, 0.28)',
                     width: 1,
                     style: LineStyle.Dashed,
                     labelVisible: false,
                     visible: true
                 },
                 horzLine: {
-                    color: 'rgba(255, 215, 0, 0.5)',
+                    color: 'rgba(255, 255, 255, 0.28)',
                     width: 1,
                     style: LineStyle.Dashed,
                     labelVisible: false,
@@ -2063,11 +2077,13 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
             }
         });
         chartRef.current = chart;
+        attachPriceAxisShrink(chart); // 축 초기화 후 너비 복구 (요소와 함께 해제)
+
+        // 휠은 페이지 스크롤로 (Ctrl + 휠만 확대 · 축소). 바깥 카드가 캡처 단계에서 막으므로 여기선 그대로 둠
 
         // 축 옵션 적용
         chart.priceScale('left').applyOptions({
             ticksVisible: true,
-            minimumWidth: selectedMetric === '보유 시간 합계' || selectedMetric === '승률' || selectedMetric === '펀딩 횟수' ? 90 : 0,
         });
 
         chart.timeScale().applyOptions({
@@ -2079,16 +2095,8 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
         timeAxisLabel.style.position = 'absolute';
         timeAxisLabel.style.display = 'none';
         timeAxisLabel.style.top = 'auto';
-        timeAxisLabel.style.backgroundColor = 'rgba(28, 28, 36, 0.95)';
-        timeAxisLabel.style.color = '#ffffff';
-        timeAxisLabel.style.padding = '2px 7px 3px 7px';
-        timeAxisLabel.style.borderRadius = '3px';
-        timeAxisLabel.style.fontSize = '14px';
-        timeAxisLabel.style.fontWeight = 'normal';
+        timeAxisLabel.className = 'bb-axis-tip';   // 앱 공용 툴팁과 같은 모양 (Tooltip.css)
         timeAxisLabel.style.zIndex = '60';
-        timeAxisLabel.style.border = '1px solid rgba(255, 215, 0, 0.4)';
-        timeAxisLabel.style.whiteSpace = 'nowrap';
-        timeAxisLabel.style.fontFamily = "'Inter', 'Pretendard', sans-serif";
         chartContainerRef.current.appendChild(timeAxisLabel);
         timeAxisLabelRef.current = timeAxisLabel;
 
@@ -2096,40 +2104,16 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
         priceAxisLabel.style.position = 'absolute';
         priceAxisLabel.style.display = 'none';
         priceAxisLabel.style.right = 'auto';
-        priceAxisLabel.style.backgroundColor = 'rgba(28, 28, 36, 0.95)';
-        priceAxisLabel.style.color = '#ffffff';
-        priceAxisLabel.style.padding = '2px 7px 3px 7px';
-        priceAxisLabel.style.borderRadius = '3px';
-        priceAxisLabel.style.fontSize = '14px';
-        priceAxisLabel.style.fontWeight = 'normal';
+        priceAxisLabel.className = 'bb-axis-tip';   // 앱 공용 툴팁과 같은 모양 (Tooltip.css)
         priceAxisLabel.style.zIndex = '51';
-        priceAxisLabel.style.border = '1px solid rgba(255, 215, 0, 0.4)';
-        priceAxisLabel.style.whiteSpace = 'nowrap';
-        priceAxisLabel.style.fontFamily = "'Inter', 'Pretendard', sans-serif";
         chartContainerRef.current.appendChild(priceAxisLabel);
         priceAxisLabelRef.current = priceAxisLabel;
 
         // 마우스를 따라다니는 툴팁 추가
         const tooltip = document.createElement('div');
-        tooltip.style.position = 'absolute';
-        tooltip.style.padding = '10px 15px 5px 15px';
-        tooltip.style.boxSizing = 'border-box';
-        tooltip.style.fontSize = '12.5px';
-        tooltip.style.color = '#eee';
-        tooltip.style.background = 'rgba(28, 28, 36, 0.95)';
-        tooltip.style.borderRadius = '6px';
-        tooltip.style.border = '1px solid rgba(255, 215, 0, 0.4)';
-        tooltip.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.6)';
-        tooltip.style.pointerEvents = 'none';
+        tooltip.className = 'bb-ctip';  // 앱 공용 차트 값 툴팁 (Tooltip.css)
         tooltip.style.zIndex = '100';
-        tooltip.style.fontFamily = "'Inter', 'Pretendard', sans-serif"; // 폰트 적용 (기존에도 있었지만 명시적으로 다시 설정)
-        tooltip.style.lineHeight = '1.6';
-        tooltip.style.opacity = '0';
-        tooltip.style.visibility = 'hidden'; // 초기에는 완전히 숨김
-        tooltip.style.transform = 'translate3d(0, 0, 0) scale(0.95)'; // 하드웨어 가속 활성화 및 초기 약간 작게 시작
-        tooltip.style.left = '-9999px'; // 화면 바깥으로 초기 위치 이동
-        tooltip.style.top = '-9999px'; // 화면 바깥으로 초기 위치 이동
-        tooltip.style.whiteSpace = 'nowrap'; // 줄바꿈 방지 추가
+        tooltip.style.display = 'none';
         chartContainerRef.current.appendChild(tooltip);
         tooltipRef.current = tooltip;
 
@@ -2142,10 +2126,15 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
         const startTime = allTimes[0];
         const endTime = allTimes[allTimes.length - 1];
 
+        // 십자선 값 표시가 세로축을 넘지 않게 축 최소 너비를 값 범위에 맞춤
+        chart.priceScale('left').applyOptions({
+            minimumWidth: axisMinWidth(symbolDataArray.flatMap((x: SymbolChartData) => x.data.map(p => p.value)), getFormatFunction(selectedMetric, timeframeStr)),
+        });
+
 
         // 심볼별 라인 시리즈 생성 (보간 적용) - 순서 보장
         const symbols = [TOTAL_SYMBOL, ...configSymbols]; // 전체를 심볼 목록 위에 표시
-        const symbolColors = generateRainbowColors(configSymbols.length);
+        const symbolColors = configSymbols.map((_: string, i: number) => symbolColor(i, configSymbols.length));
         const colors = [TOTAL_LINE_COLOR, ...symbolColors];
 
         // ref에 저장 (툴팁에서 사용)
@@ -2236,10 +2225,11 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
             {time: startTime as any, value: 0},
             {time: endTime as any, value: 0},
         ];
+        // 0선: 성과 분석 모든 차트와 같은 색 · 실선
         const initialLine = chart.addSeries(LineSeries, {
-            color: TOTAL_LINE_COLOR,
-            lineWidth: 2,
-            lineStyle: LineStyle.Dashed,
+            color: 'rgba(255, 255, 255, 0.18)',
+            lineWidth: 1,
+            lineStyle: LineStyle.Solid,
             lastValueVisible: false,
             priceLineVisible: false,
             crosshairMarkerVisible: false,
@@ -2252,7 +2242,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
 
         // Resize observer for responsiveness
         const resizeObserver = new window.ResizeObserver(entries => {
-            for (let entry of entries) {
+            for (const entry of entries) {
                 const {width, height} = entry.contentRect;
                 chart.applyOptions({width, height});
 
@@ -2334,7 +2324,6 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                 }
 
                 resizeObserver.disconnect();
-                hasTooltipAppeared.current = false;
             } catch (error) {
                 console.error("차트 제거 중 오류 발생:", error);
             }
@@ -2363,7 +2352,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                     justifyContent: 'center'
                 }}
             >
-                <div style={{color: '#ffffff', fontSize: '16px'}}>데이터 로딩 중...</div>
+                <div style={{color: '#9d9da7', fontSize: '13px'}}>불러오는 중…</div>
             </div>
         );
     }
@@ -2376,115 +2365,6 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
             display: 'flex',
             flexDirection: 'column'
         }}>
-            <Box sx={{
-                position: 'absolute',
-                top: '-12px',
-                right: '2px',
-                zIndex: 10,
-                backgroundColor: 'transparent'
-            }}>
-                <FormControl variant="outlined" size="small">
-                    <InputLabel id="metric-select-label" sx={{
-                        color: 'white',
-                        fontSize: '16px',
-                        fontWeight: 400,
-                        fontFamily: "'Inter', 'Pretendard', sans-serif",
-                        '&.Mui-focused': {
-                            color: isDropdownOpen ? 'rgba(255, 215, 0, 0.8)' : 'white',
-                        }
-                    }}>성과 지표</InputLabel>
-                    <Select
-                        labelId="metric-select-label"
-                        value={selectedMetric}
-                        onChange={handleMetricChange}
-                        onOpen={toggleDropdown}
-                        onClose={toggleDropdown}
-                        label="성과 지표"
-                        sx={{
-                            backgroundColor: '#111111',
-                            color: 'white',
-                            fontSize: '15px',
-                            fontWeight: 500,
-                            fontFamily: "'Inter', 'Pretendard', sans-serif",
-                            boxShadow: isDropdownOpen ? '0 0 8px rgba(255, 215, 0, 0.4)' : 'none',
-                            transition: 'box-shadow 0.3s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-                            '.MuiSelect-select': {
-                                padding: '8px 32px 8px 14px',
-                            },
-                            '& .MuiOutlinedInput-notchedOutline': {
-                                borderColor: 'rgba(255, 215, 0, 0.4)',
-                                transition: 'border-color 0.3s cubic-bezier(0.4, 0, 0.2, 1)'
-                            },
-                            '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
-                                borderColor: isDropdownOpen ? 'rgba(255, 215, 0, 0.8)' : 'rgba(255, 215, 0, 0.4)',
-                                borderWidth: '1px',
-                            },
-                            '&:hover .MuiOutlinedInput-notchedOutline': {
-                                borderColor: 'rgba(255, 215, 0, 0.8)',
-                            },
-                            '& .MuiSvgIcon-root': {
-                                color: 'rgba(255, 215, 0, 0.8)',
-                                transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)'
-                            },
-                            '&.Mui-focused .MuiSvgIcon-root': {
-                                transform: isDropdownOpen ? 'rotate(180deg)' : 'rotate(0deg)',
-                            }
-                        }}
-                        MenuProps={{
-                            disablePortal: false,
-                            PaperProps: {
-                                sx: {
-                                    backgroundColor: '#111111',
-                                    border: '1px solid rgba(255, 215, 0, 0.4)',
-                                    borderRadius: '6px',
-                                    boxShadow: '0 4px 20px rgba(0, 0, 0, 0.8)',
-                                    mt: 0.5,
-                                    maxHeight: '200px',
-                                    '& .MuiMenuItem-root': {
-                                        color: 'white',
-                                        fontSize: '15px',
-                                        fontFamily: "'Inter', 'Pretendard', sans-serif",
-                                        minHeight: 'auto',
-                                        transition: 'background-color 0.2s, color 0.2s',
-                                        '&:hover': {
-                                            backgroundColor: 'rgba(255, 215, 0, 0.15)',
-                                        },
-                                        '&.Mui-selected': {
-                                            backgroundColor: 'rgba(255, 215, 0, 0.2)',
-                                            color: 'rgba(255, 215, 0, 0.9)',
-                                            '&:hover': {
-                                                backgroundColor: 'rgba(255, 215, 0, 0.25)',
-                                            }
-                                        },
-                                        '& .MuiTouchRipple-root': {
-                                            display: 'none'
-                                        }
-                                    },
-                                    transform: 'translateY(-8px)',
-                                    opacity: 0,
-                                    '&.MuiPopover-paper': {
-                                        transform: 'translateY(0)',
-                                        opacity: 1
-                                    }
-                                }
-                            },
-                            TransitionProps: {
-                                timeout: 300
-                            }
-                        }}
-                    >
-                        <MenuItem value="누적 순손익">누적 순손익</MenuItem>
-                        <MenuItem value="진입 횟수">진입 횟수</MenuItem>
-                        <MenuItem value="강제 청산 횟수">강제 청산 횟수</MenuItem>
-                        <MenuItem value="펀딩 횟수">펀딩 횟수</MenuItem>
-                        <MenuItem value="펀딩비">펀딩비</MenuItem>
-                        <MenuItem value="승률">승률</MenuItem>
-                        <MenuItem value="손익비">손익비</MenuItem>
-                        <MenuItem value="기대값">기대값</MenuItem>
-                        <MenuItem value="보유 시간 합계">보유 시간 합계</MenuItem>
-                    </Select>
-                </FormControl>
-            </Box>
             <div
                 id="symbol-performance-container"
                 ref={chartContainerRef}
@@ -2494,8 +2374,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config}) => {
                     position: 'relative',
                     overflow: 'visible',
                     margin: 'auto',
-                    boxSizing: 'border-box',
-                    minHeight: '400px'
+                    boxSizing: 'border-box'
                 }}
             />
         </div>

@@ -1,0 +1,352 @@
+/* =================================================================
+   성과 분석
+   - 오버뷰 카드(.ov-card · .ov-card-h · .ov-chip)를 그대로 쓰고 차트 부분만 정의
+   - 넓으면 두 칸 격자, 좁으면 한 칸
+   ================================================================= */
+
+.pa-root .has-tip,
+.pa-max .has-tip {
+    cursor: help;
+}
+
+.pa-grid {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container ov (width < 1000px) {
+    .pa-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* ---------- 카드 ---------- */
+
+.pa-card {
+    display: flex;
+    flex-direction: column;
+
+    /* 구역 이동 시 위 여백 */
+    scroll-margin-top: 24px;
+}
+
+.pa-ctrl {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pa-body {
+    position: relative;
+    box-sizing: border-box;
+    min-height: 0;
+    padding: 12px 12px 12px 8px;
+}
+
+/* 아이콘만 있는 칩 (크게 보기 · 닫기) */
+.ov-chip.pa-ib {
+    justify-content: center;
+    width: 28px;
+    padding: 0;
+    color: var(--bb-t2);
+}
+
+.ov-chip.pa-ib svg {
+    flex: none;
+}
+
+/* 전환 버튼(공용 .se-seg, 34px)이 머리 높이(28px)를 늘리지 않게 위아래 3px씩 겹침 (성과 지표와 같음) */
+.pa-card-h .se-seg {
+    margin-block: -3px;
+}
+
+/* 선택 칩: 이름(흐림) + 값 + 펼침 */
+.pa-dd {
+    position: relative;
+}
+
+.ov-chip.pa-sel {
+    gap: 6px;
+    padding: 0 7px 0 10px;
+}
+
+.ov-chip.pa-sel > i,
+.ov-chip.pa-sel > span {
+    position: relative;
+
+    /* 28px 칸에 11px 높이 한글이라 정확한 가운데가 없음: 위로 0.5px 대신 아래로 0.5px (위로 떠 보이지 않게) */
+    top: 1px;
+    text-box: trim-both cap alphabetic;
+}
+
+.ov-chip.pa-sel > i {
+    color: var(--bb-t3);
+    font-weight: 400;
+    font-style: normal;
+}
+
+.ov-chip.pa-sel > span {
+    color: var(--bb-t1);
+}
+
+.pa-chev {
+    flex: none;
+    color: var(--bb-t3);
+}
+
+/* 열려 있는 동안은 눌린 칩처럼 (화살표 회전은 공용 드롭다운 규칙) */
+.ov-chip.pa-sel[aria-expanded="true"] {
+    background: var(--bb-fill-hover);
+}
+
+.ov-chip.pa-sel:focus-visible,
+.ov-chip.pa-ib:focus-visible {
+    outline: 2px solid var(--bb-focus);
+    outline-offset: 1px;
+}
+
+/* ---------- 크게 보기 ---------- */
+
+.pa-max-back {
+    position: fixed;
+    z-index: 900;
+    display: flex;
+    box-sizing: border-box;
+
+    /* 위 창 제목줄(44px)은 가리지 않음 */
+    padding: 52px 20px 20px;
+    background: rgb(0 0 0 / 55%);
+    animation: pa-fade 160ms var(--bb-ease);
+    inset: 0;
+}
+
+.pa-max {
+    flex: 1;
+    min-width: 0;
+    box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
+    animation: pa-rise 160ms var(--bb-ease);
+}
+
+.pa-max > .pa-body {
+    flex: 1;
+}
+
+@keyframes pa-fade {
+    from {
+        opacity: 0;
+    }
+}
+
+@keyframes pa-rise {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pa-max-back,
+    .pa-max {
+        animation: none;
+    }
+}
+
+/* ---------- 차트 공통 ---------- */
+
+.pa-svg {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+
+.pa-svg svg {
+    display: block;
+}
+
+.pa-ax {
+    font-family: var(--bb-font);
+    font-size: 11.5px;
+    fill: var(--bb-t3);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 막대: 칸 전체가 차트 값 툴팁 대상, 올리면 칸이 옅게 밝아짐 */
+.pa-hit {
+    fill: transparent;
+}
+
+.pa-bar.on .pa-hit {
+    fill: rgb(255 255 255 / 3%);
+}
+
+/* 시계열 선 + 범례 */
+.pa-lw {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+}
+
+.pa-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 18px;
+    min-height: 16px;
+    padding: 0 0 10px 8px;
+    font-size: 12px;
+}
+
+.pa-legend > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 16px;
+    white-space: nowrap;
+}
+
+.pa-legend i {
+    flex: none;
+    width: 12px;
+    height: 2px;
+    border-radius: 1px;
+}
+
+/* 점선 표시 (기준값 · 추세) */
+.pa-legend i.dashed {
+    height: 0;
+    border-top: 2px dashed var(--bb-gold);
+}
+
+/* 점 (산점도) · 막대 (막대 차트) */
+.pa-legend i.dot,
+.pa-legend i.bar {
+    width: 8px;
+    height: 8px;
+}
+
+.pa-legend i.dot {
+    border-radius: 50%;
+}
+
+.pa-legend i.bar {
+    border-radius: 2px;
+}
+
+.pa-legend em.up {
+    color: var(--bb-up);
+}
+
+.pa-legend em.dn {
+    color: var(--bb-dn);
+}
+
+.pa-legend b {
+    color: var(--bb-t3);
+    font-weight: 400;
+}
+
+.pa-legend em {
+    color: var(--bb-t1);
+    font-weight: 500;
+    font-style: normal;
+}
+
+.pa-legend b,
+.pa-legend em {
+    text-box: trim-both cap alphabetic;
+}
+
+.pa-lw-chart {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+}
+
+.pa-lw-canvas {
+    position: absolute;
+    inset: 0;
+}
+
+/* 십자선 축 값 (모양은 공용 .bb-axis-tip) */
+.pa-axis-lab {
+    position: absolute;
+    z-index: 3;
+}
+
+/* 자산 곡선 · 심볼별 성과: 카드 본문을 꽉 채움 */
+.pa-root .ov-equity-chart,
+.pa-max .ov-equity-chart,
+.pa-sym {
+    position: relative;
+    width: 100%;
+    height: 100%;
+
+    /* 숨겨진 툴팁이 마지막 위치에 남아 페이지 가로 스크롤을 만들지 않게 */
+    overflow: clip;
+    isolation: isolate;
+}
+
+.pa-max .ov-equity-chart #equity-curve-container {
+    min-height: 0 !important;
+}
+
+/* ---------- 산점도 ---------- */
+
+.pa-scatter canvas,
+.pa-scatter-ax {
+    position: absolute;
+    top: 0;
+    left: 0;
+}
+
+.pa-scatter canvas {
+    pointer-events: none;
+}
+
+.pa-dot {
+    position: absolute;
+    width: 9px;
+    height: 9px;
+    border: 1.5px solid var(--bb-t1);
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+
+/* 좁으면 전환 버튼 · 선택 칩을 제목 아래 줄로 (크게 보기는 늘 제목 줄 오른쪽 끝, 작은 토글 하나는 제목 줄 그대로) */
+@container ov (width < 500px) {
+    .pa-card-h > .ov-card-t {
+        flex: 1;
+    }
+
+    .pa-card-h > .pa-ctrl:has(.se-seg, .pa-dd) {
+        flex: 1 0 100%;
+        flex-wrap: wrap;
+        order: 1;
+        min-width: 0;
+    }
+
+    .pa-ctrl .se-seg button {
+        padding-inline: 10px;
+    }
+}
+
+@media (width < 560px) {
+    .pa-max .pa-card-h > .ov-card-t {
+        flex: 1;
+    }
+
+    .pa-max .pa-card-h > .pa-ctrl:has(.se-seg, .pa-dd) {
+        flex: 1 0 100%;
+        flex-wrap: wrap;
+        order: 1;
+        min-width: 0;
+    }
+
+    .pa-max .pa-ctrl .se-seg button {
+        padding-inline: 10px;
+    }
+}
