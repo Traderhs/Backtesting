@@ -1,298 +1,888 @@
-.performance-container {
-    position: relative;
+/* =================================================================
+   성과 지표
+   - 카드 · 머리 · 통계 칸은 오버뷰(Overview.css)와 같은 부품을 씀
+   - 한 줄 글자는 정수 높이 칸 안에서 글자 높이 기준 세로 중앙
+   ================================================================= */
+
+.pf-loading {
+    display: flex;
+    justify-content: center;
+    align-items: center;
     width: 100%;
-    min-height: 100%;
-    padding-bottom: 50px; /* 하단 여백 추가 */
-    overflow-x: auto; /* 가로 스크롤 추가 */
-    background-color: transparent; /* 배경 투명하게 변경 */
-    color: #fff;
+    height: 100%;
 }
 
-/* 테이블 너비 관련 스타일 */
-.performance-container table {
-    width: 100%; /* 원래대로 100% 너비로 복구 */
-    min-width: fit-content;
-    margin-top: 15px;
+.pf-k > span,
+.pf-c > span,
+.pf-w > span,
+.pf-side-h b > span,
+.pf-side-h i > span,
+.pf-side-v > span,
+.pf-strip-v > span,
+.pf-side-p > span,
+.pf-hm-y > span,
+.pf-hm-c > span,
+.pf-hist-x > span,
+.pf-cnt b > span,
+.pf-empty > span {
+    text-box: trim-both cap alphabetic;
+}
+
+/* 말줄임이 필요한 잘라 둔 글자: 받침 · 꼬리 여유 */
+.pf-k > span,
+.pf-c > span,
+.pf-w > span,
+.pf-side-p > span {
     overflow: hidden;
-    border: 2px solid rgb(155 132 7) !important; /* 테이블 전체 테두리 색상 변경 */
-    border-radius: 8px;
-    background-color: #111; /* 테이블 배경색 원래대로 복구 */
-    box-shadow: 0 4px 15px rgb(0 0 0 / 30%);
-    animation: fadeIn 0.6s ease-out;
-    border-collapse: separate;
-    border-spacing: 0;
-    table-layout: auto; /* fixed에서 auto로 변경하여 컬럼 너비 자동 조절 */
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-block: -4px;
+    padding-block: 4px;
 }
 
-.performance-container table th {
-    position: relative;
-    padding: 15px 18px;
-    overflow: hidden;
-    border-top: none; /* 상단 테두리 제거 (테이블 테두리와 겹치지 않도록) */
-    border-right: 2px solid rgb(255 215 0 / 40%) !important; /* 오른쪽 테두리 2px로 수정 및 !important 추가 */
-    border-bottom: 2px solid rgb(255 215 0 / 40%) !important; /* 하단 테두리 색상을 테이블 테두리 색상과 동일하게 수정 */
-    border-left: none; /* 왼쪽 테두리 제거 */
-    background-color: rgb(255 215 0 / 30%);
-    color: rgb(255 215 0 / 80%);
-    font-size: calc(0.75rem + 6px) !important; /* 크기 통일 및 !important 추가 */
-    font-weight: 500 !important; /* !important 추가 */
-    letter-spacing: 0.3px !important; /* !important 추가 */
-    text-align: center; /* 텍스트 중앙 정렬 */
+/* ---------- 2칸 격자 ---------- */
+
+.pf-grid {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.performance-container table td {
-    padding: 12px 0; /* 좌우 패딩 제거, 상하 패딩만 유지 */
-    border-top: none; /* 상단 테두리 제거 (이전 행의 하단 테두리와 겹치지 않도록) */
-    border-right: 2px solid rgb(255 215 0 / 40%) !important;
-    border-bottom: 2px solid rgb(255 215 0 / 40%) !important; /* 하단 테두리 색상을 테이블 테두리 색상과 동일하게 수정 */
-    border-left: none; /* 왼쪽 테두리 제거 */
-    background-color: #111; /* 테이블 셀 배경색 원래대로 복구 */
-    font-family: Pretendard, sans-serif; /* 폰트를 Pretendard로 통일 */
-    font-size: calc(0.9rem + 3px); /* 기존 크기에서 1px 증가 */
-    text-align: center; /* 텍스트 중앙 정렬 추가 */
-    transition: background-color 0.2s ease;
-    vertical-align: middle;
+.pf-card {
+    display: flex;
+    flex-direction: column;
 }
 
-.performance-container table td:last-child {
-    border-right: none !important; /* 마지막 데이터 셀 오른쪽 테두리 확실히 제거 */
+/* 격자 한 칸에 위아래로 놓는 두 카드: 남는 높이는 두 카드가 나눠 가짐 */
+.pf-col {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
 }
 
-/* 테이블 마지막 행 스타일 */
-.performance-container table tr:last-child td {
-    border-bottom: none !important; /* 마지막 행 하단 테두리 제거 (테이블 테두리와 겹치지 않도록) 및 !important 추가 */
+.pf-col > .pf-card {
+    flex: 1 0 auto;
 }
 
-/* Report 테이블 헤더 하단 테두리 강화 */
-.performance-container .report-table th {
-    border-bottom-width: 2px; /* 하단 테두리 2px 유지 */
+/* ---------- 방향별 요약 ---------- */
+
+.pf-sides {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 4px;
 }
 
-/* 두 번째 데이터 셀 왼쪽 테두리 스타일 */
-.performance-container table tr td:nth-child(2) {
-    border-left: none !important; /* 왼쪽 테두리 제거 */
+.pf-side {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 12px 16px 16px;
 }
 
-/* 테이블 첫 번째 열 스타일 */
-.performance-container table tr td:first-child {
-    width: auto; /* 너비를 내용에 맞게 자동 조절 */
-    border-right: 2px solid rgb(255 215 0 / 50%) !important; /* 오른쪽 테두리 색상 추가 */
-    background-color: rgb(255 215 0 / 10%); /* 헤더 배경색보다 약간 어둡게 설정 */
-    color: rgb(255 215 0 / 80%) !important;
-    font-size: calc(0.9rem + 2px); /* 기본 td 폰트 크기 */
+.pf-side + .pf-side {
+    box-shadow: inset 1px 0 0 var(--bb-line);
+}
+
+.pf-side-h {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    height: 14px;
+}
+
+.pf-side-h b {
+    display: flex;
+    align-items: center;
+    height: 14px;
+    color: var(--bb-t2);
+    font-size: 13px;
     font-weight: 500;
-    white-space: nowrap; /* 텍스트 줄바꿈 방지 */
-    transition: background-color 0.2s ease;
 }
 
-/* Report 테이블 기본 경계선: 점선으로 변경 (아래 예외만 실선 유지) */
-.performance-container .report-table tbody tr td {
-    border-bottom: 2px solid rgb(255 215 0 / 40%) !important;
+.pf-side-h i {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 14px;
+    overflow: hidden;
+    color: var(--bb-t3);
+    font-size: 12px;
+    font-style: normal;
+    white-space: nowrap;
 }
 
-/* Report 테이블 첫번째 셀 오른쪽 테두리 강화 */
-.performance-container .report-table td:first-child {
-    color: rgb(255 215 0 / 80%) !important; /* 최상단 헤더 색상과 동일하게 */
-    border-right-width: 2px !important; /* 오른쪽 테두리 2px로 통일 */
+.pf-side-v {
+    display: flex;
+    align-items: center;
+    height: 28px;
+    margin-top: 14px;
+    overflow: hidden;
+    color: var(--bb-t1);
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    white-space: nowrap;
 }
 
-.performance-container table th:last-child {
-    border-right: none !important; /* 마지막 헤더 셀 오른쪽 테두리 확실히 제거 */
+.pf-side.empty .pf-side-v {
+    color: var(--bb-t4);
 }
 
-/* 두 번째 헤더 셀 왼쪽 테두리 스타일 */
-.performance-container table tr th:nth-child(2) {
-    border-left: none !important; /* 왼쪽 테두리 제거 */
+.pf-side-p {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 14px;
+    margin-top: 8px;
+    color: var(--bb-t3);
+    font-size: 12px;
 }
 
-/* 첫 번째 헤더 셀 오른쪽 테두리 */
-.performance-container table tr th:first-child {
-    width: auto; /* 너비를 내용에 맞게 자동 조절 */
-    border-right: 2px solid rgb(255 215 0 / 40%) !important; /* 오른쪽 테두리 색상 추가 */
-    white-space: nowrap; /* 텍스트 줄바꿈 방지 */
+.pf-side-p em {
+    font-weight: 500;
+    font-style: normal;
 }
 
-/* Report 테이블 첫 번째 열 폰트 크기 조정 */
-.performance-container .report-table tr td:first-child {
-    font-size: calc(0.9rem + 3px) !important; /* 기본 크기 + 1px, 다른 스타일 덮어쓰기 */
+.pf-side-p i {
+    font-style: normal;
 }
 
-.performance-container table tr:hover td:not(:first-child) {
-    background-color: rgb(255 215 0 / 10%) !important; /* 호버 시 금색 배경 유지 및 !important 추가 */
+.pf-side-bar {
+    margin-top: 16px;
 }
 
-/* 헤더 셀 호버 효과 */
-.performance-container table th:hover::after {
-    position: absolute !important;
-    top: 0 !important;
-    left: 0 !important;
-    z-index: 2 !important; /* 높은 z-index로 셀 내용 위에 표시 */
-    width: 100% !important;
-    height: 100% !important;
-    background: linear-gradient(to right, transparent, rgb(255 215 0 / 20%), transparent) !important;
-    animation: sweep 1.5s ease infinite !important;
-    pointer-events: none !important;
-    content: '' !important;
+.pf-side-bar-none {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--bb-fill);
 }
 
-/* 셀 내 중요 데이터 강조 */
-.performance-container table td.highlight-cell {
-    color: rgb(255 215 0 / 95%);
+.pf-side-f {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    height: 14px;
+    margin-top: 12px;
+}
+
+/* ---------- 표 (전체 · 롱 · 숏) ---------- */
+
+.pf-tbl {
+    margin-top: 8px;
+    padding: 0 16px 8px;
+}
+
+.pf-tr {
+    display: grid;
+    align-items: center;
+    gap: 12px;
+    grid-template-columns: minmax(0, 1.3fr) repeat(var(--cols, 3), minmax(0, 1fr));
+    box-sizing: border-box;
+
+    /* 위 1px 구분선(그림자) 아래 40px 안에서 가운데 */
+    height: 41px;
+    padding-top: 1px;
+    box-shadow: inset 0 1px 0 var(--bb-line);
+}
+
+.pf-tr.pf-th {
+    height: 32px;
+    padding-top: 0;
+    box-shadow: none;
+}
+
+/* 하위 줄: 구분선 없이 묶음, 들여 씀 */
+.pf-tr.sub {
+    height: 32px;
+    padding-top: 0;
+    box-shadow: none;
+}
+
+/* 묶음 이름만 있는 줄: 값 칸까지 넓게 (좁아도 두 줄이 되지 않게) */
+.pf-tr > .pf-k:only-child {
+    grid-column: 1 / -1;
+}
+
+/* 아래 줄(시각)이 있는 줄 */
+.pf-tr.two {
+    height: 57px;
+}
+
+.pf-k,
+.pf-c,
+.pf-w {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.pf-k {
+    height: 14px;
+    color: var(--bb-t2);
+    font-size: 13px;
+}
+
+.pf-c {
+    justify-content: flex-end;
+    height: 14px;
+    color: var(--bb-t1);
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.pf-th .pf-k,
+.pf-th .pf-c {
+    color: var(--bb-t3);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.pf-tr.sub .pf-k {
+    padding-left: 12px;
+    color: var(--bb-t3);
+    font-size: 12.5px;
+}
+
+.pf-tr.sub .pf-c {
+    color: var(--bb-t2);
+    font-size: 12.5px;
+}
+
+.pf-root .pf-c.up,
+.pf-root .pf-tr.sub .pf-c.up {
+    color: var(--bb-up);
+}
+
+.pf-root .pf-c.dn,
+.pf-root .pf-tr.sub .pf-c.dn {
+    color: var(--bb-dn);
+}
+
+/* 두 줄 칸: 윗줄 14 · 사이 7 · 아랫줄 13 → 56px 줄 가운데 */
+.pf-c2 {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+    min-width: 0;
+}
+
+.pf-w {
+    justify-content: flex-end;
+    height: 13px;
+    color: var(--bb-t3);
+    font-size: 12px;
+}
+
+.pf-w em {
+    font-style: normal;
+}
+
+/* ---------- 카드 위쪽 요약 칸 (계좌 단위 값) ---------- */
+
+.pf-strip {
+    display: grid;
+    grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+    margin-top: 12px;
+    padding-bottom: 16px;
+}
+
+.pf-strip-i {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 0 16px;
+}
+
+.pf-strip-i + .pf-strip-i {
+    box-shadow: inset 1px 0 0 var(--bb-line);
+}
+
+.pf-strip-i .pf-k {
+    color: var(--bb-t3);
+    font-size: 12px;
+}
+
+.pf-strip-v {
+    display: flex;
+    align-items: center;
+    height: 22px;
+    margin-top: 8px;
+    overflow: hidden;
+    color: var(--bb-t1);
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+}
+
+.pf-strip-v.up {
+    color: var(--bb-up);
+}
+
+.pf-strip-v.dn {
+    color: var(--bb-dn);
+}
+
+.pf-strip-i .pf-w {
+    justify-content: flex-start;
+    margin-top: 8px;
+}
+
+/* 요약 줄이 두 줄이면 사이에 선 (위: 대표 값 / 아래: 보조 값) */
+.pf-strip + .pf-strip {
+    margin-top: 0;
+    padding-top: 14px;
+    box-shadow: inset 0 1px 0 var(--bb-line);
+}
+
+.pf-strip + .pf-strip .pf-strip-v {
+    font-size: 16px;
+}
+
+/* 요약 칸 아래 표 · 차트와의 경계 */
+.pf-strip + .pf-tbl {
+    margin-top: 0;
+    box-shadow: inset 0 1px 0 var(--bb-line);
+}
+
+/* ---------- 드로우다운 흐름 ---------- */
+
+.pf-dd {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    padding: 0 16px 8px;
+}
+
+.pf-dd-plot {
+    position: relative;
+    flex: 1 1 112px;
+    min-height: 112px;
+    box-shadow: inset 0 1px 0 var(--bb-line2);
+}
+
+.pf-dd-plot svg {
+    position: absolute;
+    display: block;
+    width: 100%;
+    height: 100%;
+    inset: 0;
+}
+
+.pf-dd-plot .area {
+    fill: rgb(245 80 106 / 16%);
+}
+
+.pf-dd-plot .line {
+    fill: none;
+    stroke: var(--bb-dn);
+    stroke-linejoin: round;
+    stroke-width: 1.25;
+}
+
+.pf-dd-plot .cross {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: rgb(255 255 255 / 28%);
+    pointer-events: none;
+}
+
+/* ---------- 이름 · 값 목록 ---------- */
+
+.pf-kvs {
+    margin-top: 8px;
+    padding: 0 16px;
+}
+
+.pf-kvs + .pf-tbl {
+    margin-top: 8px;
+    box-shadow: inset 0 1px 0 var(--bb-line);
+}
+
+.pf-kvs:last-child {
+    padding-bottom: 8px;
+}
+
+.pf-kv {
+    display: grid;
+    align-items: center;
+    gap: 16px;
+    grid-template-columns: auto minmax(0, 1fr);
+    box-sizing: border-box;
+
+    /* 위 1px 구분선 아래 40px(두 줄 56px) 안에서 가운데 */
+    height: 41px;
+    padding-top: 1px;
+    box-shadow: inset 0 1px 0 var(--bb-line);
+}
+
+.pf-kv.two {
+    height: 57px;
+}
+
+.pf-kv:first-child {
+    height: 40px;
+    padding-top: 0;
+    box-shadow: none;
+}
+
+.pf-kv.two:first-child {
+    height: 56px;
+}
+
+.pf-kv-v {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+}
+
+/* ---------- 월별 수익률 ---------- */
+
+.pf-hm-wrap {
+    margin-top: 12px;
+    padding: 0 16px 4px;
+}
+
+.pf-hm {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.pf-hm-r {
+    display: grid;
+    gap: 3px;
+    grid-template-columns: 40px repeat(12, minmax(0, 1fr)) minmax(0, 1.2fr);
+}
+
+.pf-hm-y,
+.pf-hm-c {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    height: 30px;
+    white-space: nowrap;
+}
+
+.pf-hm-y {
+    color: var(--bb-t2);
+    font-size: 12px;
+}
+
+.pf-hm-c {
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 5px;
+    background: var(--bb-fill);
+    color: var(--bb-t1);
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+.pf-hm-c.zero {
+    color: var(--bb-t3);
+}
+
+.pf-hm-c.empty {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--bb-line);
+}
+
+.pf-hm-c.total {
     font-weight: 600;
 }
 
-/* 양수 값 스타일 */
-.performance-container .positive {
-    color: #4caf50;
-    font-weight: 500 !important; /* !important 추가 */
+.pf-hm-h i {
+    font-style: normal;
 }
 
-/* 음수 값 스타일 */
-.performance-container .negative {
-    color: #f23645;
-    font-weight: 500 !important; /* !important 추가 */
-}
-
-/* 테이블 스크롤 방지 */
-.performance-container .overflow-visible {
-    overflow: visible !important;
-}
-
-/* 성과 그래프 스타일 */
-.performance-container .chart-container {
-    overflow: hidden;
-    border: 0.2px solid rgb(255 215 0 / 30%);
-    border-radius: 8px;
-    background-color: transparent; /* 배경 투명하게 변경 */
-    box-shadow: 0 4px 10px rgb(0 0 0 / 30%);
-    transition: box-shadow 0.2s ease, border-color 0.2s ease;
-}
-
-.performance-container .chart-container:hover {
-    border-color: rgb(255 215 0 / 50%);
-    box-shadow: 0 6px 15px rgb(0 0 0 / 40%);
-}
-
-/* 금색 텍스트 강조 효과 */
-.performance-container .highlight {
-    color: rgb(255 215 0 / 90%);
+.pf-hm-h .pf-hm-y,
+.pf-hm-h .pf-hm-c {
+    height: 20px;
+    background: transparent;
+    color: var(--bb-t3);
+    font-size: 11.5px;
     font-weight: 500;
 }
 
-/* 그림자 효과가 있는 박스 */
-.performance-container .shadowed-box {
-    overflow: hidden;
-    border: 0.2px solid rgb(255 215 0 / 30%);
-    border-radius: 8px;
-    background-color: transparent; /* 배경 투명하게 변경 */
-    box-shadow: 0 4px 10px rgb(0 0 0 / 30%);
-    transition: box-shadow 0.2s ease, border-color 0.2s ease;
+/* ---------- 손익률 분포 ---------- */
+
+
+.pf-hist-x > .zero {
+    position: absolute;
+    transform: translateX(-50%);
 }
 
-.performance-container .shadowed-box:hover {
-    border-color: rgb(255 215 0 / 50%);
-    box-shadow: 0 6px 15px rgb(0 0 0 / 40%);
-}
-
-/* 테이블 반응형 스크롤 */
-.performance-container .table-wrapper {
-    width: 100%;
-    margin-bottom: 20px;
-    overflow-x: auto;
-    border-radius: 12px;
-    box-shadow: 0 4px 15px rgb(0 0 0 / 30%);
-}
-
-.performance-container .fade-in {
-    animation: fadeIn 0.5s ease forwards;
-}
-
-/* 헤더 텍스트 스타일 */
-.performance-container .header-text {
-    margin-bottom: 0 !important; /* 마진 제거 */
-    font-size: calc(0.75rem + 2px);
-}
-
-/* Report.tsx의 '전략 성과' 헤더 전용 스타일 */
-.performance-container .main-header-cell {
-    font-size: calc(0.75rem + 7.5px) !important;
-    font-weight: 600 !important;
-}
-
-/* Streaks.tsx 헤더 전용 스타일 */
-.performance-container .streaks-header-cell {
-    color: rgb(255 215 0 / 80%) !important; /* 최상단 헤더 색상과 동일하게 */
-    font-weight: 600 !important;
-}
-
-/* 셀 내부 분할 div 스타일 수정 - 컨테이너 전체 너비 사용하도록 수정 */
-.performance-container table td .flex.justify-around {
+.pf-dist-body {
     display: flex;
-    justify-content: space-around; /* stretch 대신 space-around 사용 */
-    width: 100%;
-    margin: 0;
-    padding: 0;
-}
-
-/* 셀 내부 분할된 div들이 외부 div의 전체 너비를 차지하도록 수정 */
-.performance-container table td .flex.justify-around .flex-1,
-.performance-container table td .flex.justify-around .flex-grow {
-    display: flex;
-    flex: 1 1 auto; /* flex-basis를 auto로 변경하여 내용에 따라 너비 조절 */
+    flex: 1;
     flex-direction: column;
-    justify-content: center; /* 수직 중앙 정렬 */
-    box-sizing: border-box;
+    min-height: 180px;
+    margin-top: 16px;
+    padding: 0 16px;
+}
+
+.pf-hist {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.pf-hist-svg {
+    display: block;
+    flex: 1;
+    width: 100%;
+    min-height: 120px;
+    box-shadow: inset 0 -1px 0 var(--bb-line2);
+}
+
+.pf-hist-svg rect.up {
+    fill: rgb(47 203 140 / 70%);
+}
+
+.pf-hist-svg rect.dn {
+    fill: rgb(245 80 106 / 70%);
+}
+
+.pf-hist-svg rect.hit {
+    fill: transparent;
+}
+
+.pf-hist-svg .on .hit {
+    fill: rgb(255 255 255 / 5%);
+}
+
+.pf-hist-svg .on .up {
+    fill: var(--bb-up);
+}
+
+.pf-hist-svg .on .dn {
+    fill: var(--bb-dn);
+}
+
+.pf-hist-zero {
+    stroke: rgb(255 255 255 / 28%);
+    stroke-dasharray: 3 3;
+    stroke-width: 1;
+}
+
+.pf-hist-x {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    height: 13px;
+    margin-top: 10px;
+    color: var(--bb-t3);
+    font-size: 11.5px;
+}
+
+.pf-dist-f {
+    display: grid;
+    gap: 16px;
+    grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+    margin-top: 16px;
+    padding: 16px;
+    border-top: 1px solid var(--bb-line);
+}
+
+.pf-empty {
+    display: flex;
+    flex: 1;
+    justify-content: center;
+    align-items: center;
+    min-height: 160px;
+    color: var(--bb-t3);
+    font-size: 13px;
+}
+
+/* ---------- 연속 거래 ---------- */
+
+.pf-stks {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0 16px;
+}
+
+/* 연승 | 연패 사이: 넓으면 세로 구분선 + 양쪽 24px, 좁으면 가로 구분선 + 위아래 간격 */
+
+.pf-stks > .pf-tbl {
+    margin-top: 8px;
+    padding-bottom: 8px;
+    padding-inline: 0;
+}
+
+.pf-stks > .pf-tbl:first-child {
+    padding-right: 24px;
+}
+
+.pf-stks > .pf-tbl + .pf-tbl {
+    padding-left: 24px;
+    box-shadow: inset 1px 0 0 var(--bb-line);
+}
+
+/* 10줄 넘으면 '더 보기' */
+.pf-more {
+    display: flex;
+    justify-content: center;
+    padding-top: 4px;
+    box-shadow: inset 0 1px 0 var(--bb-line);
+}
+
+.pf-more .ov-link {
+    margin: 4px 0 0;
+    padding: 0 6px 0 10px;
+}
+
+.pf-stk .pf-tr {
+    grid-template-columns: minmax(52px, 0.8fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.pf-cnt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     min-width: 0;
-    height: 100%; /* div가 셀의 전체 높이 차지하도록 */
-    padding: 0; /* 패딩은 span에서 관리 */
 }
 
-/* 내부 span 요소가 부모 div 너비 100% 차지하고 텍스트 중앙 정렬 */
-.performance-container table td .flex.justify-around .flex-1 > span,
-.performance-container table td .flex.justify-around .flex-grow > span {
-    display: block; /* 블록 요소로 만들어 너비 적용 */
-    box-sizing: border-box; /* 패딩 포함 너비 계산 */
-    width: 100%; /* span 너비를 부모 div 너비와 같게 */
-    margin: 0 !important; /* 모든 마진 제거 */
-    padding-right: 0.25rem; /* 우측 패딩 */
-    padding-left: 0.25rem; /* 좌측 패딩 */
-    text-align: center; /* 텍스트를 span 내부에서 중앙 정렬 */
+.pf-cnt > i {
+    flex: none;
+    min-width: 2px;
+    max-width: calc(100% - 48px);
+    height: 6px;
+    border-radius: 3px;
 }
 
-/* 실제 값(헤더 텍스트가 아닌 span) */
-.performance-container table td .flex.justify-around .flex-1 > span:not(.header-text),
-.performance-container table td .flex.justify-around .flex-grow > span:not(.header-text) {
-    margin-top: 7px !important; /* 상단 마진 추가 */
+.pf-cnt > i.up {
+    background: rgb(47 203 140 / 60%);
 }
 
-/* 컨텐츠 래퍼 수정 - 화면 줄일 때 겹치지 않도록 */
-.performance-container .flex.flex-row {
-    flex-wrap: nowrap;
-    min-width: 1200px; /* 최소 너비 설정 */
+.pf-cnt > i.dn {
+    background: rgb(245 80 106 / 60%);
 }
 
-/* 반쪽 컴포넌트의 최소 너비 설정 */
-.performance-container .flex.flex-row .w-1-2 {
-    width: 50%;
-    min-width: 580px; /* 최소 너비 설정 */
+.pf-cnt > b {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: 14px;
+    margin-left: auto;
+    color: var(--bb-t1);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
 }
 
-/* '전략 성과' 헤더의 오른쪽 테두리 제거하여 이중 테두리 효과 없애기 */
-.performance-container .report-table tr th.main-header-cell {
-    border-right: none !important;
+.pf-tr.pf-none .pf-k {
+    color: var(--bb-t3);
 }
 
-/* Report 테이블 마지막 행 하단 테두리 제거 */
-.performance-container .report-table tbody tr:last-child td {
-    border-bottom: none !important;
+/* ---------- 넓이별 배치 ---------- */
+
+@container ov (width < 1000px) {
+    .pf-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* 한 줄로 놓이면 묶은 두 카드를 풀어 원래 순서대로 */
+    .pf-flat {
+        display: contents;
+    }
+
+    .pf-last {
+        order: 1;
+    }
 }
 
-/* Report 테이블 특정 행에 dashed 테두리 적용 */
-.performance-container .report-table tbody tr.border-bottom-dashed td {
-    border-bottom: 1px dashed rgb(255 215 0 / 60%) !important;
+@container ov (width < 760px) {
+    .pf-side {
+        padding-inline: 12px;
+    }
+
+    /* 좁으면 '초기 자금 대비'는 빼고 퍼센트만 (뜻은 툴팁) */
+    .pf-side-p i {
+        display: none;
+    }
+
+    .pf-stks {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .pf-stks > .pf-tbl:first-child {
+        padding-right: 0;
+    }
+
+    .pf-stks > .pf-tbl + .pf-tbl {
+        margin-top: 16px;
+        padding-top: 16px;
+        padding-left: 0;
+        box-shadow: inset 0 1px 0 var(--bb-line);
+    }
+
+    /* 좁으면 달 칸은 색만 (값은 머리 표시 · 툴팁), 연간만 숫자 */
+    .pf-hm-r {
+        gap: 2px;
+        grid-template-columns: 36px repeat(12, minmax(0, 1fr)) minmax(48px, 1.4fr);
+    }
+
+    .pf-hm-r:not(.pf-hm-h) .pf-hm-c:not(.total) > span {
+        display: none;
+    }
+
+    .pf-hm-c {
+        font-size: 11px;
+    }
+
+    /* 머리 줄은 숫자만 ('10월' → '10') */
+    .pf-hm-h .pf-hm-c i {
+        display: none;
+    }
 }
 
-/* Report 테이블 그룹 호버 효과 - 첫 번째 열 제외 */
-.performance-container .report-table tbody tr.group-hovered td:not(:first-child) {
-    background-color: rgb(255 215 0 / 10%) !important;
+/* 세 칸이 '승률 · 손익비' 한 줄보다 좁아지면 위아래로 */
+@container ov (width < 540px) {
+    .pf-sides {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .pf-side {
+        padding-inline: 16px;
+    }
+
+    .pf-side + .pf-side {
+        box-shadow: inset 0 1px 0 var(--bb-line);
+    }
+}
+
+/* ---------- 읽기 쉽게: 위계 · 줄 강조 ---------- */
+
+/* 하위 줄이 있는 표: 상위 값은 굵게, 하위 값은 보통 굵기 → 묶음 단위로 읽힘 */
+.pf-tbl:has(> .pf-tr.sub) .pf-tr:not(.sub):not(.pf-th) .pf-c {
+    font-weight: 600;
+}
+
+.pf-tr.sub .pf-c {
+    font-weight: 400;
+}
+
+/* 줄 위에 올리면 옅게 강조 → 긴 줄에서 열을 건너 읽을 때 줄을 놓치지 않음
+   (글자 위치는 그대로, 배경만 줄 양옆으로 8px 넓힘) */
+.pf-tbl,
+.pf-kvs {
+    isolation: isolate;
+}
+
+.pf-tr:not(.pf-th),
+.pf-kv {
+    position: relative;
+}
+
+.pf-tr:not(.pf-th):hover::before,
+.pf-kv:hover::before {
+    position: absolute;
+    z-index: -1;
+    border-radius: 6px;
+    background: var(--bb-row-hover);
+    content: '';
+    inset: 1px -8px 0;
+}
+
+.pf-tr.sub:hover::before,
+.pf-kv:first-child:hover::before {
+    top: 0;
+}
+
+/* 전환 버튼(34px)이 머리 높이(28px)를 늘리지 않게 위아래 3px씩 겹침
+   → 제목이 옆 카드 제목과 같은 높이, 버튼은 제목과 같은 가운데 */
+.pf-dist .ov-card-h .se-seg {
+    margin-block: -3px;
+}
+
+/* ---------- 두 칸 격자: 옆 카드보다 짧으면 남는 높이를 행마다 똑같이 나눔 ---------- */
+
+/* 목록(.pf-kvs · .pf-tbl)은 flex-grow = 행 수(인라인) → 행 하나당 같은 몫 */
+.pf-grid .pf-card > .pf-kvs,
+.pf-grid .pf-card > .pf-tbl {
+    display: flex;
+    flex-direction: column;
+    flex-basis: auto;
+}
+
+.pf-grid .pf-card > .pf-kvs > .pf-kv,
+.pf-grid .pf-card > .pf-tbl > .pf-tr:not(.pf-th) {
+    flex: 1 0 auto;
+}
+
+/* 드로우다운: 남는 높이는 흐름 차트가 가짐 */
+.pf-grid .pf-ddc > .pf-tbl {
+    flex-grow: 0 !important;
+}
+
+/* 툴팁이 있는 이름 · 제목: 커서로 설명이 있음을 알림 */
+.pf-root .has-tip {
+    cursor: help;
+}
+
+/* 아주 좁으면 이름은 자르지 않고 두 줄로, 값 칸에 폭을 더 줌 */
+@container ov (width < 440px) {
+    .pf-tr {
+        gap: 4px;
+        grid-template-columns: minmax(0, 0.9fr) repeat(var(--cols, 3), minmax(0, 1fr));
+    }
+
+    .pf-tr .pf-k {
+        height: auto;
+        white-space: normal;
+        word-break: keep-all;
+    }
+
+    .pf-tr .pf-k > span {
+        overflow: visible;
+        line-height: 1.25;
+        white-space: normal;
+    }
+
+    .pf-tr.sub .pf-k {
+        padding-left: 6px;
+    }
+
+    .pf-tr .pf-k,
+    .pf-tr .pf-c,
+    .pf-tr.sub .pf-k,
+    .pf-tr.sub .pf-c {
+        font-size: 12px;
+    }
+
+    .pf-tr .pf-c {
+        letter-spacing: -0.03em;
+    }
+
+    .pf-tr .pf-w {
+        font-size: 11px;
+        letter-spacing: -0.02em;
+    }
+
+    /* 이름이 두 줄이 되는 하위 줄은 위아래 줄과 붙지 않게 */
+    .pf-tr.sub {
+        height: auto;
+        min-height: 32px;
+        padding-block: 5px;
+    }
+
+    .pf-strip-i + .pf-strip-i {
+        padding-inline: 12px;
+    }
+
+    .pf-strip-i .pf-w {
+        font-size: 11px;
+    }
 }

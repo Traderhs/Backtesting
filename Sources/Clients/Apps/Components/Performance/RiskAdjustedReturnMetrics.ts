@@ -111,12 +111,15 @@ const fetchTreasuryYield = async (): Promise<number> => {
         return data.data && data.data.length > 0
             ? parseFloat(data.data[0].avg_interest_rate_amt) / 100
             : DEFAULT_RISK_FREE_RATE;
-    } catch (error) {
+    } catch {
         return DEFAULT_RISK_FREE_RATE;
     }
 };
 
-const toDateKey = (date: Date): string => date.toISOString().split('T')[0];
+// 날짜 키: 화면 전체와 같이 엔진 시각 문자열의 날짜 그대로 (toISOString은 PC 시간대만큼 밀려 날짜가 바뀜)
+const toDateKey = (date: Date): string =>
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const dayOf = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
 
 const parseTradeDate = (value: unknown): Date | null => {
     if (!value || value === "-") return null;
@@ -159,8 +162,8 @@ const buildDailyPortfolioValues = (
     });
 
     // 시작일부터 마지막일까지 모든 날짜 생성
-    const startDateObj = new Date(toDateKey(startDate));
-    const endDateObj = new Date(toDateKey(endDate));
+    const startDateObj = dayOf(startDate);
+    const endDateObj = dayOf(endDate);
 
     if (startDateObj > endDateObj) {
         return {dates: [], values: []};
@@ -169,7 +172,7 @@ const buildDailyPortfolioValues = (
     // 0번 거래는 거래 표본이 아니라 첫 일별 수익률 계산을 위한 기준 자금
     const allDates: Date[] = [new Date(startDateObj)];
     const allValues: number[] = [initialCapital];
-    let currentDate = new Date(startDateObj);
+    const currentDate = new Date(startDateObj);
     let lastKnownValue = initialCapital;
 
     while (currentDate <= endDateObj) {
@@ -343,7 +346,7 @@ const loadRiskFreeRate = async (): Promise<number | null> => {
     try {
         cachedRiskFreeRate = await fetchTreasuryYield();
         return cachedRiskFreeRate;
-    } catch (error) {
+    } catch {
         cachedRiskFreeRate = DEFAULT_RISK_FREE_RATE;
         return cachedRiskFreeRate;
     } finally {

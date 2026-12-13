@@ -61,9 +61,10 @@ export const calculateFundingMetrics = (trades: any[]) => {
         paidFundingFeeSum += Number(trade['펀딩비 지불']) || 0;
     });
 
-    const avgTotalFundingFee = trades.length > 0 ? totalFundingFeeSum / trades.length : 0;
-    const avgReceivedFundingFee = trades.length > 0 ? receivedFundingFeeSum / trades.length : 0;
-    const avgPaidFundingFee = trades.length > 0 ? paidFundingFeeSum / trades.length : 0;
+    // 평균 펀딩비: 펀딩 1회당 (수령 · 지불은 각자 횟수로 나눔)
+    const avgTotalFundingFee = totalFundingCount > 0 ? totalFundingFeeSum / totalFundingCount : 0;
+    const avgReceivedFundingFee = receivedFundingCount > 0 ? receivedFundingFeeSum / receivedFundingCount : 0;
+    const avgPaidFundingFee = paidFundingCount > 0 ? paidFundingFeeSum / paidFundingCount : 0;
 
     return {
         totalFundingCount,

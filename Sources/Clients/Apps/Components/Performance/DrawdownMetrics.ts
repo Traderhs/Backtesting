@@ -24,47 +24,25 @@ export const calculateDrawdownMetrics = (
     startDate: Date | null,
     endDate: Date | null
 ): DrawdownMetricsResult => {
-    // 거래 번호별로 마지막 항목의 드로우다운 값만 사용
-    const tradeNumberToDrawdown: Record<number, {
-        trade: TradeItem,
-        drawdown: number
-    }> = {};
-
-    // 각 거래 번호별로 마지막 항목 찾기
-    actualTrades.forEach(trade => {
-        const tradeNumber = Number(trade["거래 번호"]);
-
-        // 0번 거래(초기값)는 건너뜀
-        if (tradeNumber === 0) return;
-
-        const drawdown = Number(trade["드로우다운"] || 0);
-
-        // 해당 거래 번호가 없거나, 현재 항목의 청산 시각이 더 최근이면 업데이트
-        if (!tradeNumberToDrawdown[tradeNumber] ||
-            new Date(String(trade["청산 시각"])) >
-            new Date(String(tradeNumberToDrawdown[tradeNumber].trade["청산 시각"]))) {
-            tradeNumberToDrawdown[tradeNumber] = {trade, drawdown};
-        }
-    });
-
     // 드로우다운 계산을 위한 변수들
     const depthList: number[] = [];
     const downsideList: number[] = [];
     const recoveryList: number[] = [];
 
-    let ddDownsideStartTime: Date | null = null;
-    let ddDownsideEndTime: Date | null = null;
+    // 고점(드로우다운 0) 시각 → 저점 시각 → 회복(다시 0) 시각
+    //   하락 기간 = 고점 ~ 저점, 회복 기간 = 저점 ~ 회복
+    let peakTime: Date | null = startDate;
+    let ddStartTime: Date | null = null;
+    let troughTime: Date | null = null;
     let currentDepth = 0;
-    let wasInDrawdown = false;
 
     // 청산 시각 순으로 정렬된 거래 생성
-    const sortedTrades = Object.values(tradeNumberToDrawdown)
-        .map(item => item.trade)
-        .sort((a, b) => {
-            const timeA = new Date(String(a["청산 시각"])).getTime();
-            const timeB = new Date(String(b["청산 시각"])).getTime();
-            return timeA - timeB;
-        });
+    // 드로우다운은 계좌 단위 값이라 분할 청산 줄까지 모두 청산 시각 순으로 봄
+    const sortedTrades = actualTrades
+        .filter(trade => Number(trade["거래 번호"]) !== 0)
+        .map((trade, i) => ({trade, i, t: new Date(String(trade["청산 시각"])).getTime()}))
+        .sort((a, b) => a.t - b.t || a.i - b.i)
+        .map(item => item.trade);
 
     // 정렬된 거래가 없으면 빈 결과 반환
     if (sortedTrades.length === 0) {
@@ -82,60 +60,40 @@ export const calculateDrawdownMetrics = (
     }
 
     // 드로우다운 통계 계산
-    for (let i = 0; i < sortedTrades.length; i++) {
-        const trade = sortedTrades[i];
+    for (const trade of sortedTrades) {
         const dd = Number(trade["드로우다운"] || 0);
+        const time = new Date(String(trade["청산 시각"]));
 
-        // 드로우다운이 0보다 큰 경우 (드로우다운 상태)
         if (dd > 0) {
-            wasInDrawdown = true;
-
-            // 드로우다운이 시작되지 않았으면 시작
-            if (ddDownsideStartTime === null) {
-                ddDownsideStartTime = new Date(String(trade["청산 시각"]));
+            // 드로우다운 시작: 직전 고점 시각부터 (고점이 없으면 이번 청산 시각)
+            if (ddStartTime === null) {
+                ddStartTime = peakTime ?? time;
             }
 
-            // 현재 깊이보다 더 깊은 드로우다운이면 업데이트
+            // 더 깊어지면 저점 갱신
             if (dd > currentDepth) {
                 currentDepth = dd;
-                ddDownsideEndTime = new Date(String(trade["청산 시각"]));
+                troughTime = time;
             }
-        }
-        // 드로우다운이 0이고 이전에 드로우다운 상태였으면
-        else if (dd === 0 && wasInDrawdown) {
-            // 드로우다운 정보가 있는 경우에만 처리
-            if (ddDownsideStartTime !== null && ddDownsideEndTime !== null && currentDepth > 0) {
+        } else {
+            // 회복 (또는 계속 고점)
+            if (ddStartTime !== null && troughTime !== null && currentDepth > 0) {
                 depthList.push(currentDepth);
-
-                // 하락 기간 계산 (초 단위)
-                const downsideDuration =
-                    (ddDownsideEndTime.getTime() - ddDownsideStartTime.getTime()) / 1000;
-                downsideList.push(downsideDuration);
-
-                // 회복 기간 계산 (초 단위)
-                const recoveryDuration =
-                    (new Date(String(trade["청산 시각"])).getTime() - ddDownsideStartTime.getTime()) / 1000;
-                recoveryList.push(recoveryDuration);
-
-                // 변수 초기화
-                ddDownsideStartTime = null;
-                ddDownsideEndTime = null;
-                currentDepth = 0;
-                wasInDrawdown = false;
+                downsideList.push((troughTime.getTime() - ddStartTime.getTime()) / 1000);
+                recoveryList.push((time.getTime() - troughTime.getTime()) / 1000);
             }
+
+            ddStartTime = null;
+            troughTime = null;
+            currentDepth = 0;
+            peakTime = time;
         }
     }
 
-    // 마지막 거래가 드로우다운 상태인 경우 처리
-    if (wasInDrawdown && ddDownsideStartTime !== null && ddDownsideEndTime !== null && currentDepth > 0) {
+    // 마지막 거래가 드로우다운 상태인 경우: 하락은 기록, 아직 회복 전이므로 회복 기간은 없음
+    if (ddStartTime !== null && troughTime !== null && currentDepth > 0) {
         depthList.push(currentDepth);
-
-        // 하락 기간 계산
-        const downsideDuration =
-            (ddDownsideEndTime.getTime() - ddDownsideStartTime.getTime()) / 1000;
-        downsideList.push(downsideDuration);
-
-        // 아직 회복 중이므로 recoveryList에 추가하지 않음
+        downsideList.push((troughTime.getTime() - ddStartTime.getTime()) / 1000);
     }
 
     // 통계 계산

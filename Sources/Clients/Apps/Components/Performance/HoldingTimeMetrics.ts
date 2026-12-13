@@ -1,5 +1,4 @@
-import {formatDuration, parseDate} from './Utils.ts';
-import {parseHoldingTime} from '../TradeFilter/ParseHoldingTime';
+import {formatDuration, groupByTradeNumber, GroupedTrade, holdSecondsOf, parseDate} from './Utils.ts';
 
 interface HoldingTimeMetrics {
     avgHoldingTime: string;
@@ -96,14 +95,21 @@ export const calculateHoldingTimeMetrics = (trades: any[], config?: any): Holdin
         };
     }
 
-    // 모든 거래, 수익 거래, 손실 거래 분리
-    const allValidTrades = trades.filter(trade => trade["보유 시간"] !== undefined);
-    const profitTrades = trades.filter(trade =>
-        parseFloat(String(trade["순손익"])) > 0
-    );
-    const lossTrades = trades.filter(trade =>
-        parseFloat(String(trade["순손익"])) <= 0
-    );
+    // 거래 번호 단위로 나눔 (승률 · 손익과 같은 기준: 순손익 합 0 이상이 수익 거래)
+    //   보유 시간 평균 · 최대는 거래당 마지막 청산 줄(가장 오래 보유) 기준, 합계 · 참여율은 모든 줄의 보유 구간 병합
+    //   보유 시간은 청산 시각 − 진입 시각 (엔진 문자열은 큰 단위 두 개만 남아 아래 단위가 잘림)
+    const groups = groupByTradeNumber(trades).filter(g => g.rows.some(t => t["보유 시간"] !== undefined));
+    const longestRow = (g: GroupedTrade) => g.rows.reduce((best, t) =>
+        (holdSecondsOf(t) ?? -1) > (holdSecondsOf(best) ?? -1) ? t : best);
+    const profitGroups = groups.filter(g => g.pnl >= 0);
+    const lossGroups = groups.filter(g => g.pnl < 0);
+
+    const allValidTrades = groups.map(longestRow);
+    const profitTrades = profitGroups.map(longestRow);
+    const lossTrades = lossGroups.map(longestRow);
+    const allRows = groups.flatMap(g => g.rows);
+    const profitRows = profitGroups.flatMap(g => g.rows);
+    const lossRows = lossGroups.flatMap(g => g.rows);
 
     // 백테스팅 전체 기간 계산 (밀리초)
     const backtestingPeriodMs = calculateBacktestingPeriod(config);
@@ -122,7 +128,7 @@ export const calculateHoldingTimeMetrics = (trades: any[], config?: any): Holdin
         let validTradeCount = 0;
 
         tradeArray.forEach(trade => {
-            const seconds = parseHoldingTime(String(trade["보유 시간"]));
+            const seconds = holdSecondsOf(trade);
             if (seconds !== null) {
                 totalSeconds += seconds;
                 validTradeCount++;
@@ -140,7 +146,7 @@ export const calculateHoldingTimeMetrics = (trades: any[], config?: any): Holdin
         let maxSeconds = 0;
 
         tradeArray.forEach(trade => {
-            const seconds = parseHoldingTime(String(trade["보유 시간"]));
+            const seconds = holdSecondsOf(trade);
             if (seconds !== null && seconds > maxSeconds) {
                 maxSeconds = seconds;
             }
@@ -214,11 +220,11 @@ export const calculateHoldingTimeMetrics = (trades: any[], config?: any): Holdin
         lossAvgHoldingTime: calculateAverage(lossTrades),
         maxProfitHoldingTime: calculateMaximum(profitTrades),
         maxLossHoldingTime: calculateMaximum(lossTrades),
-        totalHoldingTime: calculateTotalWithMerge(allValidTrades),
-        profitTotalHoldingTime: calculateTotalWithMerge(profitTrades),
-        lossTotalHoldingTime: calculateTotalWithMerge(lossTrades),
-        marketParticipationRate: calculateMarketParticipationRate(allValidTrades),
-        profitMarketParticipationRate: calculateMarketParticipationRate(profitTrades),
-        lossMarketParticipationRate: calculateMarketParticipationRate(lossTrades)
+        totalHoldingTime: calculateTotalWithMerge(allRows),
+        profitTotalHoldingTime: calculateTotalWithMerge(profitRows),
+        lossTotalHoldingTime: calculateTotalWithMerge(lossRows),
+        marketParticipationRate: calculateMarketParticipationRate(allRows),
+        profitMarketParticipationRate: calculateMarketParticipationRate(profitRows),
+        lossMarketParticipationRate: calculateMarketParticipationRate(lossRows)
     };
 };

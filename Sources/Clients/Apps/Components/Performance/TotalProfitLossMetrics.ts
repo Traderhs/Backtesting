@@ -1,5 +1,5 @@
 import {TradeItem} from "@/Components/TradeFilter/TradeFilterContext";
-import {safeNumber} from './Utils.ts';
+import {groupByTradeNumber, safeNumber} from './Utils.ts';
 
 export interface TotalProfitLossMetricsResult {
     initialBalance: number;
@@ -34,14 +34,13 @@ export const calculateTotalProfitLossMetrics = (
     let profitTradeCount = 0;
     let lossTradeCount = 0;
 
-    actualTrades.forEach(trade => {
-        const netPnL = safeNumber(trade["순손익"]);
-
-        if (netPnL >= 0) {
-            totalProfit += netPnL;
+    // 거래 번호 단위로 합산해 수익 · 손실을 나눔 (승률 · 손익비와 같은 기준)
+    groupByTradeNumber(actualTrades).forEach(({pnl}) => {
+        if (pnl >= 0) {
+            totalProfit += pnl;
             profitTradeCount++;
-        } else if (netPnL < 0) {
-            totalLoss += netPnL; // 음수 그대로 합산
+        } else {
+            totalLoss += pnl; // 음수 그대로 합산
             lossTradeCount++;
         }
     });

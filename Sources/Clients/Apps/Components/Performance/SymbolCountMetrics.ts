@@ -36,12 +36,12 @@ export function calculateSymbolCountMetrics(actualTrades: Trade[]) {
 
     // 평균, 최대, 최소 심볼 개수 계산
     const totalSymbolCount = validSymbolCounts.reduce((sum, count) => sum + count, 0);
-    const avgCount = Math.round(totalSymbolCount / validSymbolCounts.length);
+    const avgCount = totalSymbolCount / validSymbolCounts.length;
     const maxCount = Math.max(...validSymbolCounts);
     const minCount = Math.min(...validSymbolCounts);
 
     return {
-        avgSymbolCount: isNaN(avgCount) ? '-' : Math.round(avgCount).toString(),
+        avgSymbolCount: isNaN(avgCount) ? '-' : (Math.round(avgCount * 100) / 100).toString(),
         maxSymbolCount: isNaN(maxCount) ? '-' : Math.round(maxCount).toString(),
         minSymbolCount: isNaN(minCount) ? '-' : Math.round(minCount).toString()
     };

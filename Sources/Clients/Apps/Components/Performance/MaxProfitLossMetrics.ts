@@ -1,5 +1,5 @@
 import {TradeItem} from "@/Components/TradeFilter/TradeFilterContext";
-import {formatDateTimeWithWeekday, parseDate, safeNumber} from './Utils.ts';
+import {formatDateTimeWithWeekday, groupByTradeNumber} from './Utils.ts';
 
 export interface MaxProfitLossMetricsResult {
     maxProfit: number | string;
@@ -12,85 +12,42 @@ export interface MaxProfitLossMetricsResult {
     maxLossTime: string;
 }
 
+/**
+ * 최대 순수익 · 최대 순손실
+ * - 거래 번호 단위 (분할 청산 줄은 합산, 시각은 마지막 청산)
+ * - 같은 값이면 더 최근 거래
+ */
 export const calculateMaxProfitLossMetrics = (
     actualTrades: TradeItem[]
 ): MaxProfitLossMetricsResult => {
-    if (!actualTrades || actualTrades.length === 0) {
-        return {
-            maxProfit: 0,
-            maxProfitIndividualRate: '0.00%',
-            maxProfitTotalRate: '0.00%',
-            maxProfitTime: '-',
-            maxLoss: '-',
-            maxLossIndividualRate: '-',
-            maxLossTotalRate: '-',
-            maxLossTime: '-',
-        };
-    }
+    const groups = groupByTradeNumber(actualTrades || []);
 
-    let maxProfitTrade = null;
-    let maxLossTrade = null;
-    let hasNegativeTrade = false;
-    let hasPositiveTrade = false;
-    let maxProfit = -Infinity;
-    let maxLoss = 0;
+    const later = (a: Date | null, b: Date | null) => !!a && (!b || a > b);
+    let best: ReturnType<typeof groupByTradeNumber>[number] | null = null;
+    let worst: ReturnType<typeof groupByTradeNumber>[number] | null = null;
 
-    // 모든 거래를 순회하며 최대 순수익과 최대 순손실 거래 찾기
-    for (const trade of actualTrades) {
-        const pnl = safeNumber(trade["순손익"]);
-        const tradeDate = parseDate(String(trade["청산 시각"]));
-
-        // 최대 순수익 거래 업데이트 (0과 같거나 큰 거래만)
-        if (pnl >= 0) {
-            hasPositiveTrade = true;
-            if (pnl > maxProfit ||
-                (pnl === maxProfit &&
-                    tradeDate &&
-                    maxProfitTrade &&
-                    parseDate(String(maxProfitTrade["청산 시각"])) !== null &&
-                    tradeDate > parseDate(String(maxProfitTrade["청산 시각"]))!)) {
-                maxProfitTrade = trade;
-                maxProfit = pnl;
-            }
+    for (const g of groups) {
+        // 수익 거래 (0 포함)
+        if (g.pnl >= 0 && (!best || g.pnl > best.pnl || (g.pnl === best.pnl && later(g.lastExitTime, best.lastExitTime)))) {
+            best = g;
         }
 
-        // 최대 순손실 거래 업데이트 (음수인 손실 거래만 대상)
-        if (pnl < 0 && (pnl < maxLoss ||
-            (pnl === maxLoss &&
-                tradeDate &&
-                maxLossTrade &&
-                parseDate(String(maxLossTrade["청산 시각"])) !== null &&
-                tradeDate > parseDate(String(maxLossTrade["청산 시각"]))!))) {
-            maxLossTrade = trade;
-            maxLoss = pnl;
-            hasNegativeTrade = true;
+        // 손실 거래 (음수만)
+        if (g.pnl < 0 && (!worst || g.pnl < worst.pnl || (g.pnl === worst.pnl && later(g.lastExitTime, worst.lastExitTime)))) {
+            worst = g;
         }
     }
 
-    // 값 추출 및 사용
-    const maxProfitValue = hasPositiveTrade && maxProfitTrade ? safeNumber(maxProfitTrade["순손익"]) : '-';
-
-    // 음수 거래가 있을 때만 실제 값 사용, 아니면 '-' 반환
-    const maxLossValue = hasNegativeTrade && maxLossTrade ? safeNumber(maxLossTrade["순손익"]) : '-';
-
-    // 거래 데이터에서 직접 개별/전체 순손익률 값 사용
-    const maxProfitIndividualRate = hasPositiveTrade && maxProfitTrade ? String(maxProfitTrade["개별 순손익률"] || '0.00%') : '-';
-    const maxProfitTotalRate = hasPositiveTrade && maxProfitTrade ? String(maxProfitTrade["전체 순손익률"] || '0.00%') : '-';
-
-    const maxLossIndividualRate = hasNegativeTrade && maxLossTrade ? String(maxLossTrade["개별 순손익률"] || '0.00%') : '-';
-    const maxLossTotalRate = hasNegativeTrade && maxLossTrade ? String(maxLossTrade["전체 순손익률"] || '0.00%') : '-';
-
-    const maxProfitTime = hasPositiveTrade && maxProfitTrade ? formatDateTimeWithWeekday(parseDate(String(maxProfitTrade["청산 시각"]))) : '-';
-    const maxLossTime = hasNegativeTrade && maxLossTrade ? formatDateTimeWithWeekday(parseDate(String(maxLossTrade["청산 시각"]))) : '-';
+    const rate = (v: number) => `${v.toFixed(2)}%`;
 
     return {
-        maxProfit: maxProfitValue,
-        maxProfitIndividualRate,
-        maxProfitTotalRate,
-        maxProfitTime,
-        maxLoss: maxLossValue,
-        maxLossIndividualRate,
-        maxLossTotalRate,
-        maxLossTime,
+        maxProfit: best ? best.pnl : '-',
+        maxProfitIndividualRate: best ? rate(best.individualRate) : '-',
+        maxProfitTotalRate: best ? rate(best.totalRate) : '-',
+        maxProfitTime: best ? formatDateTimeWithWeekday(best.lastExitTime) : '-',
+        maxLoss: worst ? worst.pnl : '-',
+        maxLossIndividualRate: worst ? rate(worst.individualRate) : '-',
+        maxLossTotalRate: worst ? rate(worst.totalRate) : '-',
+        maxLossTime: worst ? formatDateTimeWithWeekday(worst.lastExitTime) : '-',
     };
 };
