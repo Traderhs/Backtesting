@@ -1,5 +1,6 @@
 const fsPromises = require("fs").promises;
 const path = require("path");
+const zlib = require("zlib");
 const axios = require('axios');
 
 // =====================================================================================================================
@@ -326,6 +327,14 @@ async function initializeFallbackImage(iconDir) {
 let hyparquetPromise = null;
 const loadHyparquet = () => hyparquetPromise ??= import("hyparquet");
 
+// hyparquet 기본 지원은 SNAPPY 뿐이라 엔진이 쓰는 나머지 압축은 Node 내장 zlib 으로 풂
+const toBytes = (buf) => new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+const PARQUET_COMPRESSORS = {
+    BROTLI: (input) => toBytes(zlib.brotliDecompressSync(input)),
+    GZIP: (input) => toBytes(zlib.gunzipSync(input)),
+    ...(typeof zlib.zstdDecompressSync === "function" ? {ZSTD: (input) => toBytes(zlib.zstdDecompressSync(input))} : {})
+};
+
 const COLUMN_CACHE_MAX = 160;              // 1분봉 파일 하나(1만 행 × 6열) ≈ 0.5MB → 최대 ≈ 80MB
 const columnCache = new Map();             // key: `${filePath}|${columns}` → {rows, cols}
 const fileInfoCache = {};
@@ -368,7 +377,7 @@ async function readColumns(filePath, columns, timeColumn) {
     });
 
     await parquetRead({
-        file, metadata, columns, utf8: false,
+        file, metadata, columns, utf8: false, compressors: PARQUET_COMPRESSORS,
         onChunk: ({columnName, columnData, rowStart}) => {
             const out = cols[columnName];
             if (!out) {
