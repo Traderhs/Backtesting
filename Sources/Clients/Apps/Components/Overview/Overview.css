@@ -1,0 +1,854 @@
+/* =================================================================
+   오버뷰
+   - 핵심 지표(4칸 × 2줄) → 자산 곡선 → 심볼별 순손익 · 최근 거래
+   - 넓이에 따라 지표 칸 수가 바뀜 (본문 넓이 기준 컨테이너 쿼리)
+   - 글자 크기는 앱 셸 기준(본문 14 · 컨트롤 13.5 · 보조 12.5)
+   ================================================================= */
+
+.ov-root {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    overflow-y: auto;
+    color: var(--bb-t1);
+    font-family: var(--bb-font);
+    container-name: ov;
+    container-type: inline-size;
+}
+
+.ov-page {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-sizing: border-box;
+
+    /* 이보다 좁으면 더 구기지 않고 옆으로 스크롤 */
+    min-width: 320px;
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 24px 32px 48px;
+}
+
+.ov-root .num {
+    font-variant-numeric: tabular-nums;
+}
+
+.ov-root .up {
+    color: var(--bb-up);
+}
+
+.ov-root .dn {
+    color: var(--bb-dn);
+}
+
+/* 한 줄 글자는 글자 높이 기준으로 세로 중앙 (theme.css 와 같은 방식)
+   잘라 둔 글자는 정수 높이 줄(.ov 의 각 칸) 안에서 가운데 정렬 → 소수 픽셀 위치가 생기지 않음 */
+.ov-kpi-h h3,
+.ov-kpi-h > span,
+.ov-kpi-v > span,
+.ov-pair > i,
+.ov-pair > b,
+.ov-note,
+.ov-years i > span,
+.ov-years b > span,
+.ov-gauge-ticks span,
+.ov-card-t h3,
+.ov-card-t > span,
+.ov-chip > span,
+.ov-link > span,
+.ov-sym-n b > span,
+.ov-sym-n i > span,
+.ov-sym-v,
+.ov-dir > span,
+.ov-trade-t b > span,
+.ov-trade-t .ex > span,
+.ov-trade-n > i > span,
+.ov-trade-v b > span,
+.ov-trade-v i > span,
+.ov-stat > * > span,
+.ov-cmp-k,
+.ov-cmp-v {
+    text-box: trim-both cap alphabetic;
+}
+
+/* 정수 높이 한 줄 칸 */
+.ov-stat > *,
+.ov-years i,
+.ov-years b,
+.ov-sym-n b,
+.ov-sym-n i,
+.ov-trade-t b,
+.ov-trade-t .ex,
+.ov-trade-n > i,
+.ov-trade-v b,
+.ov-trade-v i {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
+/* 잘라 둔 글자 + 말줄임: 받침 · 꼬리가 잘리지 않게 위아래 여유 */
+.ov-stat > b > span,
+.ov-years b > span,
+.ov-sym-n b > span,
+.ov-trade-t .ex > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-block: -4px;
+    padding-block: 4px;
+}
+
+/* ---------- 카드 공통 ---------- */
+
+.ov-card {
+    box-sizing: border-box;
+    min-width: 0;
+    border: 1px solid var(--bb-line);
+    border-radius: 12px;
+    background: var(--bb-card);
+}
+
+.ov-card-h {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    min-height: 28px;
+    padding: 14px 16px 0;
+}
+
+.ov-card-t {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    height: 28px;
+    margin-right: auto;
+}
+
+.ov-card-t h3 {
+    margin: 0;
+    color: var(--bb-t1);
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.ov-card-t > span {
+    color: var(--bb-t3);
+    font-size: 12.5px;
+    white-space: nowrap;
+}
+
+.ov-pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 14px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.ov-pair i {
+    color: var(--bb-t3);
+    font-style: normal;
+}
+
+.ov-pair b {
+    color: var(--bb-t2);
+    font-weight: 500;
+}
+
+.ov-pair b.up {
+    color: var(--bb-up);
+}
+
+.ov-pair b.dn {
+    color: var(--bb-dn);
+}
+
+/* ---------- 핵심 지표 ---------- */
+
+.ov-kpis {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.ov-kpi {
+    display: flex;
+    flex-direction: column;
+    min-height: 176px;
+    padding: 16px;
+}
+
+.ov-kpi-h {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 20px;
+}
+
+.ov-kpi-h h3 {
+    flex: none;
+    margin: 0;
+    color: var(--bb-t2);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.ov-kpi-h > span {
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    color: var(--bb-t3);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-block: 4px;
+}
+
+.ov-kpi-v {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--bb-t1);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.ov-kpi-v {
+    height: 32px;
+    margin-top: 12px;
+    font-size: 26px;
+    letter-spacing: -0.015em;
+}
+
+.ov-kpi-viz {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: 36px;
+    margin-top: 14px;
+}
+
+.ov-kpi-f {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+
+    /* 한 줄에 안 들어가면 겹치지 않고 다음 줄로 */
+    gap: 8px;
+    min-height: 14px;
+    margin-top: 12px;
+}
+
+.ov-note {
+    color: var(--bb-t3);
+    font-size: 11.5px;
+    white-space: nowrap;
+}
+
+/* 연도별 수익률 */
+.ov-years {
+    display: grid;
+    gap: 4px;
+    grid-template-columns: repeat(auto-fill, minmax(54px, 1fr));
+}
+
+.ov-years > div {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 6px;
+    border-radius: 6px;
+    background: var(--bb-fill);
+}
+
+.ov-years i {
+    height: 13px;
+    color: var(--bb-t3);
+    font-size: 11px;
+    font-style: normal;
+}
+
+.ov-years b {
+    height: 14px;
+    color: var(--bb-t2);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+/* 작은 그래프 */
+.ov-spark {
+    display: block;
+    width: 100%;
+    height: 40px;
+    overflow: visible;
+}
+
+.ov-spark-area.dn {
+    fill: rgb(245 80 106 / 14%);
+}
+
+.ov-spark-line.dn {
+    fill: none;
+    stroke: var(--bb-dn);
+    stroke-linejoin: round;
+    stroke-width: 1.25;
+}
+
+.ov-spark-area.eq {
+    fill: rgb(233 184 78 / 12%);
+}
+
+.ov-spark-line.eq {
+    fill: none;
+    stroke: var(--bb-gold);
+    stroke-linejoin: round;
+    stroke-width: 1.25;
+}
+
+.ov-spark-base {
+    stroke: rgb(255 255 255 / 22%);
+    stroke-dasharray: 3 3;
+    stroke-width: 1;
+}
+
+.ov-cmp {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ov-cmp-row {
+    display: grid;
+    align-items: center;
+    gap: 10px;
+    grid-template-columns: auto minmax(24px, 1fr) auto;
+    height: 14px;
+}
+
+.ov-cmp-k {
+    color: var(--bb-t3);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.ov-cmp-v {
+    color: var(--bb-t2);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.ov-meter {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: var(--bb-fill);
+}
+
+.ov-meter > i {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+}
+
+.ov-meter > i.up {
+    background: rgb(47 203 140 / 75%);
+}
+
+.ov-meter > i.dn {
+    background: rgb(245 80 106 / 75%);
+}
+
+.ov-bar {
+    fill: rgb(233 184 78 / 55%);
+}
+
+.ov-split {
+    display: flex;
+    gap: 2px;
+    height: 6px;
+}
+
+.ov-split > i {
+    min-width: 2px;
+    border-radius: 3px;
+}
+
+.ov-split > i.up {
+    background: var(--bb-up);
+}
+
+.ov-split > i.dn {
+    background: var(--bb-dn);
+}
+
+.ov-gauge-track {
+    position: relative;
+    display: flex;
+    gap: 2px;
+    height: 6px;
+}
+
+.ov-gauge-track > i {
+    flex: 1;
+    border-radius: 3px;
+}
+
+.ov-gauge-track > i.z1 {
+    background: rgb(245 80 106 / 45%);
+}
+
+.ov-gauge-track > i.z2 {
+    background: rgb(233 184 78 / 45%);
+}
+
+.ov-gauge-track > i.z3 {
+    background: rgb(47 203 140 / 45%);
+}
+
+.ov-gauge-track > b {
+    position: absolute;
+    top: -4px;
+    width: 4px;
+    height: 14px;
+    margin-left: -2px;
+    border-radius: 2px;
+    background: var(--bb-t1);
+    box-shadow: 0 0 0 2px var(--bb-card);
+}
+
+.ov-gauge-ticks {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 10px;
+}
+
+.ov-gauge-ticks span {
+    color: var(--bb-t3);
+    font-size: 11px;
+}
+
+/* ---------- 자산 곡선 ---------- */
+
+.ov-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    box-sizing: border-box;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--bb-line2);
+    border-radius: 7px;
+    background: var(--bb-fill);
+    color: var(--bb-t2);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    cursor: pointer;
+}
+
+.ov-chip:hover {
+    background: var(--bb-fill-hover);
+    color: var(--bb-t1);
+}
+
+.ov-chip:active {
+    background: var(--bb-fill-press);
+}
+
+.ov-chip.on {
+    border-color: var(--bb-sel-line);
+    background: var(--bb-sel);
+    color: var(--bb-gold2);
+}
+
+.ov-chip.on:hover {
+    border-color: rgb(233 184 78 / 40%);
+    background: var(--bb-sel-hover);
+}
+
+.ov-chip.on:active {
+    background: var(--bb-sel-press);
+}
+
+/* 로그 스케일 (정사각 'L') */
+.ov-log {
+    justify-content: center;
+    width: 28px;
+    padding: 0;
+    font-weight: 600;
+}
+
+.ov-equity-body {
+    height: 440px;
+    margin-top: 12px;
+    padding: 0 12px 0 8px;
+}
+
+.ov-equity-chart {
+    position: relative;
+    width: 100%;
+    height: 100%;
+
+    /* 숨은 툴팁이 이전 위치에 남아 가로 스크롤을 만들지 않게 */
+    overflow: clip;
+    isolation: isolate;
+}
+
+/* 차트 컨테이너가 400px 최소 높이를 갖고 있어 상자 높이에 맞춤 */
+.ov-equity-chart #equity-curve-container {
+    min-height: 0 !important;
+}
+
+.ov-equity-f {
+    display: grid;
+    gap: 16px 24px;
+    grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
+    margin-top: 8px;
+    padding: 16px;
+    border-top: 1px solid var(--bb-line);
+}
+
+.ov-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.ov-stat > i {
+    height: 14px;
+    color: var(--bb-t3);
+    font-size: 12px;
+    font-style: normal;
+}
+
+.ov-stat > b {
+    height: 18px;
+    color: var(--bb-t1);
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.ov-stat > em {
+    height: 14px;
+    color: var(--bb-t3);
+    font-size: 12px;
+    font-style: normal;
+    white-space: nowrap;
+}
+
+/* ---------- 목록 카드 ---------- */
+
+.ov-lists {
+    display: grid;
+    align-items: start;
+    gap: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ov-list-card {
+    display: flex;
+    flex-direction: column;
+}
+
+.ov-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 28px;
+    margin-right: -6px;
+    padding: 0 6px 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--bb-t2);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease;
+    cursor: pointer;
+}
+
+.ov-link:hover {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t1);
+}
+
+.ov-link:active {
+    background: var(--bb-ghost-press);
+}
+
+.ov-list {
+    max-height: 400px;
+    margin: 8px 0 0;
+    padding: 0 16px 6px;
+    overflow-y: auto;
+    list-style: none;
+}
+
+.ov-list > li {
+    display: grid;
+    align-items: center;
+    gap: 12px;
+    box-sizing: border-box;
+    min-width: 0;
+    height: 56px;
+
+    /* 구분선은 그림자로 (테두리면 안쪽 높이가 55px이 돼 소수 픽셀 중앙) */
+    box-shadow: inset 0 1px 0 var(--bb-line);
+}
+
+.ov-list > li:first-child {
+    box-shadow: none;
+}
+
+.ov-logo {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.ov-logo.ph {
+    background: var(--bb-fill-hover);
+}
+
+.ov-sym {
+    grid-template-columns: 24px minmax(0, 1.1fr) minmax(48px, 1fr) minmax(72px, auto);
+}
+
+.ov-sym-n,
+.ov-trade-n {
+    display: flex;
+    flex-direction: column;
+    gap: 7px; /* 윗줄 14 · 아랫줄 13: 두 줄 글자 잉크가 행 가운데에 오도록 */
+    min-width: 0;
+}
+
+.ov-sym-n b {
+    height: 14px;
+    color: var(--bb-t1);
+    font-size: 13.5px;
+    font-weight: 500;
+}
+
+.ov-sym-n i,
+.ov-trade-n > i {
+    height: 13px;
+    color: var(--bb-t3);
+    font-size: 12px;
+    font-style: normal;
+    white-space: nowrap;
+}
+
+.ov-sym-bar {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: var(--bb-fill);
+}
+
+.ov-sym-bar > i {
+    display: block;
+    min-width: 2px;
+    height: 100%;
+    border-radius: 3px;
+}
+
+.ov-sym-bar > i.up {
+    background: rgb(47 203 140 / 75%);
+}
+
+.ov-sym-bar > i.dn {
+    background: rgb(245 80 106 / 75%);
+}
+
+.ov-sym-v {
+    color: var(--bb-t2);
+    font-size: 13.5px;
+    font-weight: 500;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.ov-trade {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+}
+
+.ov-trade-t {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    height: 14px;
+}
+
+.ov-dir {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    height: 14px;
+    font-size: 12.5px;
+    font-weight: 500;
+    font-style: normal;
+}
+
+.ov-trade-t b {
+    flex: none;
+    height: 14px;
+    color: var(--bb-t1);
+    font-size: 13.5px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.ov-trade-t .ex {
+    height: 14px;
+    color: var(--bb-t3);
+    font-size: 12.5px;
+}
+
+.ov-trade-v {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 7px;
+}
+
+.ov-trade-v b {
+    justify-content: flex-end;
+    height: 14px;
+    font-size: 13.5px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.ov-trade-v i {
+    justify-content: flex-end;
+    height: 13px;
+    font-size: 12px;
+    font-style: normal;
+    white-space: nowrap;
+}
+
+/* 손익률: 개별 · 전체 두 묶음을 띄워 나란히 (이름은 작고 흐리게, 값만 색) */
+.ov-trade-r {
+    display: flex;
+    gap: 14px;
+}
+
+.ov-trade-r i {
+    gap: 5px;
+}
+
+.ov-trade-r small {
+    color: var(--bb-t3);
+    font-size: 11px;
+    text-box: trim-both cap alphabetic;
+}
+
+/* ---------- 넓이별 배치 ---------- */
+
+/* 좁음: 지표 2칸, 목록 한 줄씩 */
+@container ov (width < 900px) {
+    .ov-kpis {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .ov-lists {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@container ov (width < 760px) {
+    .ov-page {
+        padding: 16px 20px 40px;
+    }
+
+    .ov-equity-body {
+        height: 360px;
+    }
+}
+
+@container ov (width < 520px) {
+    .ov-kpis {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .ov-page {
+        padding-inline: 16px;
+    }
+
+    /* 심볼 이름이 잘리지 않게 막대를 줄임 */
+    .ov-sym {
+        grid-template-columns: 24px minmax(88px, 1.4fr) minmax(24px, 0.6fr) minmax(64px, auto);
+    }
+}
+
+/* 아주 좁음: 손익률 · 금액은 아랫줄로 (이름 · 시각과 겹치거나 잘리지 않게) */
+@container ov (width < 440px) {
+    .ov-list > .ov-trade {
+        align-content: center;
+        row-gap: 9px;
+        height: 79px; /* 14 + 7 + 13 + 9 + 14, 위아래 11 */
+    }
+
+    .ov-trade-n {
+        grid-column: 2 / -1;
+    }
+
+    .ov-trade-v {
+        display: contents;
+    }
+
+    .ov-trade-v b,
+    .ov-trade-r {
+        grid-row: 2;
+    }
+
+    .ov-trade-v b {
+        grid-column: 3;
+    }
+
+    .ov-trade-r {
+        grid-column: 2;
+    }
+}
+
+/* 더 좁음: 금액 · 손익률도 한 줄씩 */
+@container ov (width < 400px) {
+    .ov-list > .ov-trade {
+        height: 102px;
+    }
+
+    .ov-trade-v b,
+    .ov-trade-r {
+        grid-column: 2 / -1;
+        justify-self: start;
+    }
+
+    .ov-trade-r {
+        grid-row: 3;
+    }
+
+    .ov-trade > .ov-logo {
+        align-self: start;
+    }
+}

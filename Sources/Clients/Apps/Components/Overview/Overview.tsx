@@ -1,456 +1,385 @@
-'use client'
+import {SymbolName} from '@/Components/Common/SymbolName';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {motion} from 'framer-motion';
-import {useTradeFilter} from '@/Components/TradeFilter';
-import {formatDollar, formatPercent} from '@/Components/Performance/Utils';
+import {ChevronRight} from 'lucide-react';
+import {NoTradesMessage, useTradeData} from '@/Components/TradeFilter';
+import {smoothWheel} from '@/Components/Common/SmoothScroll';
 import EquityCurve from '@/Components/Plot/EquityCurve';
 import {calculatePerformanceMetrics} from '@/Components/Performance/Report';
 import LoadingSpinner from '@/Components/Common/LoadingSpinner';
-import NoDataMessage from '@/Components/Common/NoDataMessage';
+import {
+    CompareBars,
+    computeExtras,
+    DrawdownSpark,
+    EquitySpark,
+    FitValue,
+    fmtCompact,
+    fmtDate,
+    fmtDateTime,
+    fmtMoney,
+    fmtNum,
+    fmtPct,
+    fmtPctShort,
+    MonthBars,
+    pct,
+    SharpeGauge,
+    SplitBar,
+    SymbolLogo,
+    tone
+} from './OverviewParts';
+import {parseDate, safeNumber} from '@/Components/Performance/Utils';
+import {parseHoldingTime} from '@/Components/TradeFilter/ParseHoldingTime';
+import './Overview.css';
 
-// 지표 정보 정의
-const metrics = [
-    {id: 'totalProfitLoss', title: '순손익'},
-    {id: 'cagr', title: 'CAGR'},
-    {id: 'mdd', title: 'MDD'},
-    {id: 'winRate', title: '승률'},
-    {id: 'profitFactor', title: '손익비'},
-    {id: 'sharpeRatio', title: '샤프 지수'},
-    {id: 'totalTradeCount', title: '진입 횟수'}
-];
+/**
+ * 오버뷰
+ * - 핵심 지표(순손익 + 6개 카드) → 자산 곡선 → 심볼별 순손익 · 최근 거래
+ * - 지표 계산 · 로딩 판단 로직은 기존 그대로, 화면 구성만 새로 함
+ */
 
-// 메트릭스 카드 컴포넌트 (별도 컴포넌트로 분리하고 memo로 최적화)
-interface MetricsCardProps {
-    metric: { id: string; title: string };
-    index: number;
-    metricsData: any;
+type MetricsData = NonNullable<ReturnType<typeof calculatePerformanceMetrics>>;
+
+// 다른 화면으로 이동 (앱 공통 탭 전환 이벤트)
+const openTab = (tab: string, config?: any) => {
+    window.dispatchEvent(new CustomEvent('backboard.selectTab', {detail: {tab, config, direction: 'right'}}));
+};
+
+/* ---------- 핵심 지표 ---------- */
+
+function Kpi({title, sub, value, compact, valueTone, children, foot}: {
+    title: string;
+    sub?: React.ReactNode;
+    value: string;
+    compact?: string;
+    valueTone?: string;
+    children?: React.ReactNode;
+    foot?: React.ReactNode;
+}) {
+    return (
+        <section className="ov-card ov-kpi">
+            <header className="ov-kpi-h">
+                <h3>{title}</h3>
+                {sub && <span>{sub}</span>}
+            </header>
+            <FitValue className={`ov-kpi-v num${valueTone ? ` ${valueTone}` : ''}`} full={value} compact={compact}/>
+            {children && <div className="ov-kpi-viz">{children}</div>}
+            {foot && <footer className="ov-kpi-f">{foot}</footer>}
+        </section>
+    );
 }
 
-const MetricsCard = React.memo(({metric, index, metricsData}: MetricsCardProps) => {
-    const [fontSize, setFontSize] = useState(27);
-    const [displayValue, setDisplayValue] = useState<{ sourceValue: string; value: string } | null>(null);
-    const valueRef = useRef<HTMLDivElement>(null);
+// 아래쪽 '이름 값' 한 쌍
+// full: 줄여 보인 값의 전체 값 (다르면 툴팁)
+const Pair = ({k, v, t, full}: { k: string; v: React.ReactNode; t?: string; full?: string }) => (
+    <span className="ov-pair"><i>{k}</i><b className={`num${t ? ` ${t}` : ''}`} data-full={full}
+                                           data-tip={full !== undefined && full !== v ? full : undefined}>{v}</b></span>
+);
 
-    // 지표 데이터 매핑 함수 (소수점 제거 옵션 추가)
-    const getMetricValue = (metricId: string, data: any, removeDecimal = false) => {
-        switch (metricId) {
-            case 'totalProfitLoss':
-                const profitLoss = parseFloat(data.totalProfitLossMetrics.totalProfitLoss);
-                if (removeDecimal) {
-                    return '$' + Math.round(profitLoss).toLocaleString('en-US');
-                }
-                return formatDollar(profitLoss);
-            case 'totalProfitLossPercent':
-                const percent = data.totalProfitLossMetrics.totalProfitLossPercent;
-                if (removeDecimal) {
-                    const numVal = parseFloat(percent);
-                    return isNaN(numVal) ? '0%' : Math.round(numVal).toLocaleString('en-US') + '%';
-                }
-                return formatPercent(percent);
-            case 'cagr':
-                const cagr = data.agrMetrics.cagr;
-                if (removeDecimal) {
-                    const numVal = parseFloat(cagr);
-                    return isNaN(numVal) ? '-' : Math.round(numVal).toLocaleString('en-US') + '%';
-                }
-                return formatPercent(cagr);
-            case 'mdd':
-                const mdd = data.riskRewardMetrics.mdd;
-                if (removeDecimal) {
-                    const numVal = parseFloat(mdd);
-                    return isNaN(numVal) ? '0%' : Math.round(numVal).toLocaleString('en-US') + '%';
-                }
-                return formatPercent(mdd);
-            case 'winRate':
-                const winRate = data.riskRewardMetrics.winRate;
-                if (removeDecimal) {
-                    const numVal = parseFloat(winRate);
-                    return isNaN(numVal) ? '0%' : Math.round(numVal).toLocaleString('en-US') + '%';
-                }
-                return formatPercent(winRate);
-            case 'profitFactor':
-                const profitFactor = data.riskRewardMetrics.profitFactor;
-                if (profitFactor === "∞") return "∞";
-                const numVal = parseFloat(profitFactor);
-                if (isNaN(numVal)) return '0.00';
-                if (removeDecimal) {
-                    return Math.round(numVal).toLocaleString('en-US');
-                }
-                return numVal.toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                });
-            case 'sharpeRatio':
-                const sharpeRatio = parseFloat(data.riskAdjustedReturnMetrics.sharpeRatio);
-                if (isNaN(sharpeRatio)) return '0.00';
-                if (removeDecimal) {
-                    return Math.round(sharpeRatio).toLocaleString('en-US');
-                }
-                return sharpeRatio.toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2
-                });
-            case 'totalTradeCount':
-                const tradeCount = parseInt(data.tradeCountMetrics.totalTradeCount);
-                return isNaN(tradeCount) ? '0회' : tradeCount.toLocaleString('en-US') + '회';
-            default:
-                return '0';
-        }
+function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }) {
+    const pl = m.totalProfitLossMetrics;
+    const net = Number(pl.totalProfitLoss);
+    const netPct = pct(pl.totalProfitLossPercent);
+    const profit = typeof pl.totalProfit === 'number' ? pl.totalProfit : 0;
+    const loss = typeof pl.totalLoss === 'number' ? pl.totalLoss : 0;
+
+    const cagr = pct(m.agrMetrics.cagr);
+    const mdd = pct(m.riskRewardMetrics.mdd);
+    const win = pct(m.riskRewardMetrics.winRate);
+    const pfRaw = m.riskRewardMetrics.profitFactor;
+    const pf = pfRaw === '∞' ? Infinity : pct(pfRaw);
+    const sharpe = pct(m.riskAdjustedReturnMetrics.sharpeRatio);
+    const count = parseInt(String(m.tradeCountMetrics.totalTradeCount).replace(/,/g, ''));
+    const wins = parseInt(String(m.tradeCountMetrics.profitTradeCount).replace(/,/g, '')) || pl.profitTradeCount;
+    const losses = parseInt(String(m.tradeCountMetrics.lossTradeCount).replace(/,/g, '')) || pl.lossTradeCount;
+    const ht = m.holdingTimeMetrics;
+
+    const years = (x?.years ?? []).slice(-8);
+    // 수익 · 손실 거래 최장 보유 시간 중 긴 쪽
+    const longestHold = (a: string, b: string) => {
+        const sa = parseHoldingTime(String(a || '')) ?? -1;
+        const sb = parseHoldingTime(String(b || '')) ?? -1;
+        return (sa >= sb ? a : b) || '-';
     };
+    const perCount = (v: string) => (/^[\d.,]+$/.test(String(v)) ? `${v}회` : String(v));
+    const num = (v: number, d = 2) => (isFinite(v) ? v.toLocaleString('en-US', {
+        minimumFractionDigits: d,
+        maximumFractionDigits: d
+    }) : '-');
+    const signed = (v: number, d = 2) => (isFinite(v) ? `${v < 0 ? '−' : ''}${num(Math.abs(v), d)}` : '-');
 
-    const rawMetricValue = getMetricValue(metric.id, metricsData);
-    const currentDisplayValue = displayValue?.sourceValue === rawMetricValue
-        ? displayValue.value
-        : rawMetricValue;
-    const currentFontSize = displayValue?.sourceValue === rawMetricValue ? fontSize : 27;
-    const totalProfitLossPercent = getMetricValue(
-        'totalProfitLossPercent',
-        metricsData,
-        metric.id === 'totalProfitLoss' && currentDisplayValue !== rawMetricValue
-    );
-
-    // 텍스트 크기 조정 함수
-    const adjustTextSize = useCallback(() => {
-        const sourceValue = getMetricValue(metric.id, metricsData, false);
-
-        if (!valueRef.current) {
-            setDisplayValue(null);
-            setFontSize(27);
-            return;
-        }
-
-        const container = valueRef.current.closest('div[style*="padding: 1.2rem"]');
-        if (!container) {
-            setDisplayValue(null);
-            setFontSize(27);
-            return;
-        }
-
-        // 카드 고정 너비 (패딩 제외한 실제 텍스트 공간)
-        const maxWidth = container.clientWidth - 40; // 패딩 2.4rem = 38.4px 정도
-
-        // 원본 값 시도
-        let currentValue = sourceValue;
-        let currentFontSize = 27; // Adjusted font size
-
-        // 임시 측정용 엘리먼트 생성
-        const measureElement = document.createElement('div');
-        measureElement.style.position = 'absolute';
-        measureElement.style.visibility = 'hidden';
-        measureElement.style.whiteSpace = 'nowrap';
-        measureElement.style.fontWeight = '700';
-        measureElement.style.fontFamily = getComputedStyle(valueRef.current).fontFamily;
-        document.body.appendChild(measureElement);
-
-        // 먼저 원본 값으로 시도
-        measureElement.style.fontSize = currentFontSize + 'px';
-        measureElement.textContent = currentValue;
-
-        if (measureElement.scrollWidth > maxWidth) {
-            // 소수점 제거된 값으로 시도
-            const valueWithoutDecimal = getMetricValue(metric.id, metricsData, true);
-            measureElement.textContent = valueWithoutDecimal;
-
-            if (measureElement.scrollWidth <= maxWidth) {
-                // 소수점만 제거해도 되는 경우
-                currentValue = valueWithoutDecimal;
-            } else {
-                // 소수점 제거해도 안 되면 폰트 크기 점진적 감소 (소수점 제거된 값으로)
-                currentValue = valueWithoutDecimal;
-
-                while (measureElement.scrollWidth > maxWidth && currentFontSize > 12) {
-                    currentFontSize -= 1;
-                    measureElement.style.fontSize = currentFontSize + 'px';
-                }
-            }
-        }
-
-        document.body.removeChild(measureElement);
-
-        setDisplayValue({sourceValue, value: currentValue});
-        setFontSize(currentFontSize);
-    }, [metric.id, metricsData]);
-
-    // 메트릭 데이터 변경 시 텍스트 크기 조정
-    useEffect(() => {
-        adjustTextSize();
-    }, [adjustTextSize]);
-
-    // 윈도우 리사이즈 시 텍스트 크기 재조정
-    useEffect(() => {
-        const handleResize = () => adjustTextSize();
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, [adjustTextSize]);
-
-    // 자동 전환 시(또는 tabActive 이벤트를 놓친 경우)도 확실히 재측정하도록 탭 활성 이벤트를 수신
-    useEffect(() => {
-        const onTabActive = (ev: Event) => {
-            try {
-                const detail = (ev as CustomEvent).detail as any;
-
-                // 전역 이벤트에서 탭명이 넘어오면 확인
-                if (detail && detail.newTab && detail.newTab !== 'Overview') {
-                    return;
-                }
-            } catch (e) {
-                // 무시
-            }
-
-            // 강제로 재측정
-            adjustTextSize();
-        };
-
-        const onGlobalSelect = (ev: Event) => {
-            try {
-                const d = (ev as CustomEvent).detail as any;
-                if (!d || d.tab !== 'Overview') {
-                    return;
-                }
-            } catch (e) {
-                // 무시
-            }
-            adjustTextSize();
-        };
-
-        window.addEventListener('tabActive', onTabActive as EventListener);
-        window.addEventListener('backboard.selectTab', onGlobalSelect as EventListener);
-
-        return () => {
-            window.removeEventListener('tabActive', onTabActive as EventListener);
-            window.removeEventListener('backboard.selectTab', onGlobalSelect as EventListener);
-        };
-    }, [adjustTextSize]);
-
-    // 마운트시 및 애니메이션 정리 후 보장된 재측정 (자동 전환에서 이벤트를 놓친 경우 보정)
-    useEffect(() => {
-        let raf: number | null = null;
-        const t = setTimeout(() => {
-            raf = requestAnimationFrame(() => adjustTextSize());
-        }, 40);
-
-        // 추가 안전장치: 몇 프레임 뒤 재시도
-        const retry = setTimeout(() => adjustTextSize(), 120);
-        return () => {
-            if (raf) {
-                cancelAnimationFrame(raf);
-            }
-
-            clearTimeout(t);
-            clearTimeout(retry);
-        };
-    }, [adjustTextSize]);
-
-    // 지표 색상 결정 함수
-    const getMetricColor = (metricId: string, data: any) => {
-        const isProfitPositive = Number(data.totalProfitLossMetrics.totalProfitLoss) >= 0;
-
-        if (metricId === 'totalProfitLoss') {
-            return isProfitPositive ? '#4caf50' : '#f23645';
-        } else if (metricId === 'totalProfitLossPercent') {
-            return isProfitPositive ? '#4caf50' : '#f23645';
-        } else if (metricId === 'cagr') {
-            const cagr = parseFloat(String(data.agrMetrics.cagr).replace('%', '').replace(/,/g, ''));
-            if (!cagr) {
-                return '#ffffff';
-            }
-            return isProfitPositive ? '#4caf50' : '#f23645';
-        } else if (metricId === 'mdd') {
-            return parseFloat(data.riskRewardMetrics.mdd) === 0 ? '#008000' : '#f23645';
-        } else {
-            return '#ffffff';
-        }
-    };
-
-    // 애니메이션 variants 정의
-    const cardVariants = {
-        initial: {opacity: 0, y: 20},
-        animate: {
-            opacity: 1,
-            y: 0,
-            transition: {delay: 0.1 * (index + 1), duration: 0.5}
-        },
-        hover: {
-            scale: 1.05,
-            borderColor: 'rgba(255, 215, 0, 0.6)',
-            boxShadow: '0 4px 10px rgba(0, 0, 0, 0.3), 0 0 8px rgba(255, 215, 0, 0.4)',
-            transition: {duration: 0.15, ease: 'easeInOut'}
-        },
-        exit: {
-            scale: 1,
-            borderColor: 'rgba(255, 215, 0, 0.4)',
-            boxShadow: '0 4px 10px rgba(0, 0, 0, 0.3)',
-            transition: {duration: 0.03, ease: 'easeIn'}
-        }
-    } as const;
-
-    const borderVariants = {
-        initial: {opacity: 0},
-        hover: {
-            opacity: 1,
-            scale: 1.05,
-            boxShadow: 'none',
-            transition: {duration: 0.15, ease: 'easeInOut'}
-        },
-        exit: {
-            opacity: 0,
-            scale: 1,
-            transition: {duration: 0.03, ease: 'easeIn'}
-        }
-    } as const;
-
+    // 배치 (넓을 때 4칸 × 2줄)
+    //   순손익   CAGR       승률     진입 횟수
+    //   MDD     샤프 지수   손익비    보유 시간
     return (
-        <div style={{
-            position: 'relative',
-            padding: '5px',
-            overflow: 'visible',
-            width: '200px',
-            minWidth: '200px',
-            maxWidth: '200px'
-        }}>
-            {/* 호버 효과용 컨테이너 */}
-            <motion.div
-                variants={cardVariants}
-                initial="initial"
-                animate="animate"
-                whileHover="hover"
-                exit="exit"
-                style={{
-                    position: 'relative',
-                    borderRadius: '8px',
-                    height: '140px',
-                    width: '200px', // 카드 너비 고정
-                    minWidth: '200px',
-                    maxWidth: '200px',
-                    overflow: 'hidden', // 텍스트 오버플로우 방지
-                    // 테두리를 여기에 직접 적용 - 카드의 가장 바깥쪽 요소
-                    border: '1.2px solid rgba(255, 215, 0, 0.4)',
-                    // 그림자로 테두리 강화
-                    boxShadow: '0 4px 10px rgba(0, 0, 0, 0.3)',
-                    transformOrigin: 'center center',
-                    background: '#111111'
-                }}
+        <div className="ov-kpis">
+            {/* 순손익 */}
+            <Kpi
+                title="순손익"
+                sub={isFinite(netPct) ? <span className={`num ${tone(net)}`}>{fmtPct(netPct, true)}</span> : undefined}
+                value={fmtMoney(net, true)} compact={fmtMoney(Math.round(net), true, 0)}
+                valueTone={tone(net)}
+                foot={<>
+                    <Pair k="초기" v={fmtCompact(pl.initialBalance)} full={fmtMoney(pl.initialBalance)}/>
+                    <Pair k="최종" v={fmtCompact(pl.finalBalance)} full={fmtMoney(pl.finalBalance)}/>
+                </>}
             >
-                {/* 카드 내용물 */}
-                <div style={{
-                    padding: '1.2rem',
-                    height: '100%',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    position: 'relative',
-                    zIndex: 1,
-                    width: '200px', // 카드 너비 고정
-                    minWidth: '200px',
-                    maxWidth: '200px'
-                }}>
-                    <div>
-                        <h3 style={{
-                            fontSize: '22px',
-                            fontWeight: 700,
-                            color: 'rgba(255,255,255,0.9)',
-                            marginBottom: '0.5rem',
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis'
-                        }}>
-                            {metric.title}
-                        </h3>
-                    </div>
-                    <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        minHeight: '32px'
-                    }}>
-                        <div ref={valueRef} style={{
-                            fontSize: currentFontSize + 'px',
-                            fontWeight: 700,
-                            color: getMetricColor(metric.id, metricsData),
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            lineHeight: '1.2',
-                            transform: 'translateY(-3px)'
-                        }}>
-                            {currentDisplayValue}
-                            {metric.id === 'totalProfitLoss' && (
-                                <div style={{
-                                    marginTop: 6,
-                                    fontSize: Math.max(currentFontSize - 8, 10) + 'px',
-                                    color: getMetricColor('totalProfitLossPercent', metricsData),
-                                    opacity: 0.88,
-                                    lineHeight: '1'
-                                }}>
-                                    {totalProfitLossPercent}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            </motion.div>
+                <EquitySpark values={x?.equity ?? []} base={pl.initialBalance}/>
+            </Kpi>
 
-            {/* 호버 시 활성화되는 외부 테두리 효과 (고정 위치) */}
-            <motion.div
-                variants={borderVariants}
-                initial="initial"
-                whileHover="hover"
-                exit="exit"
-                style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    borderRadius: '8px',
-                    pointerEvents: 'none',
-                    zIndex: 10,
-                    transformOrigin: 'center center'
-                }}
-            />
+            {/* CAGR · 연도별 수익률 */}
+            <Kpi
+                title="CAGR" sub="연평균 성장률"
+                value={fmtPct(cagr)}
+                compact={isFinite(cagr) ? `${Math.round(cagr).toLocaleString('en-US')}%` : undefined}
+                valueTone={tone(cagr)}
+                foot={<><Pair k="CMGR" v={fmtPct(pct(m.agrMetrics.cmgr))}/>{years.some(y => y.partial) &&
+                    <span className="ov-note">* 일부 연도</span>}</>}
+            >
+                <div className="ov-years">
+                    {years.map(y => (
+                        <div key={y.year} data-tip={`${y.year}년 ${fmtPct(y.ret, true)}`}>
+                            <i className="num" data-nocopy=""><span>{y.year}{y.partial ? '*' : ''}</span></i>
+                            <b className={`num ${tone(y.ret)}`}
+                               data-full={fmtPct(y.ret, true)}><span>{fmtPctShort(y.ret)}</span></b>
+                        </div>
+                    ))}
+                </div>
+            </Kpi>
+
+            {/* 승률 */}
+            <Kpi
+                title="승률" sub={`진입 ${isFinite(count) ? count.toLocaleString('en-US') : '-'}회`}
+                value={fmtPct(win)} compact={isFinite(win) ? `${Math.round(win)}%` : undefined}
+                foot={<><Pair k="수익" v={wins.toLocaleString('en-US')} t="up"/><Pair k="손실"
+                                                                                    v={losses.toLocaleString('en-US')}
+                                                                                    t="dn"/></>}
+            >
+                <SplitBar a={wins} b={losses}/>
+            </Kpi>
+
+            {/* 진입 횟수 */}
+            <Kpi
+                title="진입 횟수" sub="월별 분포"
+                value={isFinite(count) ? `${count.toLocaleString('en-US')}회` : '-'}
+                foot={<>
+                    <Pair k="월 평균" v={perCount(m.tradeCountMetrics.monthlyTradeCount)}/>
+                    <Pair k="일 평균" v={perCount(m.tradeCountMetrics.dailyTradeCount)}/>
+                </>}
+            >
+                <MonthBars values={x?.months ?? []}/>
+            </Kpi>
+
+            {/* MDD */}
+            <Kpi
+                title="MDD" sub="최대 낙폭"
+                value={isFinite(mdd) ? fmtPct(mdd) : '-'}
+                compact={isFinite(mdd) ? `${Math.round(mdd)}%` : undefined}
+                valueTone={!isFinite(mdd) ? '' : mdd > 0 ? 'dn' : 'up'}
+                foot={<>
+                    <Pair k="저점" v={fmtDate(x?.mddTrough ?? null)}/>
+                    <Pair k="회복" v={x?.mddTrough ? (x.mddRecovery ? fmtDate(x.mddRecovery) : '미회복') : '-'}/>
+                </>}
+            >
+                <DrawdownSpark values={x?.drawdown ?? []}/>
+            </Kpi>
+
+            {/* 샤프 지수 */}
+            <Kpi
+                title="샤프 지수" sub={`무위험 이자율 ${m.riskAdjustedReturnMetrics.riskFreeRate}`}
+                value={signed(sharpe)}
+                compact={isFinite(sharpe) ? Math.round(sharpe).toLocaleString('en-US') : undefined}
+                foot={<>
+                    <Pair k="소르티노" v={signed(pct(m.riskAdjustedReturnMetrics.sortinoRatio))}/>
+                    <Pair k="칼마" v={signed(pct(m.riskAdjustedReturnMetrics.calmarRatio))}/>
+                </>}
+            >
+                <SharpeGauge value={sharpe}/>
+            </Kpi>
+
+            {/* 손익비 */}
+            <Kpi
+                title="손익비" sub="평균 순수익 ÷ 평균 순손실"
+                value={pf === Infinity ? '∞' : num(pf)}
+                compact={isFinite(pf) ? Math.round(pf).toLocaleString('en-US') : undefined}
+                foot={<><Pair k="순수익" v={fmtCompact(profit)} full={fmtMoney(profit)} t="up"/><Pair k="순손실"
+                                                                                                   v={fmtCompact(loss)}
+                                                                                                   full={fmtMoney(loss)}
+                                                                                                   t="dn"/></>}
+            >
+                <SplitBar a={profit} b={Math.abs(loss)}/>
+            </Kpi>
+
+            {/* 보유 시간 */}
+            <Kpi
+                title="보유 시간" sub="거래당 평균"
+                value={ht.avgHoldingTime || '-'}
+                foot={<Pair k="최장 보유" v={longestHold(ht.maxProfitHoldingTime, ht.maxLossHoldingTime)}/>}
+            >
+                <CompareBars rows={[
+                    {k: '수익 거래', v: ht.profitAvgHoldingTime || '-', n: x?.holdWin ?? 0, t: 'up'},
+                    {k: '손실 거래', v: ht.lossAvgHoldingTime || '-', n: x?.holdLoss ?? 0, t: 'dn'}
+                ]}/>
+            </Kpi>
         </div>
     );
-});
-
-// MetricsGrid 컴포넌트를 분리하여 최적화
-interface MetricsGridProps {
-    metricsData: any;
 }
 
-const MetricsGrid = React.memo(({metricsData}: MetricsGridProps) => {
+/* ---------- 자산 곡선 ---------- */
+
+// 'YYYY-MM-DD HH:MM:SS (요일)' → 'YYYY-MM-DD HH:MM'
+const shortTime = (s: string) => (s && s !== '-' ? s.slice(0, 16) : '시작 시점');
+
+// 아래쪽 통계 칸: 이름 / 값 / 시점
+const Stat = ({k, v, t, when}: { k: string; v: React.ReactNode; t?: string; when?: React.ReactNode }) => (
+    <div className="ov-stat">
+        <i><span>{k}</span></i>
+        <b className={`num${t ? ` ${t}` : ''}`}><span>{v}</span></b>
+        {when !== undefined && <em className="num"><span>{when}</span></em>}
+    </div>
+);
+
+function EquityCard({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }) {
+    const [log, setLog] = useState(false);
+    const b = m.balanceMetrics;
+    const avgDd = pct(m.drawdownMetrics.avgDepth);
+
     return (
-        <motion.div
-            initial={{opacity: 0}}
-            animate={{opacity: 1}}
-            transition={{delay: 0.2, duration: 0.6}}
-            className="flex gap-1 min-w-max w-full"
-            style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(7, 200px)',
-                gap: '25px',
-                width: 'fit-content',
-                overflow: 'visible',
-                paddingLeft: '10px' // 왼쪽 여백 추가로 카드 시작점 이동
-            }}
-        >
-            {metrics.map((metric, index) => (
-                <MetricsCard
-                    key={metric.id}
-                    metric={metric}
-                    index={index}
-                    metricsData={metricsData}
+        <section className="ov-card ov-equity">
+            <header className="ov-card-h">
+                <div className="ov-card-t">
+                    <h3 data-tip="Ctrl + 휠: 확대 · 축소, 드래그: 이동">자산 곡선</h3>
+                    <span className="num">{fmtDate(m.startDate)} ~ {fmtDate(m.endDate)}</span>
+                </div>
+                <button
+                    type="button"
+                    className={`ov-chip ov-log${log ? ' on' : ''}`}
+                    aria-pressed={log}
+                    aria-label="로그 스케일"
+                    data-tip="로그 스케일"
+                    onClick={() => setLog(v => !v)}
+                >
+                    <span>L</span>
+                </button>
+            </header>
+            <div className="ov-equity-body">
+                <FilteredEquityCurveWrapper showMaxBalance showDrawdown logScale={log}/>
+            </div>
+            <footer className="ov-equity-f">
+                <Stat k="종료 자금" v={fmtMoney(b.endingBalance)} when={fmtDateTime(m.endDate)}/>
+                <Stat k="최고 자금" v={fmtMoney(b.highestBalanceValue)} when={shortTime(b.highestBalanceTime)}/>
+                <Stat k="최저 자금" v={fmtMoney(b.lowestBalanceValue)} when={shortTime(b.lowestBalanceTime)}/>
+                <Stat
+                    k="최장 하락 기간" v={m.drawdownMetrics.maxDownsideDuration || '-'}
+                    when={x?.longestDown ? `${fmtDate(x.longestDown.start)} ~ ${fmtDate(x.longestDown.end)}` : '-'}
                 />
-            ))}
-        </motion.div>
+                <Stat
+                    k="평균 드로우다운" v={isFinite(avgDd) ? fmtPct(avgDd) : '-'} t={avgDd > 0 ? 'dn' : ''}
+                    when={x ? `하락 구간 ${x.downCount.toLocaleString('en-US')}회` : '-'}
+                />
+            </footer>
+        </section>
     );
-});
+}
+
+/* ---------- 심볼별 순손익 · 최근 거래 ---------- */
+
+function LinkBtn({children, onClick}: { children: string; onClick: () => void }) {
+    return (
+        <button type="button" className="ov-link" onClick={onClick}>
+            <span>{children}</span>
+            <ChevronRight size={14} strokeWidth={2} aria-hidden="true"/>
+        </button>
+    );
+}
+
+function SymbolCard({x}: { x: NonNullable<ReturnType<typeof computeExtras>> }) {
+    const max = Math.max(...x.symbols.map(s => Math.abs(s.net)), 1);
+
+    return (
+        <section className="ov-card ov-list-card">
+            <header className="ov-card-h">
+                <div className="ov-card-t">
+                    <h3>심볼별 순손익</h3>
+                    <span className="num">{x.symbols.length}개</span>
+                </div>
+                <LinkBtn onClick={() => openTab('Plot', {plotType: 'symbol-performance'})}>성과 분석</LinkBtn>
+            </header>
+            <ul className="ov-list">
+                {x.symbols.map(s => (
+                    <li key={s.name} className="ov-sym">
+                        <SymbolLogo symbol={s.name}/>
+                        <div className="ov-sym-n">
+                            <b><span><SymbolName symbol={s.name}/></span></b>
+                            <i className="num"><span>{s.count.toLocaleString('en-US')}건 · 승률 {s.count ? fmtNum(s.wins / s.count * 100, 1) : '0.0'}%</span></i>
+                        </div>
+                        <div className="ov-sym-bar" aria-hidden="true">
+                            <i className={tone(s.net)} style={{width: `${Math.abs(s.net) / max * 100}%`}}/>
+                        </div>
+                        <b className={`ov-sym-v num ${tone(s.net)}`} data-tip={fmtMoney(s.net, true)}
+                           data-full={fmtMoney(s.net, true)}>{fmtCompact(s.net, true)}</b>
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
+function RecentCard({x}: { x: NonNullable<ReturnType<typeof computeExtras>> }) {
+    return (
+        <section className="ov-card ov-list-card">
+            <header className="ov-card-h">
+                <div className="ov-card-t">
+                    <h3>최근 거래</h3>
+                </div>
+                <LinkBtn onClick={() => openTab('TradeList')}>전체 보기</LinkBtn>
+            </header>
+            <ul className="ov-list">
+                {x.recent.slice(0, Math.min(Math.max(x.symbols.length, 5), 8)).map((t, i) => {
+                    const net = safeNumber(t["순손익"]);
+                    const rate = safeNumber(t["개별 순손익률"]);
+                    const totRate = safeNumber(t["전체 순손익률"]);
+                    const long = String(t["진입 방향"]) === '매수';
+
+                    return (
+                        <li key={`${t["거래 번호"]}-${i}`} className="ov-trade">
+                            <SymbolLogo symbol={String(t["심볼 이름"])}/>
+                            <div className="ov-trade-n">
+                                <div className="ov-trade-t">
+                                    <em className={`ov-dir ${long ? 'up' : 'dn'}`}><span>{String(t["진입 방향"])}</span></em>
+                                    <b><span><SymbolName symbol={String(t["심볼 이름"])}/></span></b>
+                                    <span className="ex"><span>{String(t["청산 이름"])}</span></span>
+                                </div>
+                                <i className="num"><span>#{safeNumber(t["거래 번호"]).toLocaleString('en-US')} · {fmtDateTime(parseDate(String(t["청산 시각"])))}</span></i>
+                            </div>
+                            <div className="ov-trade-v">
+                                <b className={`num ${tone(net)}`}><span>{fmtMoney(net, true)}</span></b>
+                                <div className="ov-trade-r">
+                                    <i className="num"><small>개별</small><span
+                                        className={tone(rate)}>{fmtPct(rate, true)}</span></i>
+                                    <i className="num"><small>전체</small><span
+                                        className={tone(totRate)}>{fmtPct(totRate, true)}</span></i>
+                                </div>
+                            </div>
+                        </li>
+                    );
+                })}
+            </ul>
+        </section>
+    );
+}
+
+/* ---------- 자산 곡선 래퍼 (기존 로딩 로직 그대로) ---------- */
 
 // 필터링된 EquityCurve 래퍼 컴포넌트
-const FilteredEquityCurveWrapper = React.memo(() => {
+const FilteredEquityCurveWrapper = React.memo(({showMaxBalance, showDrawdown, logScale}: {
+    showMaxBalance: boolean;
+    showDrawdown: boolean;
+    logScale: boolean;
+}) => {
     const [isReady, setIsReady] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
 
     // 필터링된 거래 목록 사용
-    const {filteredTrades} = useTradeFilter();
+    const {filteredTrades} = useTradeData();
 
     // 필터링된 거래 ref - 렌더링 최적화
     const filteredTradesRef = useRef(filteredTrades);
@@ -502,14 +431,14 @@ const FilteredEquityCurveWrapper = React.memo(() => {
         // 마운트 직후 DOM이 준비된 경우 filteredTrades가 이미 존재하면 바로 반영
         try {
             updateLoadingState();
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         const handler = () => {
             try {
                 updateLoadingState();
-            } catch (e) {
+            } catch {
                 // 무시
             }
         };
@@ -521,7 +450,7 @@ const FilteredEquityCurveWrapper = React.memo(() => {
                 if (d && d.tab === 'Overview') {
                     handler();
                 }
-            } catch (e) {
+            } catch {
                 // 무시
             }
         };
@@ -535,32 +464,88 @@ const FilteredEquityCurveWrapper = React.memo(() => {
         };
     }, [updateLoadingState]);
 
+    // 페이지를 휠로 내리다 차트 위에서 멈추지 않게: 휠은 페이지 스크롤로 넘기고 Ctrl + 휠만 차트 확대 · 축소
+    //   (차트보다 먼저 받는 캡처 단계에서 전파를 끊으면 차트는 휠을 못 받고, 기본 동작인 페이지 스크롤은 그대로)
+    const wheelCleanup = useRef<(() => void) | null>(null);
+    const passWheelToPage = useCallback((el: HTMLDivElement | null) => {
+        wheelCleanup.current?.();
+        wheelCleanup.current = null;
+        if (!el) {
+            return;
+        }
+        const onWheel = (e: WheelEvent) => {
+            if (!e.ctrlKey) {
+                e.stopPropagation();
+                smoothWheel(e);   // 전파를 끊어 앱 전역 처리까지 안 가므로 여기서 부드러운 스크롤
+            }
+        };
+        el.addEventListener('wheel', onWheel, {capture: true});
+        wheelCleanup.current = () => el.removeEventListener('wheel', onWheel, {capture: true});
+    }, []);
+
+    // 첫 그림: 차트가 실제로 그려질 때까지 스피너를 이어서 덮어 둠
+    //   (안 그러면 화면이 먼저 보이고 빈 자산 곡선 칸에 선이 한 박자 늦게 그려져 두 번 깜빡여 보임)
+    //   차트 그리기는 라이브러리가 다음 프레임에 하므로, 그림판이 생긴 뒤 두 프레임 지나 걷음 (안전장치 1.5초)
+    const [drawn, setDrawn] = useState(false);
+    const wrapRef = useRef<HTMLDivElement | null>(null);
+    const setWrap = useCallback((el: HTMLDivElement | null) => {
+        wrapRef.current = el;
+        passWheelToPage(el);
+    }, [passWheelToPage]);
+    useEffect(() => {
+        if (!isReady || drawn) {
+            return;
+        }
+        let raf = 0;
+        let frames = 0;
+        const t0 = performance.now();
+        const check = () => {
+            if (wrapRef.current?.querySelector('canvas')) {
+                frames++;
+            }
+            if (frames >= 2 || performance.now() - t0 > 1500) {
+                setDrawn(true);
+                return;
+            }
+            raf = requestAnimationFrame(check);
+        };
+        raf = requestAnimationFrame(check);
+        return () => cancelAnimationFrame(raf);
+    }, [isReady, drawn]);
+
     // 로딩 중이면 스피너 표시
     if (isLoading) {
         return <LoadingSpinner/>;
     }
 
     // 준비되면 EquityCurve 렌더링
+    // 덮개는 차트 칸 밖(위 로딩 스피너와 같은 자리)에 둬야 화면 전체를 이어서 덮음
     return (
-        <div style={{
-            width: '100%',
-            height: '100%',
-            minHeight: '400px',
-            position: 'relative',
-            isolation: 'isolate'
-        }}>
-            {isReady && <EquityCurve key={equityCurveKey}/>}
-        </div>
+        <>
+            {isReady && !drawn && <LoadingSpinner/>}
+            <div ref={setWrap} className="ov-equity-chart">
+                {isReady && (
+                    <EquityCurve
+                        key={equityCurveKey}
+                        showMaxBalance={showMaxBalance}
+                        showDrawdown={showDrawdown}
+                        logScale={logScale}
+                        hideScaleButton
+                    />
+                )}
+            </div>
+        </>
     );
 });
 
-// Overview 컴포넌트에 onAnimationStateChange prop 추가
+/* ---------- 오버뷰 ---------- */
+
 interface OverviewProps {
     onAnimationStateChange?: (isAnimating: boolean) => void;
 }
 
 const Overview = React.memo(({}: OverviewProps) => {
-    const {filteredTrades, loading} = useTradeFilter();
+    const {filteredTrades, loading} = useTradeData();
 
     const [metricsData, setMetricsData] = useState<ReturnType<typeof calculatePerformanceMetrics> | null>(null);
     const [dataLoading, setDataLoading] = useState(true);
@@ -698,9 +683,12 @@ const Overview = React.memo(({}: OverviewProps) => {
         }
     }, [metricsData, hasEverHadData]);
 
+    // 보조 통계 (지표가 다시 계산될 때만)
+    const extras = useMemo(() => computeExtras(filteredTrades), [metricsData]); // eslint-disable-line react-hooks/exhaustive-deps
+
     // 거래 데이터가 없는 경우
     if (!filteredTrades || filteredTrades.length === 1) {
-        return <NoDataMessage message={"거래 내역이 존재하지 않습니다."}/>;
+        return <NoTradesMessage/>;
     }
 
     // 초기 로딩 중이거나 실제 데이터 로딩 중이면 로딩 스피너 표시
@@ -711,115 +699,23 @@ const Overview = React.memo(({}: OverviewProps) => {
 
     // 데이터가 없거나 에러가 발생한 경우
     if (!metricsData) {
-        return <NoDataMessage message={"거래 내역이 존재하지 않습니다."}/>;
+        return <NoTradesMessage/>;
     }
 
-    // 실제 렌더링 콘텐츠
     return (
-        <div className="h-full w-full flex flex-col p-4 overflow-y-auto">
-            {/* 제목 영역 */}
-            <div style={{
-                position: 'relative',
-                marginBottom: '25px',
-                zIndex: 100
-            }}>
-                <motion.h2
-                    initial={{opacity: 0, x: -20}}
-                    animate={{opacity: 1, x: 0}}
-                    transition={{delay: 0.1, duration: 0.5}}
-                    style={{
-                        color: 'white',
-                        fontSize: '2.5rem',
-                        fontWeight: 700,
-                        textAlign: 'left',
-                        marginLeft: '35px',
-                        marginTop: '10px',
-                        paddingBottom: '8px',
-                        display: 'inline-block',
-                        position: 'relative',
-                    }}
-                >
-                    오버뷰
-                    {/* 밑줄 */}
-                    <motion.span
-                        initial={{width: 0}}
-                        animate={{width: '100%'}}
-                        transition={{delay: 0.3, duration: 0.5}}
-                        style={{
-                            position: 'absolute',
-                            bottom: 0,
-                            left: 0,
-                            right: 0,
-                            height: '2px',
-                            background: 'rgba(255, 215, 0, 0.4)',
-                        }}
-                    />
-                </motion.h2>
+        <div className="ov-root">
+            <div className="ov-page">
+                <KpiGrid m={metricsData} x={extras}/>
+
+                <EquityCard m={metricsData} x={extras}/>
+
+                {extras && (
+                    <div className="ov-lists">
+                        <SymbolCard x={extras}/>
+                        <RecentCard x={extras}/>
+                    </div>
+                )}
             </div>
-
-            {/* 상단 메트릭스 카드 섹션 - 화면 채우기 (z-index 추가) */}
-            <div className="mb-10 pb-4" style={{
-                position: 'relative',
-                zIndex: 1,
-                overflow: 'visible',
-                padding: '0 0 0 10px', // 왼쪽 패딩만 적용
-                maxWidth: '100%'
-            }}>
-                {/* MetricsGrid에 isCardAnimationPlaying 상태 전달 (필요하다면 하위 컴포넌트에서도 사용 가능) */}
-                <MetricsGrid metricsData={metricsData}/>
-            </div>
-
-            {/* 하단 차트 섹션 */}
-            <motion.div
-                initial={{opacity: 0, scale: 0.98}}
-                animate={{opacity: 1, scale: 1}}
-                transition={{delay: 0.8, duration: 0.5}}
-                style={{
-                    flex: 1,
-                    borderRadius: '8px',
-                    overflow: 'visible',
-                    background: '#111111',
-                    boxShadow: '0 4px 10px rgba(0, 0, 0, 0.3)',
-                    border: '1.2px solid rgba(255, 215, 0, 0.4)',
-                    marginTop: '10px',
-                    marginBottom: '2.5rem',
-                    position: 'relative',
-                    top: '-15px',
-                    minHeight: '500px',
-                    margin: '0 20px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center'
-                }}
-            >
-                <div style={{
-                    padding: '0.5rem',
-                    position: 'relative',
-                    zIndex: 1,
-                    display: 'flex',
-                    justifyContent: 'center',
-                    alignItems: 'center',
-                    marginTop: '20px',
-                    marginRight: '15px',
-                    width: '97%',
-                    height: '94%',
-                    minHeight: '500px'
-                }}>
-                    {/* 마운트된 경우에만 EquityCurveWrapper 렌더링 */}
-                    {isMounted && <FilteredEquityCurveWrapper/>}
-                </div>
-            </motion.div>
-
-            <div dangerouslySetInnerHTML={{
-                __html: `
-        <style>
-          @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
-          }
-        </style>
-      `
-            }}/>
         </div>
     );
 });
