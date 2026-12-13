@@ -1,316 +1,427 @@
-.trade-list-container {
-    overflow: visible !important;
+/* =================================================================
+   거래 내역 (정렬 카드)
+   - 카드 = 거래 정보 칸 + 구역들 (같은 격자 틀을 모든 카드가 공유: --tl-cols)
+   - 줄 높이 20 · 줄 간격 4 · 구역 위아래 여백 12 · 구역 제목 14 + 여백 8 + 선 1 + 8 · 줄 구분선 1 + 4 (TradeList.tsx 의 치수와 같음)
+   - 글자: 값 13 · 이름표 12 · 구역 제목 11.5 · 심볼 14
+   ================================================================= */
+
+.tl-root {
+    /* 카드 안 가로선: 카드 테두리 · 구역 세로선(7%)보다 한 단계 옅게 → 묶음은 보이되 무겁지 않게 */
+    --tl-rule: rgb(255 255 255 / 4.5%);
+
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    color: var(--bb-t1);
+    font-family: var(--bb-font);
 }
 
-.trade-list-container .table {
-    display: flex !important; /* table 대신 flex로 변경 */
-    flex-direction: column !important;
-    width: max-content !important;
-    min-width: 100% !important;
-    font-family: Inter, Pretendard, sans-serif !important;
-    font-size: 14px !important;
-    border-collapse: separate !important;
-    border-spacing: 0 !important;
+.tl-page {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: 100%;
+    padding-left: 32px;
 }
 
-.trade-list-container .thead {
-    position: sticky !important;
-    top: 0 !important;
-    z-index: 10 !important; /* 헤더가 가상 스크롤 아이템 위에 오도록 z-index 조정 */
-    display: flex !important; /* table-header-group 대신 flex로 변경 */
-    flex-direction: column !important;
+.tl-root .num {
+    font-variant-numeric: tabular-nums;
 }
 
-.trade-list-container .tbody {
-    position: relative !important; /* 자식 요소의 absolute positioning 기준 */
-    display: block !important; /* 가상 스크롤을 위해 block으로 유지 */
+/* 한 줄 글자는 대문자 높이 기준으로 세로 중앙 (theme.css 와 같은 방식) */
+.tl-st,
+.tl-idt > *,
+.tl-kv > i,
+.tl-kv > .v,
+.tl-kv > b,
+.tl-badge > span,
+.tl-bankrupt > span {
+    text-box: trim-both cap alphabetic;
 }
 
-.trade-list-container .tr {
-    display: flex !important; /* table-row 대신 flex로 변경하여 일관성 유지 */
-    box-sizing: border-box !important;
-    width: 100% !important;
+/* ---------- 목록 ---------- */
+
+/* 스크롤 영역은 상단바 바로 아래부터 (위 여백은 스크롤 안쪽 → 카드가 상단바 경계까지 올라감). 스크롤바 자리는 항상 비워 둠 */
+.tl-scroll {
+    flex: 1;
+    min-height: 0;
+    padding-top: 24px;
+    padding-right: 22px;
+    padding-bottom: 24px;
+    overflow: auto;
+    scrollbar-gutter: stable;
 }
 
-.trade-list-container .tr.odd-row {
-    background-color: rgb(41 37 15) !important;
+.tl-list {
+    position: relative;
+    min-width: var(--tl-min);
 }
 
-.trade-list-container .th {
-    position: relative !important; /* 반짝임 효과를 위build-exe.cmd해 필요 */
-    display: flex !important; /* table-cell 대신 flex로 변경 */
-    justify-content: center !important;
-    align-items: center !important;
-    box-sizing: border-box !important;
-    padding: 10px 8px !important; /* 상하 10px, 좌우 8px */
-    overflow: hidden !important; /* 반짝임 효과가 셀 밖으로 나가지 않도록 */
-    border-bottom: 2px solid rgb(255 215 0 / 40%) !important;
-    font-size: 14px !important;
-    font-weight: 700 !important;
-    text-align: center !important;
-    white-space: nowrap !important; /* 한 줄로 표시 강제 */
-    transition: background-color 0.2s ease !important;
-    vertical-align: middle !important;
+/* ---------- 카드 ---------- */
+
+/* 카드는 계산한 위치에 고정 높이로 놓임 (TradeList.tsx) → 크기 · 배치 격리 */
+.tl-card {
+    position: absolute;
+    right: 0;
+    left: 0;
+    display: grid;
+    grid-template-columns: var(--tl-cols);
+    box-sizing: border-box;
+    overflow: hidden;
+    border: 1px solid var(--bb-line);
+    border-radius: 12px;
+    background: var(--bb-card);
+    cursor: pointer;
+    contain: size layout;
 }
 
-.trade-list-container .th:first-child {
-    border-top-left-radius: 8px !important;
+.tl-card:hover {
+    border-color: var(--bb-line2);
+    background: linear-gradient(var(--bb-row-hover), var(--bb-row-hover)), var(--bb-card);
 }
 
-.trade-list-container .th:last-child {
-    border-top-right-radius: 8px !important;
+.tl-card.sel {
+    border-color: var(--bb-sel-line);
+    background: linear-gradient(var(--bb-sel), var(--bb-sel)), var(--bb-card);
 }
 
-.trade-list-container .td {
-    display: flex !important; /* table-cell 대신 flex로 변경 */
-    justify-content: center !important;
-    align-items: center !important;
-    box-sizing: border-box !important; /* 박스 사이징 추가 */
-    padding: 10px 8px !important; /* 상하 10px, 좌우 8px */
-    border-bottom: 1px solid rgb(255 215 0 / 40%) !important;
-    font-size: 14px !important;
-    text-align: center !important;
-    white-space: nowrap !important; /* 한 줄로 표시 강제 */
-    transition: background-color 0.2s ease !important;
-    vertical-align: middle !important;
+/* 같은 거래(부분 청산)의 카드는 붙여서 하나로 보이게 */
+.tl-card.more {
+    border-bottom-right-radius: 0;
+    border-bottom-left-radius: 0;
 }
 
-.trade-list-container .fixed-header {
-    position: relative !important;
-    z-index: 50 !important;
-    overflow: hidden !important; /* 반짝임 효과가 셀 밖으로 나가지 않도록 */
-    background-color: rgb(89 77 12 / 100%) !important; /* 헤더 배경색 수정 */
-    box-shadow: 0 2px 5px rgb(0 0 0 / 20%) !important;
-    font-size: 15px !important;
-    transition: background-color 0.2s ease !important;
+.tl-card.cont {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    border-top-style: dashed;
 }
 
-/* 추가 헤더 스타일 - 더 높은 우선순위 */
-.trade-list-container .table .th.fixed-header {
-    font-size: 15px !important;
-    transition: background-color 0.2s ease !important;
-    animation: none !important;
+/* 배치 (TradeList.tsx 의 makeLayout): 거래 정보 칸 + 구역을 데이터 순서대로 한 줄에 k개씩 */
+.tl-card {
+    grid-template-rows: var(--tl-rows);
+    grid-template-areas: var(--tl-areas);
 }
 
-/* 선택된 셀과 같은 거래번호 행 스타일 */
-.trade-list-container .tr.selected-trade-row .td {
-    background-color: rgb(255 215 0 / 10%) !important;
+.tl-sec.rn,
+.tl-fill.rn {
+    border-top: 1px solid var(--bb-line);
 }
 
-/* 같은 거래 번호 행 구분선 */
-.trade-list-container .table .tr.same-trade .td {
-    position: relative !important;
-    border-bottom: none !important;
+/* 빈 칸: 구분선만 이어 줌 */
+.tl-fill {
+    border-left: 1px solid var(--bb-line);
 }
 
-.trade-list-container .table .tr.same-trade .td::after {
-    position: absolute !important;
-    right: 0 !important;
-    bottom: 0 !important;
-    left: 0 !important;
-    height: 2px !important;
-    border-bottom: 1px dotted rgb(255 215 0 / 30%) !important;
-    content: '' !important;
+.tl-fill.c0 {
+    border-left: 0;
 }
 
-/* 파산 행 바로 직전 거래는 bottom border와 ::after 제거 */
-.trade-list-container .table .tr.before-bankrupt .td {
-    border-bottom: none !important;
+/* 줄 첫 칸에 온 구역은 카드 테두리와 겹치지 않게 왼쪽 선 없음 */
+.tl-sec.c0 {
+    border-left: 0;
 }
 
-.trade-list-container .table .tr.before-bankrupt .td::after {
-    display: none !important;
+/* 초기 자금 카드 (여러 줄 배치에선 자금 · 누적만) */
+.tl-card.start {
+    grid-template-rows: var(--tl-rows-s);
+    grid-template-areas: var(--tl-areas-s);
 }
 
-/* tr 자체에 적용된 금색 경계선도 제거 (우선순위 확보) */
-.trade-list-container .table .tr.before-bankrupt {
-    border-bottom: none !important;
+.tl-card.multi.start .tl-sec:not(.keep) {
+    display: none;
 }
 
-/* 마지막 행 구분선 제거 */
-.trade-list-container .table .tr.last-row .td {
-    border-bottom: none !important;
+.tl-id {
+    grid-area: id;
 }
 
-.trade-list-container .table .tr.last-row .td::after {
-    display: none !important;
+.s-entry {
+    grid-area: en;
 }
 
-/* 테이블 행 호버 효과 추가 - 같은 거래 번호 행 전체에 적용 */
-.trade-list-container .table .tr:hover td,
-.trade-list-container .table .tr.hover td {
-    background-color: rgb(255 215 0 / 10%) !important; /* 기존 노란색보다 약간 어두운 색 */
-    transition: background-color 0.2s ease !important;
+.s-exit {
+    grid-area: ex;
 }
 
-/* 행 그룹 호버 효과 강화 - 선택된 셀이 없을 때만 */
-.trade-list-container:not(.has-selected-cell) .table .tr:hover td {
-    background-color: rgb(255 215 0 / 10%) !important;
-    transition: background-color 0.2s ease !important;
+.s-liq {
+    grid-area: lq;
 }
 
-/* 선택된 셀과 같은 거래번호 행에서 선택된 셀이 아닌 다른 셀들 */
-.trade-list-container .tr.selected-trade-row .td:not(.selected-cell) {
-    background-color: rgb(255 215 0 / 10%) !important;
+.s-fund {
+    grid-area: fd;
 }
 
-
-/* 행 그룹 호버 효과 강화 - 선택된 셀이 없을 때만 (더 구체적인 선택자) */
-.trade-list-container:not(.has-selected-cell) .tbody .tr:hover .td {
-    background-color: rgb(255 215 0 / 10%) !important;
+.s-pnl {
+    grid-area: pn;
 }
 
-/* 열 호버: 같은 열 그룹에 호버 효과 */
-.trade-list-container:not(.has-selected-cell) .td.hover-column,
-.trade-list-container:not(.has-selected-cell) .td.hover-column-group {
-    background-color: rgb(255 215 0 / 10%) !important;
+.s-bal {
+    grid-area: bl;
 }
 
-/* 행+열 동시 호버: 더 진한 색상 (0.15 투명도) */
-.trade-list-container:not(.has-selected-cell) .tbody .tr:hover .td.hover-column,
-.trade-list-container:not(.has-selected-cell) .tbody .tr:hover .td.hover-column-group {
-    background-color: rgb(255 215 0 / 15%) !important;
+.s-cum {
+    grid-area: cm;
 }
 
-/* 선택 모드 (선택된 셀 있을 때) */
-
-/* 겹치는 셀만 강조 - 행과 열이 교차하는 부분 (최고 우선순위) */
-.trade-list-container.has-selected-cell .td.selected-intersection {
-    position: relative !important;
-    z-index: 50 !important;
-    background-color: rgb(255 215 0 / 25%) !important;
+/* 칸 · 구역: 제목 줄 + 이름표 · 값 줄 */
+.tl-id,
+.tl-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 12px;
 }
 
-/* 추가: inline 스타일보다 우선 적용되도록 좀 더 구체적인 선택자 추가 */
-.trade-list-container.has-selected-cell .table .tr .td.selected-intersection {
-    background-color: rgb(255 215 0 / 25%) !important;
+.tl-sec {
+    border-left: 1px solid var(--bb-line);
 }
 
-/* 선택된 셀 스타일 */
-.trade-list-container.has-selected-cell .td.selected-cell {
-    position: relative !important;
-    z-index: 30 !important;
-    background-color: rgb(255 215 0 / 25%) !important;
+/* 구역 제목: 글자 14 + 여백 8 + 구분선 1 (TradeList.tsx TITLE_H · TITLE_RULE) */
+.tl-st {
+    display: flex;
+    flex: none;
+    align-items: center;
+    box-sizing: border-box;
+    height: 23px;
+    margin-bottom: 4px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--tl-rule);
+    color: var(--bb-t3);
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
 }
 
-/* 선택된 열 그룹 스타일 */
-.trade-list-container .td.selected-column-group:not(.selected-cell) {
-    background-color: rgb(255 215 0 / 10%) !important;
+.tl-id .tl-st {
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 500;
 }
 
-/* 행 그룹 및 열 그룹 호버색 고정 (겹치지 않는 부분) */
-.trade-list-container.has-selected-cell .td.selected-row:not(.selected-intersection),
-.trade-list-container.has-selected-cell .td.selected-column-group:not(.selected-intersection) {
-    background-color: rgb(255 215 0 / 10%) !important;
+.tl-idt > b {
+    color: var(--bb-t2);
+    font-weight: 600;
 }
 
-/* 선택 모드에서 호버 완전 차단 */
-.trade-list-container.has-selected-cell .tbody .tr:hover .td:not(.selected-cell, .selected-intersection, .selected-row, .selected-column-group) {
-    background-color: transparent !important;
+/* 보유 시간: 거래 정보 칸은 모두 왼쪽 맞춤 */
+.tl-kv.tl-hold {
+    justify-content: flex-start;
+    gap: 8px;
+    margin-top: 8px;
 }
 
-.trade-list-container .table .tr.same-trade.last-group-row {
-    border-bottom: 2px solid rgb(155 132 7) !important;
+/* 심볼 → 배지 → 보유 시간: 아래로 갈수록 조금씩 더 띄움 (TradeList.tsx ID_EXTRA) */
+.tl-kv.tl-dir {
+    margin-top: 4px;
 }
 
-/* 호버 교차(행+열)용 클래스: 더 진한 색상 적용 */
-.trade-list-container .table .tr .td.hover-intersection {
-    background-color: rgb(255 215 0 / 15%) !important;
+.tl-kv {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    height: 20px;
+    white-space: nowrap;
 }
 
-/* 가상 스크롤 행 스타일 */
-.trade-list-container .tbody .tr {
-    position: absolute !important; /* 가상 스크롤을 위해 추가 */
-    right: 0 !important;
-    left: 0 !important;
-    display: flex !important; /* 가로 배치를 위한 flex */
-    width: 100% !important;
+.tl-kv > i {
+    color: var(--bb-t3);
+    font-size: 12px;
+    font-style: normal;
 }
 
-.trade-list-container .cell-width {
-    display: flex !important;
-    flex-grow: 0 !important;
-    flex-shrink: 0 !important;
-    justify-content: center !important;
-    align-items: center !important;
-    box-sizing: border-box !important;
-    padding: 3px 8px !important; /* 상하 3px 유지, 좌우만 8px로 변경 */
-    text-align: center !important;
-    white-space: nowrap !important; /* 한 줄로 표시 강제 */
-    vertical-align: middle !important;
+/* 값 칸 폭은 실제 최장값으로 맞추므로 넘침 처리 없음.
+   (overflow: hidden + text-box 자르기를 같이 쓰면 스크롤 프레임마다 50ms 넘게 다시 계산함 — 실측) */
+.tl-kv > .v {
+    color: var(--bb-t1);
+    font-size: 13px;
 }
 
-/* 헤더 셀 반짝이는 효과 추가 */
-.trade-list-container .th:hover::after {
-    position: absolute !important;
-    top: 0 !important;
-    left: 0 !important;
-    z-index: 2 !important; /* 높은 z-index로 셀 내용 위에 표시 */
-    width: 100% !important;
-    height: 100% !important;
-    background: linear-gradient(to right, transparent, rgb(255 215 0 / 20%), transparent) !important;
-    animation: sweep 1.5s ease infinite !important;
-    pointer-events: none !important;
-    content: '' !important;
+/* 줄 사이 구분선 (금액 → 비율, 펀딩 합계 등) */
+.tl-hr {
+    flex: none;
+    height: 1px;
+    background: var(--tl-rule);
 }
 
-@keyframes sweep {
-    0% {
-        transform: translateX(-100%);
+/* 펀딩 횟수 · 금액: 각자 칸에 오른쪽 맞춤 (칸 폭은 실제 최장값) */
+.tl-pair {
+    display: flex;
+    gap: 12px;
+}
+
+.tl-pair > .v {
+    color: var(--bb-t1);
+    font-size: 13px;
+    text-align: right;
+    text-box: trim-both cap alphabetic;
+}
+
+.tl-pair > .c {
+    min-width: var(--tl-fc);
+    color: var(--bb-t2);
+}
+
+.tl-pair > .a {
+    min-width: var(--tl-fa);
+}
+
+.tl-pair > .v.up {
+    color: var(--bb-up);
+}
+
+.tl-pair > .v.dn {
+    color: var(--bb-dn);
+}
+
+.tl-kv > .v.strong {
+    font-weight: 600;
+}
+
+.tl-kv > .v.up {
+    color: var(--bb-up);
+}
+
+.tl-kv > .v.dn {
+    color: var(--bb-dn);
+}
+
+/* 거래 정보 칸 */
+.tl-symline {
+    justify-content: flex-start;
+    gap: 8px;
+}
+
+.tl-symline > b {
+    color: var(--bb-t1);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.tl-card.start .tl-symline > b {
+    color: var(--bb-t2);
+}
+
+.tl-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: var(--bb-fill);
+    color: var(--bb-t2);
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+.tl-badge.up {
+    background: rgb(47 203 140 / 12%);
+    color: var(--bb-up);
+}
+
+.tl-badge.dn {
+    background: rgb(245 80 106 / 12%);
+    color: var(--bb-dn);
+}
+
+/* 레버리지는 방향보다 한 단계 낮게 */
+.tl-badge > .lv {
+    color: var(--bb-t2);
+}
+
+.tl-logo {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+}
+
+.tl-logo.ph {
+    background: var(--bb-fill-hover);
+}
+
+.tl-logo.ph.start {
+    background: var(--bb-sel-line);
+}
+
+/* 파산 */
+.tl-bankrupt {
+    position: absolute;
+    right: 0;
+    left: 0;
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    padding: 0 16px;
+    border: 1px solid rgb(245 80 106 / 50%);
+    border-radius: 12px;
+    background: rgb(245 80 106 / 10%);
+    color: #ff8a9c;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+/* 칸 너비 재기용 (보이지 않음) */
+.tl-measure {
+    position: absolute;
+    top: 0;
+    left: 0;
+    pointer-events: none;
+    visibility: hidden;
+}
+
+.tl-measure > span {
+    display: block;
+    width: max-content;
+    white-space: nowrap;
+}
+
+.tl-measure .m-v {
+    font-size: 13px;
+}
+
+.tl-measure .m-strong {
+    font-weight: 600;
+}
+
+.tl-measure .m-l,
+.tl-measure .m-idt {
+    font-size: 12px;
+}
+
+.tl-measure .m-idt {
+    font-weight: 600;
+}
+
+.tl-measure .m-t {
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.tl-measure .m-sym {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.tl-measure .m-bd {
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+/* 좁은 창: 양옆 여백을 줄여 카드 폭을 지킴 */
+@media (width <= 600px) {
+    .tl-page {
+        padding-left: 16px;
     }
 
-    100% {
-        transform: translateX(100%);
+    .tl-scroll {
+        padding-top: 16px;
+        padding-right: 6px;
     }
-}
-
-/* 경계선 스타일 최적화 - GPU 가속 제거 */
-.trade-list-container .thick-border {
-    border-right: 2px solid rgb(255 215 0 / 40%) !important;
-}
-
-/* 심볼 아이콘 전용 스타일 - SymbolPerformance 스타일과 동일하게 원형, object-fit:cover */
-.trade-list-container .trade-symbol-icon {
-    display: block !important;
-    flex: 0 0 auto !important;
-    width: 17px !important;
-    height: 17px !important;
-    margin-right: 2px !important;
-    border-radius: 50% !important; /* 항상 원형으로 표시 */
-    transform: none !important;
-    filter: none !important;
-    object-fit: cover !important; /* 이미지를 자르더라도 비율 유지 및 꽉 채움 */
-    image-rendering: auto !important;
-}
-
-.trade-list-container .thin-border {
-    border-right: 1px dashed rgb(255 215 0 / 40%) !important;
-}
-
-/* 행 스타일 최적화 - 과도한 GPU 가속 제거 */
-.trade-list-container .tr.optimized {
-    transform: none !important;
-
-    /* GPU 가속 속성 제거하여 메모리 사용량 감소 */
-    backface-visibility: visible !important;
-    will-change: auto !important;
-}
-
-/* 선택된 셀 스타일 - 더 구체적인 선택자로 우선순위 확보 */
-.trade-list-container .table .tr .td.selected-cell {
-    position: relative !important;
-    z-index: 30 !important; /* 점선보다 높은 z-index */
-    background-color: rgb(255 215 0 / 25%) !important; /* 강조색 */
-}
-
-/* 선택된 셀과 같은 행의 모든 셀 스타일 (선택 모드가 아닐 때 진한 색 적용) */
-.trade-list-container:not(.has-selected-cell) .table .tr .td.selected-row {
-    position: relative !important;
-    z-index: 25 !important;
-    background-color: rgb(255 215 0 / 25%) !important; /* 강조색 */
-}
-
-/* 선택된 열 스타일 */
-.trade-list-container .td.selected-column:not(.selected-cell) {
-    background-color: rgb(255 215 0 / 10%) !important;
 }

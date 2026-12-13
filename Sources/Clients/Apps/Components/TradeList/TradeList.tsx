@@ -1,1637 +1,771 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from "react"
-import {useTradeFilter} from "@/Components/TradeFilter/UseTradeFilter.ts";
-import {motion} from "framer-motion";
-import LoadingSpinner from "@/Components/Common/LoadingSpinner";
-import NoDataMessage from "@/Components/Common/NoDataMessage";
+import {symbolHtml} from '@/Components/Common/SymbolName';
+import React, {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from "react"
+import {flushSync} from "react-dom";
+import {useTradeData} from "@/Components/TradeFilter/UseTradeFilter.ts";
+import NoTradesMessage from "@/Components/TradeFilter/NoTradesMessage";
+import {commas, fmt, fullValue, lineText, lineTone, SECTIONS, TradeItem} from "./TradeListParts";
+import {useLogo} from "@/Contexts/LogoContext";
 import "./TradeList.css";
-import {formatDateTimeWithWeekday} from "@/Components/Performance/Utils";
 
-interface TradeItem {
-    "거래 번호": number
-    __isBankruptRow?: boolean  // 파산 행 표시용 플래그
+/* =================================================================
+   거래 내역 (정렬 카드)
+   - 거래 한 건 = 카드 한 장. 왼쪽 거래 정보 + 진입 · 청산 · 강제 청산 · 펀딩 · 손익 · 자금 · 누적 구역 (데이터 항목 순서)
+   - 모든 카드가 같은 칸 배치 → 위아래로 비교 가능. 칸 너비는 실제 값 중 가장 긴 것을 재서 정하고 남는 폭은 비율로 나눔
+   - 창이 좁으면 모든 카드가 같은 여러 줄 배치로 바뀜 (makeLayout 위 설명). 읽는 순서는 항상 데이터 순서
+   - 카드 높이가 고정이라 위치를 계산으로 알 수 있음 → 화면 근처 카드만 그림 (전부 그리면 요소가 수만 개가 되어
+     툴팁 하나 뜰 때도 문서 전체를 다시 배치함 — 실측 1천 건에서 요소 하나 넣을 때마다 약 50ms)
+     스크롤 중에는 그려 둔 범위를 벗어날 때만 다시 그림 (위아래 여유 900px, 벗어나기 500px 전에 갱신)
+   - 카드를 누르면 그 거래 표시 (같은 번호 카드 함께), Esc 해제
+   ================================================================= */
 
-    [key: string]: string | number | boolean | undefined
-}
-
-// 컴포넌트 props 인터페이스 추가
 interface TradeListProps {
     config: any;
 }
 
-// 상수들을 모듈 레벨로 이동하여 재생성 방지
-const DOLLAR_FIELDS = new Set([
-    "진입 수수료",
-    "청산 수수료",
-    "강제 청산 수수료",
-    "펀딩비 수령",
-    "펀딩비 지불",
-    "펀딩비",
-    "손익",
-    "순손익",
-    "현재 자금",
-    "최고 자금",
-    "누적 손익",
-]);
+// 카드 치수 (CSS 와 같음)
+const PAD_Y = 12;
+const PAD_X = 12;
+const TITLE_H = 14;
+const TITLE_RULE = 9;           // 제목 아래 여백 8 + 구분선 1
+const TITLE_GAP = 8;
+const LINE_H = 20;
+const LINE_GAP = 4;
+const KV_GAP = 16;              // 이름표와 값 사이 최소 간격
+const LOGO_W = 24;              // 로고 16 + 간격 8
+const BADGE_PAD = 16;           // 배지 좌우 여백
+const BADGE_GAP = 6;            // 배지 안 방향 · 레버리지 사이
+const ID_GAP = 8;               // 거래 정보 칸: 번호 · 전략, 보유 시간 이름표 · 값 사이
+const BANKRUPT_H = 44;
+const SEP_H = 1 + 4;            // 줄 사이 구분선 1 + 간격 4
+const PAIR_GAP = 12;            // 펀딩 횟수와 금액 사이
 
-const PERCENT_FIELDS = new Set([
-    "개별 순손익률",
-    "전체 순손익률",
-    "드로우다운",
-    "최고 드로우다운",
-    "누적 손익률",
-]);
+const blockH = (lines: number, seps = 0) =>
+    PAD_Y * 2 + TITLE_H + TITLE_RULE + TITLE_GAP + lines * LINE_H + (lines - 1) * LINE_GAP + seps * SEP_H;
+const secH = (s: typeof SECTIONS[number]) => blockH(s.items.length, s.items.filter(it => it.sep).length);
+const START_H = Math.max(...SECTIONS.filter(s => s.start).map(secH));
+const AREA: Record<string, string> = {entry: 'en', exit: 'ex', liq: 'lq', fund: 'fd', pnl: 'pn', bal: 'bl', cum: 'cm'};
 
-const PRICE_FIELDS = new Set([
-    "진입 가격",
-    "청산 가격",
-    "강제 청산 가격"
-]);
-
-const QUANTITY_FIELDS = new Set([
-    "진입 수량",
-    "청산 수량"
-]);
-
-const COMMA_FIELDS = new Set([
-    "거래 번호",
-    "진입 가격",
-    "진입 수량",
-    "청산 가격",
-    "청산 수량",
-    "강제 청산 가격",
-    "펀딩 수령 횟수",
-    "펀딩비 수령",
-    "펀딩 지불 횟수",
-    "펀딩비 지불",
-    "펀딩 횟수",
-    "펀딩비",
-    "진입 수수료",
-    "청산 수수료",
-    "강제 청산 수수료",
-    "손익",
-    "순손익",
-    "개별 순손익률",
-    "전체 순손익률",
-    "현재 자금",
-    "최고 자금",
-    "누적 손익",
-    "누적 손익률",
-    "드로우다운",
-    "최고 드로우다운",
-]);
-
-// 심볼 아이콘 관련 상수 (아이콘 너비 + 아이콘과 텍스트 간 간격)
-const SYMBOL_ICON_WIDTH = 17; // px
-const SYMBOL_ICON_GAP = 2; // px
-const SYMBOL_ICON_TOTAL = SYMBOL_ICON_WIDTH + SYMBOL_ICON_GAP; // px
-
-// 경계선 스타일을 위한 Set - 컴포넌트 밖에서 정의하여 재생성 방지
-const THICK_BORDER_COLUMNS = new Set([
-    "거래 번호", "심볼 이름", "진입 방향", "보유 시간", "레버리지", "진입 수량",
-    "청산 수량", "강제 청산 가격", "펀딩비 수령", "펀딩비 지불", "강제 청산 수수료",
-    "순손익", "전체 순손익률", "최고 자금", "최고 드로우다운", "누적 손익률"
-]);
-
-// 열 그룹 정의 - 점선으로 연결된 열들을 하나의 그룹으로 묶음
-const COLUMN_GROUPS = [
-    ["거래 번호"],
-    ["전략 이름", "심볼 이름"],
-    ["진입 이름", "청산 이름", "진입 방향"],
-    ["진입 시각", "청산 시각", "보유 시간"],
-    ["레버리지"],
-    ["진입 가격", "진입 수량"],
-    ["청산 가격", "청산 수량"],
-    ["강제 청산 가격"],
-    ["펀딩 수령 횟수", "펀딩비 수령"],
-    ["펀딩 지불 횟수", "펀딩비 지불"],
-    ["펀딩 횟수", "펀딩비", "진입 수수료", "청산 수수료", "강제 청산 수수료"],
-    ["손익", "순손익"],
-    ["개별 순손익률", "전체 순손익률"],
-    ["현재 자금", "최고 자금"],
-    ["드로우다운", "최고 드로우다운"],
-    ["누적 손익", "누적 손익률"]
-];
-
-// 열이 속한 그룹을 찾는 함수
-const getColumnGroup = (columnKey: string): string[] => {
-    for (const group of COLUMN_GROUPS) {
-        if (group.includes(columnKey)) {
-            return group;
-        }
-    }
-    return [columnKey]; // 그룹에 속하지 않으면 자기 자신만 포함
+// 스크롤 영역 안쪽 폭 (스크롤바 · 오른쪽 여백 제외)
+const innerWidth = (el: HTMLElement) => {
+    const cs = getComputedStyle(el);
+    return el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
 };
 
-// 천단위 쉼표 포맷 함수 - 숫자 타입 체크 최적화
-const formatWithCommas = (value: string | number, precision: number = 0): string => {
-    if (value === undefined || value === null || String(value) === "-") return "-";
+// 카드 배치 (창 폭에 들어가는 것 중 앞의 것):
+//  1) 한 줄: 거래 정보 | 진입 | 청산 | 강제 청산 | 펀딩 | 손익 | 자금 | 누적
+//  2) 거래 정보도 첫 칸으로 함께 줄바꿈: 4칸 두 줄(빈 칸 없음) → 3칸 세 줄 → 2칸 네 줄 → 1칸 (그래도 좁으면 가로 스크롤)
+//     (거래 정보를 세로로 걸친 4칸 두 줄은 아래 줄 끝이 비어 선이 끊겨 보여서 뺌)
+// 어느 배치든 읽는 순서(왼쪽 → 오른쪽, 위 → 아래)는 데이터 항목 순서
+const ID_LINES = 3;             // 심볼 · 방향 배지 · 보유 시간
+const ID_EXTRA = 4 + 8;         // 심볼 → 배지 사이 +4, 배지 → 보유 시간 사이 +8 (CSS .tl-dir · .tl-hold)
+const STEPS: { k: number; span: boolean }[] = [
+    {k: SECTIONS.length, span: true}, {k: 4, span: false}, {k: 3, span: false}, {k: 2, span: false},
+    {k: 1, span: false},
+];
 
-    const num = typeof value === "number" ? value : parseFloat(String(value));
-    if (isNaN(num)) return String(value);
-
-    // 소수점 처리 - 더 효율적인 방법
-    const fixedValue = precision > 0 ? num.toFixed(precision) : Math.round(num).toString();
-
-    // 정수부와 소수부 분리
-    const parts = fixedValue.split('.');
-    const integerPart = parts[0];
-    const decimalPart = parts[1];
-
-    // 정수부에 천단위 쉼표 추가
-    const formattedInteger = integerPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-
-    // 소수부가 있으면 합치기
-    return decimalPart ? `${formattedInteger}.${decimalPart}` : formattedInteger;
+interface Layout {
+    multi: boolean;             // 여러 줄 배치
+    cols: string;
+    areas: string;
+    rows: string;
+    areasStart: string;
+    min: number;
+    height: number;
+    rowOf: Record<string, number>;
+    colOf: Record<string, number>;
+    rowsStart: string;
+    startHeight: number;
+    fillers: { name: string; row: number; col: number }[];
+    startRowOf: Record<string, number>;
 }
 
-// 심볼별 precision 정보를 가져오는 함수 - 캐싱 추가
-const precisionCache = new Map<string, { pricePrecision: number, qtyPrecision: number }>();
-
-const getSymbolPrecision = (config: any, symbol: string): { pricePrecision: number, qtyPrecision: number } => {
-    if (precisionCache.has(symbol)) {
-        return precisionCache.get(symbol)!;
+const makeLayout = (k: number, span: boolean, id: number, sec: Record<string, number>): Layout => {
+    // 칸 목록: span 이면 구역만 k개씩 (거래 정보는 맨 왼쪽 세로 칸), 아니면 거래 정보도 첫 칸으로 함께 흐름
+    const cells = (span ? [] : [{id: 'id', h: blockH(ID_LINES) + ID_EXTRA, w: id}]).concat(
+        SECTIONS.map(s => ({id: s.id, h: secH(s), w: sec[s.id] ?? 0})));
+    const lines: typeof cells[] = [];
+    for (let i = 0; i < cells.length; i += k) {
+        lines.push(cells.slice(i, i + k));
     }
+    const colW = Array.from({length: k}, (_, c) => Math.max(0, ...lines.map(l => (l[c] ? l[c].w : 0))));
+    const rowH = lines.map((l, r) => Math.max(...l.map(x => x.h)) + (r > 0 ? 1 : 0));
+    const rowOf: Record<string, number> = {};
+    const colOf: Record<string, number> = {};
+    lines.forEach((l, r) => l.forEach((x, c) => {
+        rowOf[x.id] = r;
+        colOf[x.id] = span ? c + 1 : c;
+    }));
+    const name = (x?: { id: string }) => (x ? (x.id === 'id' ? 'id' : AREA[x.id]) : '.');
+    const area = (l: typeof cells) => `"${span ? 'id ' : ''}${Array.from({length: k}, (_, c) => name(l[c])).join(' ')}"`;
+    // 빈 칸(마지막 줄 남는 자리)도 구분선을 이어 그리도록 채움 칸을 둠 (안 두면 선이 끊겨 ㄴ자로 빔)
+    const fillers: { name: string; row: number; col: number }[] = [];
+    const areaFilled = (l: typeof cells, r: number) => `"${span ? 'id ' : ''}${Array.from({length: k}, (_, c) => {
+        if (l[c]) {
+            return name(l[c]);
+        }
+        const n = `f${r}x${c}`;
+        fillers.push({name: n, row: r, col: c});
+        return n;
+    }).join(' ')}"`;
 
-    if (!config || !config["심볼"]) {
-        const defaultPrecision = {pricePrecision: 2, qtyPrecision: 3};
-        precisionCache.set(symbol, defaultPrecision);
-        return defaultPrecision;
+    // 초기 자금 카드: 자금 · 누적만. 한 줄 배치면 같은 자리, 여러 줄이면 오른쪽 끝 칸들에 (칸이 모자라면 줄바꿈)
+    const startSecs = SECTIONS.filter(s => s.start);
+    const slots = span ? k : k - 1;
+    let areasStart: string;
+    let startRowH: number[];
+    const startRowOf: Record<string, number> = {};
+    if (lines.length === 1) {
+        areasStart = area(lines[0]);
+        startRowH = [START_H];
+        startSecs.forEach(s => (startRowOf[s.id] = 0));
+    } else if (k === 1) {
+        // 한 칸: 거래 정보 아래로 차례대로
+        areasStart = ['id', ...startSecs.map(s => AREA[s.id])].map(a => `"${a}"`).join(' ');
+        startRowH = [blockH(1), ...startSecs.map(s => secH(s) + 1)];
+        startSecs.forEach((s, i) => (startRowOf[s.id] = i + 1));
+    } else {
+        const sl: typeof startSecs[] = [];
+        for (let i = 0; i < startSecs.length; i += slots) {
+            sl.push(startSecs.slice(i, i + slots));
+        }
+        areasStart = sl.map(l => `"id ${Array.from({length: slots}, (_, c) => {
+            const j = c - (slots - l.length);
+            return j >= 0 ? AREA[l[j].id] : '.';
+        }).join(' ')}"`).join(' ');
+        startRowH = sl.map((l, r) => Math.max(...l.map(secH)) + (r > 0 ? 1 : 0));
+        sl.forEach((l, r) => l.forEach(s => (startRowOf[s.id] = r)));
     }
-
-    const symbolInfo = config["심볼"].find((s: any) => s["심볼 이름"] === symbol);
-
-    if (!symbolInfo || !symbolInfo["거래소 정보"]) {
-        const defaultPrecision = {pricePrecision: 2, qtyPrecision: 3};
-        precisionCache.set(symbol, defaultPrecision);
-        return defaultPrecision;
-    }
-
-    const exchangeInfo = symbolInfo["거래소 정보"];
-
-    // 가격 precision: "가격 소수점 정밀도" 필드 사용
-    const pricePrecision = exchangeInfo["가격 소수점 정밀도"] || 2;
-
-    // 수량 precision: "수량 소수점 정밀도" 필드 사용
-    const qtyPrecision = exchangeInfo["수량 소수점 정밀도"] || 0;
-
-    const result = {
-        pricePrecision: pricePrecision,
-        qtyPrecision: qtyPrecision
+    const idW = span ? id : 0;
+    return {
+        multi: lines.length > 1,
+        cols: (span ? `${id}px ` : '') + colW.map(w => `minmax(${w}px, ${w}fr)`).join(' '),
+        areas: lines.map(areaFilled).join(' '),
+        fillers,
+        rows: rowH.map(h => `${h}px`).join(' '),
+        areasStart,
+        min: idW + colW.reduce((a, b) => a + b, 0) + 2,
+        height: rowH.reduce((a, b) => a + b, 0) + 2,
+        rowOf,
+        colOf,
+        rowsStart: startRowH.map(h => `${h}px`).join(' '),
+        startHeight: startRowH.reduce((a, b) => a + b, 0) + 2,
+        startRowOf,
     };
+};
 
-    precisionCache.set(symbol, result);
-    return result;
-}
+const FALLBACK_LAYOUT = makeLayout(SECTIONS.length, true, 0, {});
 
-// 거래 데이터에서 심볼 이름을 추출하는 함수
-const getSymbolFromTrade = (trade: TradeItem): string => {
-    return String(trade["심볼 이름"] || "");
-}
+const cardHeight = (layout: Layout, isStart: boolean) => (isStart ? layout.startHeight : layout.height);
 
-// 너비 측정을 위한 헬퍼 함수 - formatWithTooltip과 동일한 로직 사용
-const getDisplayStringForMeasuring = (value: string | number | boolean | undefined, key: string, config?: any, symbol?: string): string => {
-    if (value === undefined || value === null || typeof value === 'boolean') return "";
-    if (key === 'originalIdxForSort' || key === '__isBankruptRow') return ""; // 이 키는 표시되지 않음
+const OVERSCAN = 900;            // 화면 위아래로 미리 그려 두는 폭
+const MARGIN = 500;             // 그려 둔 범위 끝에서 이만큼 남으면 다시 그림
+const JUMP_PAD = 200;           // 건너뛰는 중에 화면 위아래로 그리는 폭
+const GAP = 8;                  // 카드 사이 (같은 거래의 이어진 카드는 0)
 
-    // 거래 번호
-    if (key === "거래 번호") {
-        return `#${formatWithCommas(value, 0)}`;
-    }
-    // 보유 심볼 수
-    if (key === "보유 심볼 수") {
-        if (String(value) === "-") {
-            return "-";
-        }
-        return `${value}개`;
-    }
-    // 펀딩 횟수
-    if (key === "펀딩 수령 횟수" || key === "펀딩 지불 횟수" || key === "펀딩 횟수") {
-        if (String(value) === "-") {
-            return "-";
-        }
-        return `${formatWithCommas(value, 0)}회`;
-    }
-    // 진입 시각과 청산 시각 처리
-    if (key === "진입 시각" || key === "청산 시각") {
-        if (!value || String(value) === "-") {
-            return "-";
-        }
-        const date = new Date(String(value));
-        return formatDateTimeWithWeekday(date);
-    }
+// ---------- 카드 안쪽 HTML ----------
+// 카드 안 요소가 140개쯤이라 React 로 만들면 (특히 개발 모드) 한 장에 2~3ms → 스크롤바를 끌어 크게 건너뛸 때 버벅임.
+// 안쪽은 문자열로 한 번 만들어 거래마다 기억해 두고 그대로 넣음 (겉 상자 · 선택 · 누르기만 React)
 
-    // 가격 필드들은 심볼별 precision 사용 + 천단위 쉼표
-    if (PRICE_FIELDS.has(key)) {
-        if (!value || String(value) === "-") return "-";
-        const num = typeof value === "number" ? value : parseFloat(String(value));
-        if (isNaN(num)) return String(value);
+const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const failedLogos = new Set<string>();      // 불러오기 실패한 로고 → 다음부터 빈 원
 
-        const precision = getSymbolPrecision(config, symbol || "");
-        return formatWithCommas(num, precision.pricePrecision);
-    }
+// 반올림해 보여 준 값만 전체 값 툴팁 (화면 값과 같으면 툴팁 없음 → 마우스를 올려도 같은 글자가 또 뜨지 않음)
+const tipAttr = (row: TradeItem, key: string, config: any): string => {
+    const full = fullValue(row, key, config);
+    return full ? ` data-tip="${esc(full)}" data-full="${esc(full)}"` : '';
+};
 
-    // 수량 필드들은 심볼별 precision 사용 + 천단위 쉼표
-    if (QUANTITY_FIELDS.has(key)) {
-        if (!value || String(value) === "-") return "-";
-        const num = typeof value === "number" ? value : parseFloat(String(value));
-        if (isNaN(num)) return String(value);
-
-        const precision = getSymbolPrecision(config, symbol || "");
-        return formatWithCommas(num, precision.qtyPrecision);
-    }
-
-    const num = typeof value === "number" ? value : parseFloat(String(value));
-    if (isNaN(num)) return String(value);
-
-    // formatWithTooltip과 동일한 방식으로 처리
-    const short = num.toFixed(2);
-
-    if (DOLLAR_FIELDS.has(key)) {
-        const formattedValue = formatWithCommas(Math.abs(Number(short)), 2);
-        return num < 0 ? `-$${formattedValue}` : `$${formattedValue}`;
-    } else if (PERCENT_FIELDS.has(key)) {
-        return `${formatWithCommas(num, 2)}%`;
-    } else if (key === "레버리지") {
-        return `${Math.round(num)}x`;
-    } else if (COMMA_FIELDS.has(key)) {
-        // 천단위 쉼표가 필요한 다른 필드들
-        return formatWithCommas(num, 2);
-    } else {
-        return String(value); // 소수점 자르지 않고 원래 값 표시
-    }
-}
-
-// 포맷 함수 메모이제이션을 위한 캐시 - 단순한 Map 사용으로 성능 개선
-const formatCache = new Map<string, React.ReactElement>();
-const MAX_CACHE_SIZE = 10000; // 캐시 크기 제한
-
-const formatWithTooltip = (value: string | number | boolean | undefined, key: string, config?: any, symbol?: string): React.ReactElement => {
-    // 특수 키나 잘못된 값 처리
-    if (value === undefined || value === null || typeof value === 'boolean' || key === 'originalIdxForSort' || key === '__isBankruptRow') {
-        return <span>-</span>;
-    }
-
-    // 캐시 키 생성 - 모든 매개변수를 포함하여 고유성 보장
-    const cacheKey = `${key}:${value}:${symbol}:${config?.["심볼"]?.length || 0}`;
-
-    if (formatCache.has(cacheKey)) {
-        return formatCache.get(cacheKey)!;
-    }
-
-    let result: React.ReactElement;
-
-    // 거래 번호인 경우 특별 처리하기
-    if (key === "거래 번호") {
-        const display = `#${formatWithCommas(value, 0)}`
-        result = <span title={display}>{display}</span>
-    }
-    // 보유 심볼 수 처리 ('개' 추가)
-    else if (key === "보유 심볼 수") {
-        if (String(value) === "-") {
-            result = <span title="-">-</span>;
-        } else {
-            result = <span title={`${value}개`}>{`${value}개`}</span>
-        }
-    }
-    // 펀딩 횟수 처리 ('회' 추가)
-    else if (key === "펀딩 수령 횟수" || key === "펀딩 지불 횟수" || key === "펀딩 횟수") {
-        if (String(value) === "-") {
-            result = <span title="-">-</span>;
-        } else {
-            const display = `${formatWithCommas(value, 0)}회`;
-            result = <span title={display}>{display}</span>
-        }
-    }
-    // 진입 시각과 청산 시각 처리
-    else if (key === "진입 시각" || key === "청산 시각") {
-        if (!value || String(value) === "-") {
-            result = <span title="-">-</span>;
-        } else {
-            const date = new Date(String(value));
-            const formattedDate = formatDateTimeWithWeekday(date);
-            result = <span title={formattedDate}
-                           style={{display: 'flex', justifyContent: 'center', width: '100%'}}>{formattedDate}</span>;
-        }
-    }
-    // 가격 필드들은 심볼별 precision 사용 + 천단위 쉼표
-    else if (PRICE_FIELDS.has(key)) {
-        if (String(value) === "-") {
-            result = <span title="-">-</span>;
-        } else {
-            const num = typeof value === "number" ? value : parseFloat(String(value));
-            if (isNaN(num)) {
-                result = <span title={String(value)}>{String(value)}</span>;
-            } else {
-                const precision = getSymbolPrecision(config, symbol || "");
-                const display = formatWithCommas(num, precision.pricePrecision);
-                const tooltip = formatWithCommas(num, precision.pricePrecision); // 툴팁에도 precision 적용 (정해진 소수점 유지)
-                result = <span title={tooltip}>{display}</span>;
-            }
-        }
-    }
-    // 수량 필드들은 심볼별 precision 사용 + 천단위 쉼표
-    else if (QUANTITY_FIELDS.has(key)) {
-        if (String(value) === "-") {
-            result = <span title="-">-</span>;
-        } else {
-            const num = typeof value === "number" ? value : parseFloat(String(value));
-            if (isNaN(num)) {
-                result = <span title={String(value)}>{String(value)}</span>;
-            } else {
-                const precision = getSymbolPrecision(config, symbol || "");
-                const display = formatWithCommas(num, precision.qtyPrecision);
-                const tooltip = formatWithCommas(num, precision.qtyPrecision); // 툴팁에도 precision 적용 (정해진 소수점 유지)
-                result = <span title={tooltip}>{display}</span>;
-            }
-        }
-    } else {
-        const num = typeof value === "number" ? value : parseFloat(String(value))
-        if (isNaN(num)) {
-            result = <span title={String(value)}>{String(value)}</span> // 숫자가 아닌 경우 title 추가
-        } else {
-            const short = num.toFixed(2)
-            const roundedFull = parseFloat(Number(num.toPrecision(15)).toFixed(10)).toString()
-
-            let display: string
-            if (DOLLAR_FIELDS.has(key)) {
-                const formattedValue = formatWithCommas(Math.abs(Number(short)), 2);
-                display = num < 0 ? `-$${formattedValue}` : `$${formattedValue}`
-            } else if (PERCENT_FIELDS.has(key)) {
-                display = `${formatWithCommas(num, 2)}%`
-            } else if (key === "레버리지") {
-                display = `${Math.round(num)}x`
-            } else if (COMMA_FIELDS.has(key)) {
-                // 천단위 쉼표가 필요한 다른 필드들
-                display = formatWithCommas(num, 2);
-            } else { // 다른 숫자 형식은 기본값 사용하기
-                display = String(value); // 소수점 자르지 않고 원래 값 표시하기
-            }
-
-            let tooltip: string
-            if (DOLLAR_FIELDS.has(key)) {
-                tooltip = num < 0 ? `-$${Math.abs(num)}` : `$${num}`
-            } else if (PERCENT_FIELDS.has(key)) {
-                tooltip = `${num}%`
-            } else if (key === "레버리지") {
-                tooltip = `${num}x`
-            } else if (COMMA_FIELDS.has(key)) {
-                tooltip = String(num);
-            } else {
-                tooltip = String(value);
-            }
-
-            // 툴팁과 표시값이 다르고, 원래 값과 툴팁이 다를 때만 툴팁 표시하기
-            if (key === "레버리지") {
-                result = <span title={`${roundedFull}x`}>{display}</span>
-            } else {
-                result = display !== tooltip && String(value) !== tooltip
-                    ? <span title={tooltip}>{display}</span>
-                    : <span title={String(value)}>{display}</span> // 기본적으로 원래 값을 title로 가지도록 하기
-            }
-        }
-    }
-
-    // 캐시에 저장 - 크기 제한으로 메모리 사용량 관리
-    if (formatCache.size < MAX_CACHE_SIZE) {
-        formatCache.set(cacheKey, result);
-    } else if (formatCache.size >= MAX_CACHE_SIZE) {
-        // 캐시 크기 제한 도달 시 일부 제거
-        const keysToDelete = Array.from(formatCache.keys()).slice(0, Math.floor(MAX_CACHE_SIZE * 0.1));
-        keysToDelete.forEach(key => formatCache.delete(key));
-        formatCache.set(cacheKey, result);
-    }
-
-    return result;
-}
-
-// 행 컴포넌트를 분리하여 React.memo로 최적화
-interface TradeRowProps {
-    row: TradeItem;
-    originalIndex: number;
-    allHeaders: string[];
-    columnWidths: { [key: string]: string };
-    rowHeight: number;
-    isActiveRow: boolean;
-    hoverTradeNo: number | null;
-    hoverColumn: string | null;
-    hoverColumnGroup: string[]; // 호버된 열 그룹
-    selectedColumnGroup: string[]; // 선택된 열 그룹
-    initialBalance: number;
+interface HtmlCtx {
+    layout: Layout;
     config: any;
-    symbolLogoMap: { [symbol: string]: string };
-    isDifferentFromNext: boolean;
-    isLastRowOfDataset: boolean;
-    isNextRowBankrupt: boolean; // 다음 행이 파산 행인지
-    selectedCell: { rowIndex: number, columnKey: string, tradeNo: number } | null;
-    onMouseEnter: (tradeNo: number) => void;
-    onMouseLeave: () => void;
-    onCellClick: (rowIndex: number, columnKey: string, tradeNo: number) => void;
-    onCellHover: (columnKey: string | null) => void;
+    initialBalance: number;
+    getLogoUrl: (name: string) => string;
 }
 
-const TradeRow = React.memo<TradeRowProps>(({
-                                                row,
-                                                originalIndex,
-                                                allHeaders,
-                                                columnWidths,
-                                                rowHeight,
-                                                isActiveRow,
-                                                hoverTradeNo,
-                                                hoverColumn,
-                                                hoverColumnGroup,
-                                                selectedColumnGroup,
-                                                initialBalance,
-                                                config,
-                                                symbolLogoMap,
-                                                isDifferentFromNext,
-                                                isLastRowOfDataset,
-                                                isNextRowBankrupt,
-                                                selectedCell,
-                                                onMouseEnter,
-                                                onMouseLeave,
-                                                onCellClick,
-                                                onCellHover
-                                            }) => {
-    const currentTradeNo = row["거래 번호"];
-    const isHovered = hoverTradeNo === currentTradeNo;
-    const symbol = getSymbolFromTrade(row);
+const cardHtml = (row: TradeItem, firstOfTrade: boolean, c: HtmlCtx): string => {
+    const {layout, config, initialBalance} = c;
+    const no = Number(row["거래 번호"]);
+    const isStart = no === 0;
+    const sym = String(row["심볼 이름"] ?? '');
+    const h: string[] = [];
 
-    let rowClass = "tr";
-    if (isLastRowOfDataset) rowClass += " last-row";
-    if (!isDifferentFromNext && !isLastRowOfDataset) rowClass += " same-trade";
-    else if ((isDifferentFromNext || isLastRowOfDataset) && !isNextRowBankrupt) rowClass += " last-group-row"; // 파산 행 다음이면 last-group-row 안 붙임
+    // 거래 정보 칸
+    h.push('<div class="tl-id"><div class="tl-st tl-idt num"><b>#', esc(commas(no)), '</b>');
+    if (!isStart) {
+        h.push('<span>', esc(firstOfTrade ? String(row["전략 이름"]) : '이어서'), '</span>');
+    }
+    h.push('</div><div class="tl-kv tl-symline">');
+    if (isStart) {
+        h.push('<span class="tl-logo ph start"></span><b>초기 자금</b>');
+    } else {
+        h.push(!sym || sym === '-' || failedLogos.has(sym)
+            ? '<span class="tl-logo ph"></span>'
+            : `<img class="tl-logo" src="${esc(c.getLogoUrl(sym))}" alt="" aria-hidden="true" data-sym="${esc(sym)}">`);
+        h.push('<b>', symbolHtml(sym), '</b>');
+    }
+    h.push('</div>');
+    if (!isStart) {
+        h.push('<div class="tl-kv tl-dir"><span class="tl-badge ', lineTone(row, "진입 방향", initialBalance), '"><span>',
+            esc(fmt(row, "진입 방향", config)), '</span><span class="lv"', tipAttr(row, "레버리지", config), '>', esc(fmt(row, "레버리지", config)), '</span></span></div>',
+            '<div class="tl-kv tl-hold"><i>보유 시간</i><span class="v num">', esc(fmt(row, "보유 시간", config)), '</span></div>');
+    }
+    h.push('</div>');
 
-    // 파산 행 바로 직전 거래는 before-bankrupt 클래스 추가
-    if (isNextRowBankrupt) rowClass += " before-bankrupt";
+    // 빈 칸 (일반 카드만)
+    if (!isStart) {
+        for (const f of layout.fillers) {
+            h.push('<div class="tl-fill', f.row > 0 ? ' rn' : '', f.col === 0 ? ' c0' : '', '" style="grid-area:', f.name, '"></div>');
+        }
+    }
 
-    if (isActiveRow) rowClass += " active-row";
-
-    // 선택된 셀과 같은 거래번호인지 확인
-    const isSelectedTradeRow = selectedCell && selectedCell.tradeNo === currentTradeNo;
-    if (isSelectedTradeRow) rowClass += " selected-trade-row";
-
-    // 셀 클릭 핸들러
-    const handleCellClick = useCallback((columnKey: string) => {
-        onCellClick(originalIndex, columnKey, currentTradeNo);
-    }, [originalIndex, currentTradeNo, onCellClick]);
-
-    // 각 셀을 미리 계산하여 메모이제이션 최적화
-    const cellContents = useMemo(() => {
-        return allHeaders.map((key) => {
-            const value = Number(row[key]);
-            let textColor = "";
-
-            if (row["거래 번호"] === 0 &&
-                (key === "손익" ||
-                    key === "순손익" ||
-                    key === "개별 순손익률" ||
-                    key === "전체 순손익률")) {
-                textColor = "white";
-            } else if (key === "펀딩비 수령" || key === "펀딩비 지불" || key === "펀딩비") {
-                if (row[key] === "-" || row[key] === undefined || row[key] === null) {
-                    textColor = "";
-                } else if (value === 0) {
-                    textColor = "white";
-                } else {
-                    textColor = value >= 0 ? "#4caf50" : "#f23645";
+    // 구역들
+    for (const s of SECTIONS) {
+        const r = isStart ? layout.startRowOf[s.id] ?? 0 : layout.rowOf[s.id];
+        h.push('<div class="tl-sec s-', s.id, r > 0 ? ' rn' : '', !isStart && layout.colOf[s.id] === 0 ? ' c0' : '', s.start ? ' keep' : '', '">');
+        if (!isStart || s.start) {
+            h.push('<div class="tl-st">', esc(s.title), '</div>');
+            for (const it of s.items) {
+                if (it.sep) {
+                    h.push('<div class="tl-hr"></div>');
                 }
-            } else if (key === "순손익" || key === "개별 순손익률" || key === "전체 순손익률" ||
-                key === "손익" || key === "누적 손익" || key === "누적 손익률" || key === "펀딩비 수령" || key === "펀딩비 지불" || key === "펀딩비") {
-                textColor = value >= 0 ? "#4caf50" : "#f23645";
-            } else if (key === "현재 자금") {
-                textColor = value >= initialBalance ? "#4caf50" : "#f23645";
-            } else if (key === "드로우다운") {
-                textColor = value === 0 ? "#4caf50" : "#f23645";
-            } else if (key === "최고 자금") {
-                textColor = "#008000";
-            } else if (key === "최고 드로우다운") {
-                textColor = value === 0 ? "#008000" : "#a01722";
+                if (Array.isArray(it.key)) {
+                    // 횟수 · 금액을 각자 칸에 오른쪽 맞춤 → 위아래 줄이 세로셈처럼 맞음
+                    const [ck, ak] = it.key;
+                    const at = lineTone(row, ak, initialBalance);
+                    h.push('<div class="tl-kv"><i>', esc(it.label), '</i><span class="tl-pair"><span class="v num c">', esc(fmt(row, ck, config)),
+                        '</span><span class="v num a', at ? ` ${at}` : '', '"', tipAttr(row, ak, config), '>', esc(fmt(row, ak, config)), '</span></span></div>');
+                    continue;
+                }
+                const t = lineTone(row, it.key, initialBalance);
+                h.push('<div class="tl-kv"><i>', esc(it.label), '</i><span class="v num', t ? ` ${t}` : '', it.strong ? ' strong' : '', '"',
+                    tipAttr(row, it.key, config), '>', esc(lineText(row, it.key, config)), '</span></div>');
             }
+        }
+        h.push('</div>');
+    }
+    return h.join('');
+};
 
-            return {
-                key,
-                value: row[key],
-                textColor,
-                formattedContent: formatWithTooltip(row[key], key, config, symbol)
-            };
-        });
-    }, [allHeaders, row, initialBalance, config, symbol]);
+interface CardProps {
+    no: number;
+    top: number;
+    height: number;
+    html: string;
+    cls: string;
+    onPick: (no: number) => void;
+}
 
-    return (
-        <div
-            className={rowClass}
-            data-trade-no={currentTradeNo}
-            onClick={(e) => e.stopPropagation()} // 컨테이너 클릭 이벤트 방지
-            onContextMenu={(e) => e.stopPropagation()} // 컨테이너 우클릭 이벤트 방지
-            onMouseEnter={() => {
-                if (!selectedCell) {
-                    onMouseEnter(currentTradeNo);
-                }
-            }}
-            onMouseLeave={() => {
-                if (!selectedCell) {
-                    onMouseLeave();
-                }
-            }}
-            onMouseMove={() => {
-                // 선택 해제 직후 마우스가 이미 행 위에 있을 때 호버 상태 즉시 적용
-                if (!selectedCell && hoverTradeNo !== currentTradeNo) {
-                    onMouseEnter(currentTradeNo);
-                }
-            }}
-            style={{
-                position: 'absolute',
-                top: `${Math.floor(originalIndex * rowHeight)}px`,
-                left: 0,
-                right: 0,
-                height: `${Math.floor(rowHeight)}px`,
-                width: '100%',
-                display: 'flex',
-                // 픽셀 정렬 강제
-                backfaceVisibility: 'hidden',
-                transform: 'translateZ(0)'
-            }}
-        >
-            {cellContents.map((cell, colIndex) => {
-                // 기본 배경색 설정
-                let calculatedBackground = 'transparent';
-
-                // 선택된 셀인지 확인
-                const isSelectedCell = selectedCell &&
-                    selectedCell.rowIndex === originalIndex &&
-                    selectedCell.columnKey === cell.key;
-
-                // 선택된 셀과 같은 행인지 확인 (행 그룹)
-                const isSelectedRow = selectedCell &&
-                    selectedCell.tradeNo === currentTradeNo;
-
-                // 선택된 열 그룹에 속하는지 확인
-                // selectedColumnGroup (state) 또는 selectedCell의 columnKey에서 직접 그룹을 계산하여
-                // 상태 업데이트 순서로 인한 일시적 불일치 문제를 방지
-                const isSelectedColumnGroup = selectedColumnGroup.includes(cell.key)
-                    || (selectedCell ? getColumnGroup(selectedCell.columnKey).includes(cell.key) : false);
-
-                // 호버된 열인지 확인
-                const isHoverColumn = hoverColumn === cell.key;
-
-                // 그룹 호버 확인
-                const isHoverColumnGroup = hoverColumnGroup.includes(cell.key);
-
-                // 디버깅: 겹치는 셀 조건 확인
-                const isIntersection = isSelectedRow && isSelectedColumnGroup;
-
-                // 호버 교차(행+열 동시 호버) 확인 - 선택 모드가 아닌 경우에만 적용
-                const isHoverIntersection = !selectedCell && isHovered && (isHoverColumn || isHoverColumnGroup);
-
-                // 호버 모드 (선택된 셀 없을 때)
-                if (!selectedCell) {
-                    // 행+열 동시 호버: 더 진한 색상 (0.15 투명도)
-                    if (isHoverIntersection) {
-                        calculatedBackground = 'rgba(255, 215, 0, 0.15)';
-                    } else if (isHovered && (isHoverColumn || isHoverColumnGroup)) {
-                        // fallback, though isHoverIntersection should cover the usual case
-                        calculatedBackground = 'rgba(255, 215, 0, 0.15)';
-                    }
-                    // 행 호버: 같은 거래 번호 행 전체에 호버 효과
-                    else if (isHovered) {
-                        calculatedBackground = 'rgba(255, 215, 0, 0.1)';
-                    }
-                    // 열 호버: 같은 열 그룹에 호버 효과
-                    else if (isHoverColumn || isHoverColumnGroup) {
-                        calculatedBackground = 'rgba(255, 215, 0, 0.1)';
-                    }
-                }
-                // 선택 모드 (선택된 셀 있을 때)
-                else {
-                    // 선택한 셀과 같은 행 그룹 및 열 그룹이 겹치는 셀에 강조색 적용
-                    if (isSelectedCell) {
-                        calculatedBackground = 'rgba(255, 215, 0, 0.25)';
-                    } else if (isIntersection) {
-                        calculatedBackground = 'rgba(255, 215, 0, 0.25)';
-                    }
-                    // 행 그룹 및 열 그룹 호버색 고정 (겹치지 않는 부분)
-                    else if (isSelectedRow || isSelectedColumnGroup) {
-                        calculatedBackground = 'rgba(255, 215, 0, 0.1)';
-                    }
-                }
-
-                // 경계선 클래스 결정 - 모듈 레벨 Set 사용
-                const borderClass = colIndex < allHeaders.length - 1 ?
-                    (THICK_BORDER_COLUMNS.has(cell.key) ? 'thick-border' : 'thin-border') : '';
-
-                // 셀 클래스 결정
-                let cellClass = `td cell-width ${borderClass}`;
-                if (isHoverIntersection) cellClass += ' hover-intersection';
-                if (isSelectedCell) cellClass += ' selected-cell';
-                if (isSelectedRow) cellClass += ' selected-row';
-                if (isSelectedColumnGroup) cellClass += ' selected-column-group';
-                if (isHoverColumn) cellClass += ' hover-column';
-                if (isHoverColumnGroup) cellClass += ' hover-column-group';
-                if (isSelectedRow && isSelectedColumnGroup) cellClass += ' selected-intersection';
-
-                // 파산 행 직전 거래인 경우 bottom border 제거를 위한 인라인 스타일
-                const cellStyle: React.CSSProperties = {
-                    color: cell.textColor || 'inherit',
-                    backgroundColor: calculatedBackground,
-                    width: columnWidths[cell.key] || 'auto',
-                    minWidth: columnWidths[cell.key] || 'auto',
-                    maxWidth: columnWidths[cell.key] || 'auto',
-                    flexBasis: columnWidths[cell.key] || 'auto',
-                    cursor: 'pointer',
-                    ...(isIntersection ? {zIndex: 50, position: 'relative'} : {}),
-                    ...(isNextRowBankrupt ? {borderBottom: 'none'} : {}) // 파산 행 직전이면 bottom border 제거
-                };
-
-                return (
-                    <div
-                        key={cell.key}
-                        className={cellClass}
-                        data-column={cell.key}
-                        data-trade-no={String(currentTradeNo)}
-                        onClick={(e) => {
-                            e.stopPropagation(); // 컨테이너 클릭 이벤트 방지
-                            handleCellClick(cell.key);
-                        }}
-                        onContextMenu={(e) => {
-                            e.stopPropagation(); // 컨테이너 우클릭 이벤트 방지
-                        }}
-                        onMouseEnter={() => {
-                            // 선택된 셀이 있으면 호버 완전 차단
-                            if (!selectedCell) {
-                                onCellHover(cell.key);
-                            }
-                        }}
-                        onMouseLeave={() => {
-                            // 선택된 셀이 있으면 호버 완전 차단
-                            if (!selectedCell) {
-                                onCellHover(null);
-                            }
-                        }}
-                        onMouseMove={() => {
-                            // 선택된 셀이 있으면 호버 완전 차단
-                            if (!selectedCell && hoverColumn !== cell.key) {
-                                onCellHover(cell.key);
-                            }
-                        }}
-                        style={cellStyle}
-                    >
-                        {cell.key === "심볼 이름" ? (
-                            <div style={{display: 'flex', alignItems: 'center', gap: 4}}>
-                                {/* 아이콘: 로고가 있을 때만 표시, 없으면 아무 것도 표시하지 않음 */}
-                                {(() => {
-                                    const logo = symbolLogoMap[String(symbol).toUpperCase()] || symbolLogoMap[String(symbol)];
-                                    if (logo && String(symbol) !== '-') {
-                                        return (
-                                            <img
-                                                src={logo}
-                                                alt={String(symbol)}
-                                                className="trade-symbol-icon"
-                                                style={{flex: '0 0 auto'}}
-                                                onError={(e) => {
-                                                    const img = e.currentTarget as HTMLImageElement;
-                                                    img.onerror = null;
-                                                    img.style.display = 'none';
-                                                }}
-                                                onLoad={(e) => {
-                                                    const img = e.currentTarget as HTMLImageElement;
-                                                    img.style.display = '';
-                                                }}
-                                            />
-                                        );
-                                    }
-
-                                    // 심볼이 '-' 이거나 로고가 없으면 아이콘을 표시하지 않음
-                                    return null;
-                                })()}
-
-                                {/* 텍스트 */}
-                                <div style={{display: 'inline-block'}}>{cell.formattedContent}</div>
-                            </div>
-                        ) : (
-                            cell.formattedContent
-                        )}
-                    </div>
-                );
-            })}
-        </div>
-    );
-}, (prevProps, nextProps) => {
-    // 커스텀 비교 함수
-    // 참조가 같으면 리렌더링 불필요
-    if (prevProps === nextProps) return true;
-
-    // row가 변경되었는지 확인 (거래 번호로 판단)
-    if (prevProps.row["거래 번호"] !== nextProps.row["거래 번호"]) return false;
-
-    // 인덱스 변경 확인
-    if (prevProps.originalIndex !== nextProps.originalIndex) return false;
-
-    // 호버/선택 상태 변경 확인
-    if (prevProps.isActiveRow !== nextProps.isActiveRow) return false;
-    if (prevProps.hoverTradeNo !== nextProps.hoverTradeNo) return false;
-    if (prevProps.hoverColumn !== nextProps.hoverColumn) return false;
-    if (prevProps.selectedCell !== nextProps.selectedCell) return false;
-
-    // 배열 비교 (얕은 비교)
-    if (prevProps.hoverColumnGroup.length !== nextProps.hoverColumnGroup.length ||
-        !prevProps.hoverColumnGroup.every((v, i) => v === nextProps.hoverColumnGroup[i])) return false;
-
-    if (prevProps.selectedColumnGroup.length !== nextProps.selectedColumnGroup.length ||
-        !prevProps.selectedColumnGroup.every((v, i) => v === nextProps.selectedColumnGroup[i])) return false;
-
-    // 경계 관련 props
-    if (prevProps.isDifferentFromNext !== nextProps.isDifferentFromNext) return false;
-    if (prevProps.isLastRowOfDataset !== nextProps.isLastRowOfDataset) return false;
-    if (prevProps.isNextRowBankrupt !== nextProps.isNextRowBankrupt) return false;
-
-    // columnWidths와 config는 참조 비교만 (깊은 비교는 성능 저하)
-    if (prevProps.columnWidths !== nextProps.columnWidths) return false;
-
-    // 심볼 아이콘 맵이 바뀌면 관련 셀들이 다시 그려져야 함
-    if (prevProps.symbolLogoMap !== nextProps.symbolLogoMap) return false;
-    return prevProps.config === nextProps.config;
-});
-
-TradeRow.displayName = 'TradeRow';
-
-/**
- * 페이지 제목 컴포넌트
- */
-const PageTitle = React.memo(() => (
-    <div style={{
-        position: 'relative',
-        marginBottom: '25px',
-        zIndex: 100
-    }}>
-        <motion.h2
-            initial={{opacity: 0, x: -20}}
-            animate={{opacity: 1, x: 0}}
-            transition={{delay: 0.1, duration: 0.5}}
-            style={{
-                color: 'white',
-                fontSize: '2.5rem',
-                fontWeight: 700,
-                textAlign: 'left',
-                marginLeft: '30px',
-                marginTop: '5px',
-                marginBottom: '-7px',
-                paddingBottom: '8px',
-                display: 'inline-block',
-                position: 'relative',
-            }}
-        >
-            거래 내역
-            {/* 밑줄 */}
-            <motion.span
-                initial={{width: 0}}
-                animate={{width: '100%'}}
-                transition={{delay: 0.3, duration: 0.5}}
-                style={{
-                    position: 'absolute',
-                    bottom: -1,
-                    left: 1,
-                    right: 0,
-                    height: '2px',
-                    background: 'rgba(255, 215, 0, 0.4)',
-                }}
-            />
-        </motion.h2>
-    </div>
+const Card = memo(({no, top, height, html, cls, onPick}: CardProps) => (
+    <div className={cls} style={{top, height}} onClick={() => onPick(no)} dangerouslySetInnerHTML={{__html: html}}/>
 ));
 
 export default function TradeList({config}: TradeListProps) {
-    const {filteredTrades, allTrades, filter, hasBankruptcy} = useTradeFilter()
-    const [trades, setTrades] = useState<TradeItem[]>([])
-    const [isLoading, setIsLoading] = useState(true)
-    const [isUpdating, setIsUpdating] = useState(false) // 업데이트 중 상태
-    const tableRef = useRef<HTMLDivElement>(null)
-    const [hoverTradeNo, setHoverTradeNo] = useState<number | null>(null)
-    const [hoverColumn, setHoverColumn] = useState<string | null>(null)
-    const [hoverColumnGroup, setHoverColumnGroup] = useState<string[]>([]) // 호버된 열 그룹
-
-    // 최근 마우스 위치를 추적하여 ESC 해제 시 해당 위치의 셀을 찾아 하이라이트를 복원
-    const lastMousePos = useRef<{ x: number, y: number } | null>(null);
-
-    // 선택된 셀 정보
-    const [selectedCell, setSelectedCell] = useState<{
-        rowIndex: number,
-        columnKey: string,
-        tradeNo: number
-    } | null>(null)
-    const [selectedColumnGroup, setSelectedColumnGroup] = useState<string[]>([]) // 선택된 열 그룹
-
-    // ESC 키로 선택 해제
-    useEffect(() => {
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape' && selectedCell) {
-                setSelectedCell(null);
-                setSelectedColumnGroup([]);
-                // 마우스 위치가 있으면 해당 위치의 셀을 찾아 행+열 하이라이트를 복원
-                const pos = lastMousePos.current;
-                if (pos) {
-                    const el = document.elementFromPoint(pos.x, pos.y) as HTMLElement | null;
-                    const cellEl = el ? el.closest('.td') as HTMLElement | null : null;
-                    if (cellEl) {
-                        const col = cellEl.getAttribute('data-column');
-                        const tradeNoAttr = cellEl.getAttribute('data-trade-no');
-                        const tradeNo = tradeNoAttr ? Number(tradeNoAttr) : null;
-                        if (tradeNo !== null && !Number.isNaN(tradeNo)) {
-                            setHoverTradeNo(tradeNo);
-                        } else {
-                            setHoverTradeNo(null);
-                        }
-                        if (col) {
-                            setHoverColumn(col);
-                            setHoverColumnGroup(getColumnGroup(col));
-                        } else {
-                            setHoverColumn(null);
-                            setHoverColumnGroup([]);
-                        }
-                        return;
-                    }
-                }
-                // 위치를 찾지 못하면 기존 동작 (호버 초기화)
-                setHoverTradeNo(null);
-                setHoverColumn(null);
-                setHoverColumnGroup([]);
-            }
-        };
-
-        document.addEventListener('keydown', handleKeyDown);
-        return () => {
-            document.removeEventListener('keydown', handleKeyDown);
-        };
-    }, [selectedCell]);
-
-    // 전역 마우스 이동을 추적하여 lastMousePos를 갱신
-    useEffect(() => {
-        const handleMouseMove = (e: MouseEvent) => {
-            lastMousePos.current = {x: e.clientX, y: e.clientY};
-        };
-        window.addEventListener('mousemove', handleMouseMove, {passive: true});
-        return () => window.removeEventListener('mousemove', handleMouseMove);
-    }, []);
-
-    // 가상 스크롤 상태 및 설정
-    const viewportRef = useRef<HTMLDivElement>(null);
-    const [scrollTop, setScrollTop] = useState(0);
-    const rowHeight = 45;
-    const overscanCount = 5; // 미리 렌더링할 행 수를 대폭 축소하여 성능 최적화
-
-    const [visibleRange, setVisibleRange] = useState({start: 0, end: 0});
-
-    // 열 너비 관리를 위한 상태 추가
-    const [columnWidths, setColumnWidths] = useState<{ [key: string]: string }>({});
-    const headerRef = useRef<HTMLDivElement>(null);
-
-    // allHeaders를 useEffect 외부로 이동하거나, 의존성 배열에서 제거
-    const allHeaders = useMemo(() => {
-        // trades가 비어있거나 변경 중이면 이전 헤더 유지
-        if (trades.length === 0) return [];
-
-        return Object.keys(trades[0]).filter(key => key !== 'originalIdxForSort' && key !== '__isBankruptRow');
-    }, [trades.length]); // trades 자체가 아닌 length만 의존
-
-    // 데이터 로딩 처리 - 최적화된 데이터 변환 및 파산 행 추가 (TradeList에서만)
-    const prevFilteredTradesRef = useRef<any[]>([]);
-    const prevAllTradesRef = useRef<any[]>([]);
-    const prevRecalculateBalanceRef = useRef<boolean | undefined>(undefined);
-
-    useEffect(() => {
-        // 데이터가 실제로 변경되지 않았으면 스킵
-        if (filteredTrades === prevFilteredTradesRef.current &&
-            filter.recalculateBalance === prevRecalculateBalanceRef.current) {
-            return;
-        }
-
-        // 첫 로딩이 아니면 업데이트 상태만 표시
-        if (trades.length > 0) {
-            setIsUpdating(true);
-        } else {
-            setIsLoading(true);
-        }
-
-        // requestAnimationFrame을 사용하여 다음 프레임에 업데이트
-        // 이렇게 하면 UI가 먼저 렌더링되고 데이터가 업데이트됨
-        const rafId = requestAnimationFrame(() => {
-            // 파산 여부는 컨텍스트에서 가져옴 (워커가 자금 재계산 중 파산을 감지한 경우)
-            // 자금 재계산이 켜져 있어야만 파산 행을 표시
-            const shouldShowBankruptcy = filter.recalculateBalance && hasBankruptcy;
-
-            let newTrades: TradeItem[];
-
-            if (shouldShowBankruptcy) {
-                // 파산 시점이 있으면 파산 행 추가
-                const tradesWithIndex = filteredTrades.map((trade, index) => ({
-                    ...trade,
-                    originalIdxForSort: index
-                }));
-
-                // 파산 행 생성 (TradeList에서만 표시용)
-                const bankruptRow: TradeItem = {
-                    "거래 번호": -1,
-                    __isBankruptRow: true,
-                    originalIdxForSort: filteredTrades.length
-                } as any;
-
-                newTrades = [...tradesWithIndex, bankruptRow];
-            } else {
-                // 파산이 없으면 기존 로직대로
-                newTrades = filteredTrades.map((trade, index) => ({
-                    ...trade,
-                    originalIdxForSort: index
-                }));
-            }
-
-            // 데이터 업데이트
-            setTrades(newTrades);
-            prevFilteredTradesRef.current = filteredTrades;
-            prevAllTradesRef.current = allTrades;
-            prevRecalculateBalanceRef.current = filter.recalculateBalance;
-
-            // 다음 프레임에 로딩 상태 해제
-            requestAnimationFrame(() => {
-                setIsLoading(false);
-                setIsUpdating(false);
-            });
-        });
-
-        return () => {
-            cancelAnimationFrame(rafId);
-        };
-    }, [filteredTrades, allTrades, filter.recalculateBalance, hasBankruptcy, trades.length]);
-
-    // 필터나 자금 재계산이 변경되면 선택 및 호버 상태 모두 해제
-    useEffect(() => {
-        setSelectedCell(null);
-        setSelectedColumnGroup([]);
-        setHoverTradeNo(null);
-        setHoverColumn(null);
-        setHoverColumnGroup([]);
-    }, [filteredTrades, filter.recalculateBalance]);
-
-    // 열 너비 계산 최적화 - 샘플링 사용 및 캐싱 강화
-    const columnWidthsCache = useRef<Map<string, { [key: string]: string }>>(new Map());
-    const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const contextRef = useRef<CanvasRenderingContext2D | null>(null);
-
-    const calculateColumnWidths = useCallback(() => {
-        if (allHeaders.length === 0) {
-            // 헤더가 없으면 빈 객체 설정하지 않고 리턴 (기존 columnWidths 유지)
-            return;
-        }
-
-        // 캐시 키 생성 (데이터의 특성을 반영)
-        const cacheKey = `${allHeaders.join(',')}_${trades.length}_${Date.now() % 3600000}`; // 1시간마다 캐시 갱신
-
-        if (columnWidthsCache.current.has(cacheKey)) {
-            setColumnWidths(columnWidthsCache.current.get(cacheKey)!);
-            return;
-        }
-
-        if (trades.length === 0 || !headerRef.current) {
-            const defaultWidths: { [key: string]: string } = {};
-            allHeaders.forEach(header => {
-                if (header === 'originalIdxForSort') return;
-                defaultWidths[header] = '100px';
-            });
-            setColumnWidths(defaultWidths);
-            return;
-        }
-
-        const newColumnWidths: { [key: string]: string } = {};
-        const cellPadding = 16;
-        const minCellWidth = 50;
-
-        // Canvas context 재사용
-        if (!canvasRef.current) {
-            canvasRef.current = document.createElement('canvas');
-            contextRef.current = canvasRef.current.getContext('2d');
-        }
-
-        const context = contextRef.current;
-        const headerElement = headerRef.current;
-        const sampleHeaderCell = headerElement.querySelector('.th[data-header]') as HTMLElement;
-
-        if (!context || !sampleHeaderCell) {
-            allHeaders.forEach(headerKey => {
-                if (headerKey === 'originalIdxForSort') return;
-                newColumnWidths[headerKey] = `${minCellWidth + cellPadding}px`;
-            });
-            setColumnWidths(newColumnWidths);
-            return;
-        }
-
-        const computedStyle = window.getComputedStyle(sampleHeaderCell);
-        context.font = computedStyle.font;
-
-        allHeaders.forEach(headerKey => {
-            if (headerKey === 'originalIdxForSort') return;
-
-            const headerTextMetrics = context.measureText(headerKey);
-            // 심볼 아이콘이 있는 경우를 고려하여 헤더 너비에 아이콘 너비를 더함
-            let calculatedHeaderWidth = Math.ceil(headerTextMetrics.width + cellPadding);
-            if (headerKey === '심볼 이름') {
-                calculatedHeaderWidth = Math.ceil(calculatedHeaderWidth + SYMBOL_ICON_TOTAL);
-            }
-
-            let maxDataTextWidth = 0;
-            if (trades.length > 0) {
-                // 더 많은 샘플을 체크하여 정확한 최대값 찾기 (최대 100개 항목 체크)
-                const sampleSize = Math.min(100, trades.length);
-                const step = Math.max(1, Math.floor(trades.length / sampleSize));
-
-                for (let i = 0; i < trades.length; i += step) {
-                    const trade = trades[i];
-                    const symbolForTrade = getSymbolFromTrade(trade);
-                    const displayString = getDisplayStringForMeasuring(trade[headerKey], headerKey, config, symbolForTrade);
-
-                    // 빈 문자열이면 스킵
-                    if (!displayString) continue;
-
-                    const dataTextMetrics = context.measureText(displayString);
-
-                    // 심볼 이름 열은 아이콘+간격을 포함한 너비로 계산
-                    const measuredWidth = Math.ceil(dataTextMetrics.width) + (headerKey === '심볼 이름' && symbolForTrade && String(symbolForTrade) !== '-' ? SYMBOL_ICON_TOTAL : 0);
-                    maxDataTextWidth = Math.max(maxDataTextWidth, measuredWidth);
-                }
-
-                // 추가로 처음 100개와 마지막 100개도 체크하여 극값 놓치지 않기
-                const additionalChecks = Math.min(100, trades.length);
-                for (let i = 0; i < additionalChecks; i++) {
-                    const trade = trades[i];
-                    const symbolForTrade = getSymbolFromTrade(trade);
-                    const displayString = getDisplayStringForMeasuring(trade[headerKey], headerKey, config, symbolForTrade);
-
-                    if (displayString) {
-                        const dataTextMetrics = context.measureText(displayString);
-                        const measuredWidth = Math.ceil(dataTextMetrics.width) + (headerKey === '심볼 이름' && symbolForTrade && String(symbolForTrade) !== '-' ? SYMBOL_ICON_TOTAL : 0);
-                        maxDataTextWidth = Math.max(maxDataTextWidth, measuredWidth);
-                    }
-                }
-
-                for (let i = Math.max(0, trades.length - additionalChecks); i < trades.length; i++) {
-                    const trade = trades[i];
-                    const symbolForTrade = getSymbolFromTrade(trade);
-                    const displayString = getDisplayStringForMeasuring(trade[headerKey], headerKey, config, symbolForTrade);
-
-                    if (displayString) {
-                        const dataTextMetrics = context.measureText(displayString);
-                        const measuredWidth = Math.ceil(dataTextMetrics.width) + (headerKey === '심볼 이름' && symbolForTrade && String(symbolForTrade) !== '-' ? SYMBOL_ICON_TOTAL : 0);
-                        maxDataTextWidth = Math.max(maxDataTextWidth, measuredWidth);
-                    }
-                }
-            }
-            const calculatedMaxDataWidth = Math.ceil(maxDataTextWidth + cellPadding);
-
-            const finalWidth = Math.ceil(Math.max(calculatedHeaderWidth, calculatedMaxDataWidth, minCellWidth));
-            newColumnWidths[headerKey] = `${finalWidth}px`;
-        });
-
-        // 캐시에 저장
-        columnWidthsCache.current.set(cacheKey, newColumnWidths);
-
-        // 캐시 크기 제한
-        if (columnWidthsCache.current.size > 5) {
-            const firstKey = columnWidthsCache.current.keys().next().value;
-            if (firstKey) {
-                columnWidthsCache.current.delete(firstKey);
-            }
-        }
-
-        setColumnWidths(newColumnWidths);
-    }, [trades, allHeaders, config]);
-
-    // 열 너비 계산
-    useEffect(() => {
-        // trades가 없거나 업데이트 중이면 계산하지 않음
-        if (trades.length === 0 || isUpdating) return;
-
-        calculateColumnWidths();
-    }, [calculateColumnWidths, trades.length, isUpdating]);
-
-    // 보이는 행 계산 로직 최적화 - 스크롤 디바운싱 및 RAF 최적화
-    const visibleRangeRef = useRef(visibleRange);
-    const rafRef = useRef<number | null>(null);
-    visibleRangeRef.current = visibleRange;
-
-    useEffect(() => {
-        const currentViewport = viewportRef.current;
-
-        // trades가 없거나 업데이트 중이면 범위 계산 안 함
-        if (!currentViewport || trades.length === 0 || isUpdating) {
-            // 초기 범위만 설정
-            if (trades.length > 0 && !isUpdating) {
-                const newRange = {start: 0, end: Math.min(trades.length - 1, overscanCount * 2 + 10)};
-                if (visibleRangeRef.current.start !== newRange.start ||
-                    visibleRangeRef.current.end !== newRange.end) {
-                    setVisibleRange(newRange);
-                }
-            }
-            return;
-        }
-
-        const updateVisibleRange = () => {
-            const containerHeight = currentViewport.clientHeight;
-
-            const newStart = Math.max(0, Math.floor(scrollTop / rowHeight) - overscanCount);
-            const newEnd = Math.min(
-                trades.length - 1,
-                Math.floor((scrollTop + containerHeight) / rowHeight) + overscanCount
-            );
-
-            const currentRange = visibleRangeRef.current;
-            if (newStart !== currentRange.start || newEnd !== currentRange.end) {
-                setVisibleRange({start: newStart, end: newEnd});
-            }
-        };
-
-        if (rafRef.current) {
-            cancelAnimationFrame(rafRef.current);
-        }
-        rafRef.current = requestAnimationFrame(updateVisibleRange);
-
-        return () => {
-            if (rafRef.current) {
-                cancelAnimationFrame(rafRef.current);
-            }
-        };
-    }, [scrollTop, trades.length, rowHeight, overscanCount, isUpdating]);
-
-    const scrollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-
-    const handleScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
-        const newScrollTop = event.currentTarget.scrollTop;
-
-        // RAF를 사용하여 스크롤 최적화
-        if (rafRef.current) {
-            cancelAnimationFrame(rafRef.current);
-        }
-
-        rafRef.current = requestAnimationFrame(() => {
-            // 디바운스로 빈번한 상태 업데이트 방지
-            if (scrollTimeoutRef.current) {
-                clearTimeout(scrollTimeoutRef.current);
-            }
-
-            scrollTimeoutRef.current = setTimeout(() => {
-                setScrollTop(newScrollTop);
-            }, 16); // 60fps로 제한하여 성능 개선
-        });
-    }, []);
-
-    // cleanup 함수 추가
-    useEffect(() => {
-        return () => {
-            if (rafRef.current) {
-                cancelAnimationFrame(rafRef.current);
-            }
-            if (scrollTimeoutRef.current) {
-                clearTimeout(scrollTimeoutRef.current);
-            }
-        };
-    }, []);
-
-    // 초기 자금 계산 - 캐싱 추가
-    const initialBalanceCache = useRef<{ trades: any[], balance: number } | null>(null);
+    const {filteredTrades, allTrades, recalculateBalance, hasBankruptcy} = useTradeData()
+
+    // 데이터 준비 (예전과 같음): 자금 재계산 중 파산이면 맨 끝에 파산 행
+    //   결과가 나온 그 렌더에서 바로 (예전엔 두 프레임 뒤 + 목록을 흐리게 했다 되돌림)
+    const trades = useMemo<TradeItem[]>(() => (
+        recalculateBalance && hasBankruptcy
+            ? [...filteredTrades, {"거래 번호": -1, __isBankruptRow: true}]
+            : filteredTrades
+    ), [filteredTrades, recalculateBalance, hasBankruptcy]);
+
+    // 초기 자금 (0번 행의 현재 자금): 자금 색 기준
     const initialBalance = useMemo(() => {
-        // 캐시가 있고 trades가 동일하면 캐시된 값 반환
-        if (initialBalanceCache.current && initialBalanceCache.current.trades === trades) {
-            return initialBalanceCache.current.balance;
-        }
-
-        const initialTrade = trades.find(trade => trade["거래 번호"] === 0);
-        const balance = initialTrade ? Number(initialTrade["현재 자금"]) : 0;
-
-        // 캐시 업데이트
-        initialBalanceCache.current = {trades, balance};
-
-        return balance;
+        const start = trades.find(t => t["거래 번호"] === 0);
+        return start ? Number(start["현재 자금"]) : 0;
     }, [trades]);
 
-    // -------------------------
-    // 심볼 아이콘 관련 상태 및 페치 로직
-    // - 서버의 /api/get-logo?symbol=SYMBOL 엔드포인트를 사용하여 아이콘 URL을 받아옴
-    // - 한 번 페치한 심볼은 캐시에 저장하여 중복 요청을 방지
-    // -------------------------
-    const [symbolLogoMap, setSymbolLogoMap] = useState<{ [symbol: string]: string }>({});
-    const fetchingSymbolsRef = useRef<Set<string>>(new Set());
+    // ---------- 칸 너비 ----------
+    // 구역마다 가장 긴 이름표 · 값을 실제 글꼴로 한 번 잼 (숨은 탭에선 크기가 0이라 보일 때 잼)
+    //   전체 거래 기준으로 재서 필터를 바꿔도 칸 너비가 흔들리지 않음 (걸러진 거래는 전체의 일부라 그 안에 들어감)
+    //   자금 재계산 중에는 자금 값이 달라지므로 걸러진 거래로 잼
+    const measureRows = recalculateBalance ? trades : allTrades;
+
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const measureRef = useRef<HTMLDivElement | null>(null);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    const [widths, setWidths] = useState<{
+        id: number;
+        sec: Record<string, number>;
+        fc: number;
+        fa: number
+    } | null>(null);
+    const [avail, setAvail] = useState(0);
+    const [visibleTick, setVisibleTick] = useState(0);
 
     useEffect(() => {
-        if (!trades || trades.length === 0) {
+        const el = rootRef.current;
+        const sc = scrollRef.current;
+        if (!el || !sc) {
             return;
         }
-
-        // 고유 심볼 목록 (대소문자 정규화
-        const symbols = Array.from(new Set(trades.map(t => String(t["심볼 이름"] || '').toUpperCase()).filter(Boolean)));
-        const toFetch = symbols.filter(s => s && !(s in symbolLogoMap) && !fetchingSymbolsRef.current.has(s));
-
-        if (toFetch.length === 0) {
-            return;
-        }
-
-        // 마크 중복 방지
-        toFetch.forEach(s => fetchingSymbolsRef.current.add(s));
-
-        // 병렬로 가져오기
-        Promise.all(toFetch.map(sym =>
-            fetch(`/api/get-logo?symbol=${encodeURIComponent(sym)}`)
-                .then(r => r.ok ? r.json() : null)
-                .then(json => ({sym, url: json && json.logoUrl ? json.logoUrl : null}))
-                .catch(() => ({sym, url: null}))
-        )).then(results => {
-            setSymbolLogoMap(prev => {
-                const next = {...prev};
-
-                results.forEach(({sym, url}) => {
-                    if (url) next[sym] = url;
-                });
-
-                return next;
-            });
-        }).finally(() => {
-            toFetch.forEach(s => fetchingSymbolsRef.current.delete(s));
+        let wasVisible = el.offsetParent !== null;
+        const ro = new ResizeObserver(() => {
+            const vis = el.offsetParent !== null;
+            if (vis && !wasVisible) {
+                setVisibleTick(t => t + 1);
+            }
+            wasVisible = vis;
+            if (vis) {
+                setAvail(innerWidth(sc));
+            }
         });
+        ro.observe(el);
+        ro.observe(sc);
+        return () => ro.disconnect();
+    }, [trades.length > 0]);
 
-    }, [trades, symbolLogoMap]);
-
-    // 렌더링할 가시적 거래 데이터 준비 - 최적화된 계산 및 메모리 절약
-    const visibleTradesData = useMemo(() => {
-        if (trades.length === 0 || isUpdating) return [];
-
-        const start = Math.max(0, visibleRange.start);
-        const end = Math.min(visibleRange.end, trades.length - 1);
-
-        if (start > end) return [];
-
-        const items = new Array(end - start + 1);
-
-        for (let i = start; i <= end; i++) {
-            items[i - start] = {
-                tradeData: trades[i],
-                originalIndex: i
-            };
+    useLayoutEffect(() => {
+        const box = measureRef.current;
+        const trades = measureRows;
+        if (!box || trades.length === 0 || box.offsetParent === null) {
+            return;
         }
 
-        return items;
-    }, [trades, visibleRange.start, visibleRange.end, isUpdating]);
-
-    // 마우스 이벤트 핸들러 최적화 - 디바운싱 제거하고 직접 처리
-    const handleMouseEnter = useCallback((tradeNo: number) => {
-        setHoverTradeNo(tradeNo);
-    }, []);
-
-    const handleMouseLeave = useCallback(() => {
-        setHoverTradeNo(null);
-    }, []);
-
-    // 셀 호버 핸들러 - 그룹 단위로 호버 처리
-    const handleCellHover = useCallback((columnKey: string | null) => {
-        setHoverColumn(columnKey);
-        if (columnKey) {
-            const group = getColumnGroup(columnKey);
-            setHoverColumnGroup(group);
-        } else {
-            setHoverColumnGroup([]);
+        // 항목마다 글자 수가 가장 긴 값 여러 개 (글자 수와 실제 폭이 다를 수 있어 넉넉히; 보유 시간은 한글 · 숫자가 섞여 더 많이) (행이 아주 많으면 고르게 뽑고 끝 300행은 전부)
+        const n = trades.length;
+        const step = n > 6000 ? Math.ceil(n / 4000) : 1;
+        const idx: number[] = [];
+        for (let i = 0; i < n; i += step) {
+            idx.push(i);
         }
-    }, []);
+        for (let i = Math.max(0, n - 300); i < n; i++) {
+            idx.push(i);
+        }
+        // 서식 처리는 비싸서 (날짜 등) 원값으로 후보를 먼저 추림: 정수 자릿수 상위 + 원값 글자 수 상위
+        const rows = idx.filter(i => !trades[i].__isBankruptRow && trades[i]["거래 번호"] !== 0);
+        const intDigits = (v: unknown) => {
+            const n = typeof v === 'number' ? v : parseFloat(String(v));
+            return isNaN(n) ? 0 : (n < 0 ? 1 : 0) + (Math.abs(n) >= 1 ? Math.floor(Math.log10(Math.abs(n))) + 1 : 1);
+        };
+        const rawLen = (v: unknown) => (v === undefined || v === null ? 0 : String(v).length);
+        // 점수 상위 k 줄 (전체 정렬 없이: 상위 k 개만 들고 감, 같은 점수는 앞 줄 먼저)
+        const topBy = (score: (i: number) => number, k: number) => {
+            const top: number[] = [];
+            const val: number[] = [];
+            for (const i of rows) {
+                const v = score(i);
+                if (top.length === k && v <= val[k - 1]) {
+                    continue;
+                }
+                let j = Math.min(top.length, k - 1);
+                if (top.length < k) {
+                    top.push(i);
+                    val.push(v);
+                }
+                while (j > 0 && val[j - 1] < v) {
+                    top[j] = top[j - 1];
+                    val[j] = val[j - 1];
+                    j--;
+                }
+                top[j] = i;
+                val[j] = v;
+            }
+            return top;
+        };
+        const candidates = (keys: string[]) => {
+            if (keys.length === 0) {
+                return rows;
+            }
+            const set = new Set<number>([
+                ...topBy(i => keys.reduce((a, k) => a + intDigits(trades[i][k]), 0), 20),
+                ...topBy(i => keys.reduce((a, k) => a + rawLen(trades[i][k]), 0), 20),
+            ]);
+            return Array.from(set);
+        };
+        const longest = (get: (row: TradeItem) => string, keep = 12, keys: string[] = []) => {
+            const out: string[] = [];
+            for (const i of candidates(keys)) {
+                const row = trades[i];
+                const s = get(row);
+                if (out.length < keep) {
+                    out.push(s);
+                    out.sort((a, b) => b.length - a.length);
+                } else if (s.length > out[keep - 1].length) {
+                    out[keep - 1] = s;
+                    out.sort((a, b) => b.length - a.length);
+                }
+            }
+            return out;
+        };
 
-    // 셀 클릭 핸들러 - 헤더는 제외, 같은 셀 또는 선택된 교차 영역 클릭시 선택 해제, 그룹 단위로 선택
-    const handleCellClick = useCallback((rowIndex: number, columnKey: string, tradeNo: number) => {
-        // 현재 선택된 셀이 있고, 클릭한 셀이
-        //  - 동일한 셀이거나
-        //  - 동일한 거래(행 그룹)이고 선택된 열 그룹에 속하는 열이면 선택 해제
-        const clickedCellIsSame = selectedCell &&
-            selectedCell.rowIndex === rowIndex &&
-            selectedCell.columnKey === columnKey &&
-            selectedCell.tradeNo === tradeNo;
+        type Part = 'title' | 'label' | 'value' | 'line' | 'cnt' | 'amt';
+        const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        const html: string[] = [];
+        const groups: { id: string; part: Part; from: number; to: number }[] = [];
+        const add = (id: string, part: Part, cls: string, texts: string[]) => {
+            const from = html.length;
+            texts.forEach(t => html.push(`<span class="${cls}">${esc(t)}</span>`));
+            groups.push({id, part, from, to: html.length});
+        };
 
-        const clickedCellInSelectedIntersection = selectedCell &&
-            selectedCell.tradeNo === tradeNo &&
-            getColumnGroup(selectedCell.columnKey).includes(columnKey);
+        // 거래 정보 칸
+        add('id', 'line', 'm-idt num', longest(r => `#${commas(Number(r["거래 번호"]))}`, 12, ["거래 번호"]));
+        add('id-strat', 'line', 'm-l', longest(r => String(r["전략 이름"])).concat(['이어서']));
+        add('id-sym', 'line', 'm-sym', longest(r => String(r["심볼 이름"])).concat(['초기 자금']));
+        add('id-badge', 'line', 'm-bd', longest(r => fmt(r, "진입 방향", config)));
+        add('id-lev', 'line', 'm-bd', longest(r => fmt(r, "레버리지", config), 12, ["레버리지"]));
+        add('id-hold', 'label', 'm-l', ['보유 시간']);
+        add('id-hold', 'value', 'm-v num', longest(r => fmt(r, "보유 시간", config), 60));
 
-        if (clickedCellIsSame || clickedCellInSelectedIntersection) {
-            // 선택 해제
-            setSelectedCell(null);
-            setSelectedColumnGroup([]);
-            // 선택 해제 시 현재 클릭한 셀의 행 그룹과 열 그룹을 즉시 복원하여
-            // 마우스 움직임 없이도 하이라이트가 표시되도록 함
-            setHoverTradeNo(tradeNo);
-            setHoverColumn(columnKey);
-            setHoverColumnGroup(getColumnGroup(columnKey));
-        } else {
-            setSelectedCell({rowIndex, columnKey, tradeNo});
-            // 선택된 열의 그룹도 함께 선택
-            const group = getColumnGroup(columnKey);
-            setSelectedColumnGroup(group);
-
-            // 선택 모드에서 열 그룹 호버 배경색 고정을 위해 현재 호버 상태 유지
-            // 이미 호버된 열이 있으면 그대로 유지, 없으면 클릭한 열로 설정
-            if (!hoverColumn) {
-                setHoverColumn(columnKey);
-                setHoverColumnGroup(group);
+        for (const s of SECTIONS) {
+            add(s.id, 'title', 'm-t', [s.title]);
+            add(s.id, 'label', 'm-l', s.items.map(it => it.label));
+            for (const it of s.items) {
+                if (Array.isArray(it.key)) {
+                    const [ck, ak] = it.key;
+                    add('pair', 'cnt', 'm-v num', longest(r => fmt(r, ck, config), 12, [ck]));
+                    add('pair', 'amt', 'm-v num', longest(r => fmt(r, ak, config), 12, [ak]));
+                    continue;
+                }
+                add(s.id, 'value', it.strong ? 'm-v m-strong num' : 'm-v num', longest(r => lineText(r, it.key, config), 12, [it.key]));
             }
         }
-    }, [selectedCell, hoverColumn]);
-
-    // 빈 공간 클릭으로 선택 해제
-    const handleContainerClick = useCallback((event: React.MouseEvent) => {
-        // 이벤트가 셀이나 테이블 요소에서 발생하지 않았을 때만 선택 해제
-        const target = event.target as HTMLElement;
-        if (!target.closest('.td') && !target.closest('.th') && selectedCell) {
-            setSelectedCell(null);
-            setSelectedColumnGroup([]);
-            setHoverTradeNo(null);
-            setHoverColumn(null);
-            setHoverColumnGroup([]);
+        // 초기 자금 카드 값도 포함
+        const start = trades.find(t => t["거래 번호"] === 0);
+        if (start) {
+            for (const s of SECTIONS.filter(x => x.start)) {
+                add(s.id, 'value', 'm-v num', s.items.filter(it => !Array.isArray(it.key)).map(it => lineText(start, it.key, config)));
+            }
         }
-    }, [selectedCell]);
 
-    // 거래 데이터가 없으면 메시지만 표시
+        box.innerHTML = html.join('');
+        const spans = Array.from(box.children) as HTMLElement[];
+        const acc: Record<string, Record<Part, number>> = {};
+        for (const g of groups) {
+            const a = acc[g.id] ?? (acc[g.id] = {title: 0, label: 0, value: 0, line: 0, cnt: 0, amt: 0});
+            for (let i = g.from; i < g.to; i++) {
+                a[g.part] = Math.max(a[g.part], spans[i].getBoundingClientRect().width);
+            }
+        }
+        box.innerHTML = '';
+
+        const fc = Math.ceil(acc['pair']?.cnt ?? 0);
+        const fa = Math.ceil(acc['pair']?.amt ?? 0);
+        const sec: Record<string, number> = {};
+        for (const s of SECTIONS) {
+            const a = acc[s.id];
+            const pair = s.items.some(it => Array.isArray(it.key)) ? a.label + KV_GAP + fc + PAIR_GAP + fa : 0;
+            // 왼쪽 구분선 1px 포함
+            sec[s.id] = Math.ceil(Math.max(a.title, a.label + KV_GAP + a.value, pair) + PAD_X * 2 + 1);
+        }
+        const id = Math.ceil(Math.max(
+            acc['id'].line + ID_GAP + acc['id-strat'].line,
+            acc['id-sym'].line + LOGO_W,
+            acc['id-badge'].line + BADGE_GAP + acc['id-lev'].line + BADGE_PAD,
+            acc['id-hold'].label + ID_GAP + acc['id-hold'].value,
+        ) + PAD_X * 2);
+
+        setWidths({id, sec, fc, fa});
+        if (scrollRef.current) {
+            setAvail(innerWidth(scrollRef.current));
+        }
+    }, [measureRows, config, visibleTick]);
+
+    // 창 폭에 맞는 배치: 들어가는 것 중 줄 수가 가장 적은 것 (다 안 들어가면 가장 좁은 것 + 가로 스크롤)
+    const layout = useMemo(() => {
+        if (!widths) {
+            return null;
+        }
+        let pick: Layout | null = null;
+        for (const st of STEPS) {
+            pick = makeLayout(st.k, st.span, widths.id, widths.sec);
+            if (pick.min <= avail) {
+                break;
+            }
+        }
+        return pick;
+    }, [widths, avail]);
+
+    const lay = layout ?? FALLBACK_LAYOUT;
+
+    // ---------- 카드 위치 · 그릴 범위 ----------
+
+    // 카드마다 위쪽 위치 (고정 높이 + 간격). 같은 거래의 이어진 카드는 붙임
+    const geo = useMemo(() => {
+        const n = trades.length;
+        const tops = new Float64Array(n);
+        const heights = new Float64Array(n);
+        const first = new Uint8Array(n);
+        const last = new Uint8Array(n);
+        const no = (i: number) => Number(trades[i]["거래 번호"]);
+        let y = 0;
+        for (let i = 0; i < n; i++) {
+            const row = trades[i];
+            const prev = i > 0 ? trades[i - 1] : null;
+            const next = i + 1 < n ? trades[i + 1] : null;
+            first[i] = !prev || prev.__isBankruptRow || no(i - 1) !== no(i) ? 1 : 0;
+            last[i] = !next || next.__isBankruptRow || row.__isBankruptRow || no(i + 1) !== no(i) ? 1 : 0;
+            tops[i] = y;
+            heights[i] = row.__isBankruptRow ? BANKRUPT_H : cardHeight(lay, no(i) === 0);
+            y += heights[i] + (last[i] ? GAP : 0);
+        }
+        return {tops, heights, first, last, total: n > 0 ? y - GAP : 0};
+    }, [trades, lay]);
+
+    // y 위치에 걸친 첫 카드 번호
+    const indexAt = useCallback((y: number) => {
+        const {tops} = geo;
+        let lo = 0, hi = tops.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (tops[mid] <= y) lo = mid; else hi = mid - 1;
+        }
+        return Math.max(0, lo);
+    }, [geo]);
+
+    // 그려 둔 범위 (px). 스크롤이 범위 끝 MARGIN 안쪽으로 들어오면 그 자리에서 바로 다시 그림 (빈 화면 없음)
+    const [win, setWin] = useState({y0: 0, y1: 0});
+    // 카드 자리 재사용: 화면을 벗어난 카드의 DOM 을 새로 들어오는 카드가 물려받음 (새로 만들지 않고 글자만 바꿈 → 스크롤바 끌기처럼 크게 건너뛸 때 빠름)
+    const listShown = !!allTrades && allTrades.length > 0;
+    const slotRef = useRef<Map<number, number>>(new Map());
+    const {getLogoUrl} = useLogo();
+    const htmlCtx = useMemo<HtmlCtx>(() => ({
+        layout: lay,
+        config,
+        initialBalance,
+        getLogoUrl
+    }), [lay, config, initialBalance, getLogoUrl]);
+    // 거래(행)마다 만든 안쪽 HTML (배치 · 설정 · 로고가 바뀌면 새로)
+    const htmlCache = useMemo(() => new WeakMap<TradeItem, Map<number, string>>(), [htmlCtx]);
+
+    // 로고를 못 불러오면 빈 원으로 (img 의 error 는 버블링이 안 돼 잡기 단계에서 받음)
+    useEffect(() => {
+        const sc = scrollRef.current;
+        if (!sc) {
+            return;
+        }
+        const onErr = (e: Event) => {
+            const t = e.target;
+            if (t instanceof HTMLImageElement && t.classList.contains('tl-logo')) {
+                failedLogos.add(t.dataset.sym || '');
+                const ph = document.createElement('span');
+                ph.className = 'tl-logo ph';
+                t.replaceWith(ph);
+            }
+        };
+        sc.addEventListener('error', onErr, true);
+        return () => sc.removeEventListener('error', onErr, true);
+    }, [listShown]);
+    const winRef = useRef(win);
+    winRef.current = win;
+
+    // 멀리 건너뛸 때(점프 · 스크롤바 끌기 · 처음)는 보이는 카드만 그리고, 움직임이 멈추면(120ms) 위아래 여유를 채움
+    // → 끄는 동안엔 화면에 새로 들어오는 카드만 만들어 프레임마다 일이 적음
+    const growRef = useRef<number | null>(null);
+    const updateWindow = useCallback((force: boolean, inRender = false) => {
+        const sc = scrollRef.current;
+        if (!sc) {
+            return;
+        }
+        const top = sc.scrollTop;
+        const bottom = top + sc.clientHeight;
+        const cur = winRef.current;
+        const jumping = growRef.current !== null;
+        const set = (w: { y0: number; y1: number }) => {
+            winRef.current = w;
+            if (inRender) {
+                setWin(w);
+            } else {
+                flushSync(() => setWin(w));
+            }
+        };
+        const grow = () => {
+            if (growRef.current !== null) {
+                clearTimeout(growRef.current);
+            }
+            growRef.current = window.setTimeout(() => {
+                growRef.current = null;
+                const s2 = scrollRef.current;
+                if (!s2) {
+                    return;
+                }
+                const t2 = s2.scrollTop;
+                const w = {y0: Math.max(0, t2 - OVERSCAN), y1: t2 + s2.clientHeight + OVERSCAN};
+                winRef.current = w;
+                setWin(w);
+            }, 120);
+        };
+
+        if (!force && !jumping && top - MARGIN >= cur.y0 && bottom + MARGIN <= cur.y1) {
+            return;
+        }
+        const near = cur.y1 > cur.y0 && cur.y0 <= bottom && cur.y1 >= top;
+        if (!force && !jumping && near) {
+            set({y0: Math.max(0, top - OVERSCAN), y1: bottom + OVERSCAN});
+            return;
+        }
+        // 건너뛰는 중: 화면이 아직 그려 둔 범위 안이면 그대로, 아니면 화면 + 조금만
+        if (force || !(top >= cur.y0 && bottom <= cur.y1)) {
+            set({y0: Math.max(0, top - JUMP_PAD), y1: bottom + JUMP_PAD});
+        }
+        grow();
+    }, []);
+
+    // 데이터 · 배치 · 창 크기가 바뀌면 범위 다시 계산
+    useLayoutEffect(() => {
+        updateWindow(true, true);
+    }, [geo, avail, visibleTick, listShown, updateWindow]);
+
+    useEffect(() => {
+        const sc = scrollRef.current;
+        if (!sc) {
+            return;
+        }
+        const onScroll = () => updateWindow(false);
+        const ro = new ResizeObserver(() => updateWindow(false));
+        sc.addEventListener('scroll', onScroll, {passive: true});
+        ro.observe(sc);
+        return () => {
+            sc.removeEventListener('scroll', onScroll);
+            ro.disconnect();
+        };
+    }, [listShown, updateWindow]);
+
+    // ---------- 선택 (같은 거래 번호 카드 함께) ----------
+
+    const [selected, setSelected] = useState<number | null>(null);
+    const onPick = useCallback((no: number) => setSelected(s => (s === no ? null : no)), []);
+
+    // 필터 · 자금 재계산이 바뀌면 선택 해제 (예전과 같음)
+    useEffect(() => {
+        setSelected(null);
+    }, [filteredTrades, recalculateBalance]);
+
+    useEffect(() => {
+        if (selected === null) {
+            return;
+        }
+        const onKey = (e: KeyboardEvent) => {
+            const root = rootRef.current;
+            if (e.key !== 'Escape' || !root || root.offsetParent === null || e.defaultPrevented) {
+                return;
+            }
+            const t = e.target;
+            if (t instanceof Element && (t.closest('input, textarea, [contenteditable="true"]') || t.closest('.bb-pop'))) {
+                return;
+            }
+            setSelected(null);
+        };
+        // 카드 밖을 누르면 해제 (스크롤바 누름은 제외)
+        const onDown = (e: MouseEvent) => {
+            const t = e.target;
+            const sc = scrollRef.current;
+            if (e.button !== 0 || !(t instanceof Element) || t.closest('.tl-card')) {
+                return;
+            }
+            if (t === sc && (e.offsetX >= sc.clientWidth || e.offsetY >= sc.clientHeight)) {
+                return;
+            }
+            setSelected(null);
+        };
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('mousedown', onDown);
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            document.removeEventListener('mousedown', onDown);
+        };
+    }, [selected !== null]);
+
+    // ---------- 그리기 ----------
+
     if (!allTrades || allTrades.length === 0) {
-        return <NoDataMessage message="거래 내역이 존재하지 않습니다."/>;
+        return <NoTradesMessage/>;
     }
 
-    // 초기 로딩 중
-    if (isLoading && trades.length === 0) {
-        return <LoadingSpinner/>
+
+    // 그릴 카드
+    const cards: React.ReactNode[] = [];
+    if (trades.length > 0 && win.y1 > win.y0) {
+        const from = indexAt(win.y0);
+        const to = Math.min(indexAt(win.y1), trades.length - 1);
+        const prev = slotRef.current;
+        const next = new Map<number, number>();
+        const used = new Set<number>();
+        for (let i = from; i <= to; i++) {
+            const s = prev.get(i);
+            if (s !== undefined) {
+                next.set(i, s);
+                used.add(s);
+            }
+        }
+        const free: number[] = [];
+        prev.forEach(s => {
+            if (!used.has(s)) free.push(s);
+        });
+        let fresh = 0;
+        for (let i = from; i <= to; i++) {
+            if (!next.has(i)) {
+                let s = free.pop();
+                if (s === undefined) {
+                    while (used.has(fresh)) fresh++;
+                    s = fresh;
+                }
+                used.add(s);
+                next.set(i, s);
+            }
+        }
+        slotRef.current = next;
+        for (let i = from; i <= to; i++) {
+            const row = trades[i];
+            const top = geo.tops[i];
+            if (row.__isBankruptRow) {
+                cards.push(
+                    <div key="bankrupt" className="tl-bankrupt" style={{top, height: BANKRUPT_H}}>
+                        <span>파산으로 거래 종료</span>
+                    </div>
+                );
+                continue;
+            }
+            const no = Number(row["거래 번호"]);
+            const first = !!geo.first[i];
+            let byRow = htmlCache.get(row);
+            if (!byRow) {
+                byRow = new Map();
+                htmlCache.set(row, byRow);
+            }
+            const hk = first ? 1 : 0;
+            let html = byRow.get(hk);
+            if (html === undefined) {
+                html = cardHtml(row, first, htmlCtx);
+                byRow.set(hk, html);
+            }
+            let cls = lay.multi ? 'tl-card multi' : 'tl-card';
+            if (no === 0) cls += ' start';
+            if (!first) cls += ' cont';
+            if (!geo.last[i]) cls += ' more';
+            if (selected === no) cls += ' sel';
+            cards.push(
+                <Card key={next.get(i)} no={no} top={top} height={geo.heights[i]} html={html} cls={cls}
+                      onPick={onPick}/>
+            );
+        }
     }
+
+    const vars = layout ? {
+        '--tl-cols': layout.cols,
+        '--tl-min': `${layout.min}px`,
+        '--tl-areas': layout.areas,
+        '--tl-rows': layout.rows,
+        '--tl-areas-s': layout.areasStart,
+        '--tl-rows-s': layout.rowsStart,
+        '--tl-fc': `${widths?.fc ?? 0}px`,
+        '--tl-fa': `${widths?.fa ?? 0}px`,
+    } as React.CSSProperties : undefined;
 
     return (
-        <motion.div
-            initial={{opacity: 0}}
-            animate={{opacity: 1}}
-            transition={{duration: 0.5}}
-            style={{
-                width: '100%',
-                height: '100%',
-                padding: '20px',
-                overflow: 'visible',
-                display: 'flex',
-                flexDirection: 'column',
-                position: 'relative',
-                minWidth: '0',
-                // 업데이트 중에도 투명도 유지하여 깜빡임 방지
-                opacity: isUpdating ? 0.7 : 1,
-                transition: 'opacity 0.2s ease-in-out'
-            }}
-            className={`trade-list-container${selectedCell ? ' has-selected-cell' : ''}`}
-            onClick={handleContainerClick}
-        >
-            {/* 제목 */}
-            <PageTitle/>
-
-            {/* 거래 내역 테이블 */}
-            <motion.div
-                ref={tableRef}
-                initial={{opacity: 0, y: 20}}
-                animate={{opacity: 1, y: 0}}
-                transition={{delay: 0.5, duration: 0.5}}
-                style={{
-                    width: 'calc(100% - 35px)',
-                    maxHeight: '830px',
-                    height: 'auto',
-                    marginLeft: '17px',
-                    marginTop: '17px',
-                    position: 'relative',
-                    flex: 'unset',
-                    borderRadius: '8px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    boxSizing: 'border-box',
-                    willChange: 'transform', // GPU 가속 활성화
-                    transform: 'translateZ(0)' // 하드웨어 가속 강제 적용
-                }}
-            >
-                {/* 테두리를 위한 별도 요소 추가 */}
-                <div style={{
-                    position: 'absolute',
-                    top: -1,
-                    left: -1,
-                    right: -1,
-                    bottom: -1,
-                    borderRadius: '8px',
-                    border: '2px solid rgb(155, 132, 7)',
-                    overflow: 'hidden',
-                    pointerEvents: 'none',
-                    zIndex: 100,
-                    willChange: 'transform', // GPU 가속
-                    transform: 'translateZ(0)'
-                }}/>
-
-                <div style={{
-                    width: '100%',
-                    height: 'auto',
-                    boxSizing: 'border-box',
-                    overflow: 'visible',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    position: 'relative',
-                    willChange: 'transform',
-                    transform: 'translateZ(0)'
-                }}>
-                    <div
-                        ref={viewportRef}
-                        onScroll={handleScroll}
-                        className="scrollable-table-wrapper"
-                        style={{
-                            width: '100%',
-                            boxSizing: 'border-box',
-                            maxHeight: '830px',
-                            height: 'auto',
-                            overflowY: 'auto',
-                            overflowX: 'auto',
-                            position: 'relative',
-                            backgroundColor: '#111111',
-                            borderRadius: '6px',
-                            willChange: 'scroll-position', // 스크롤 최적화
-                            transform: 'translateZ(0)'
-                        }}
-                    >
-                        <div className="table table-auto" style={{
-                            width: 'max-content',
-                            borderCollapse: 'separate',
-                            borderSpacing: '0',
-                            fontSize: '14px',
-                            position: 'relative',
-                            backgroundColor: '#111111',
-                            willChange: 'transform',
-                            transform: 'translateZ(0)',
-                            // 픽셀 정렬 강제 (세로선 밀리므로 필수)
-                            imageRendering: 'pixelated',
-                            backfaceVisibility: 'hidden',
-                            perspective: '1000px'
-                        }}>
-                            <div className="thead" ref={headerRef} style={{
-                                borderRadius: '6px 6px 0 0',
-                                overflow: 'hidden',
-                                borderBottom: 'none',
-                                willChange: 'transform',
-                                transform: 'translateZ(0)'
-                            }}>
-                                <div className="tr">
-                                    {allHeaders.map((header, index) => (
-                                        <div key={header} className="th fixed-header" data-header={header} style={{
-                                            width: columnWidths[header] || 'auto',
-                                            minWidth: columnWidths[header] || '50px',
-                                            maxWidth: columnWidths[header] || 'auto',
-                                            boxSizing: 'border-box',
-                                            padding: '10px',
-                                            margin: '0px',
-                                            fontFamily: 'inherit',
-                                            color: 'rgba(255, 215, 0, 0.8)',
-                                            backgroundColor: 'transparent',
-                                            borderRight: index < allHeaders.length - 1 ? (
-                                                header === "거래 번호" ||
-                                                header === "심볼 이름" ||
-                                                header === "진입 방향" ||
-                                                header === "보유 시간" ||
-                                                header === "레버리지" ||
-                                                header === "진입 수량" ||
-                                                header === "청산 수량" ||
-                                                header === "강제 청산 가격" ||
-                                                header === "펀딩비 수령" ||
-                                                header === "펀딩비 지불" ||
-                                                header === "강제 청산 수수료" ||
-                                                header === "순손익" ||
-                                                header === "전체 순손익률" ||
-                                                header === "최고 자금" ||
-                                                header === "최고 드로우다운" ||
-                                                header === "누적 손익률"
-                                                    ? '2px solid rgba(255, 215, 0, 0.4)'
-                                                    : '1px dashed rgba(255, 215, 0, 0.4)'
-                                            ) : 'none',
-                                            flexBasis: columnWidths[header] || 'auto',
-                                            flexGrow: 0,
-                                            flexShrink: 0,
-                                            // 픽셀 정렬 강제
-                                            position: 'relative',
-                                            overflow: 'hidden'
-                                        }}>
-                                            <div style={{
-                                                display: 'flex',
-                                                justifyContent: 'center',
-                                                alignItems: 'center',
-                                                width: '100%',
-                                                padding: '3px 10px',
-                                                fontFamily: 'inherit',
-                                                fontWeight: '700',
-                                            }}>
-                                                <span style={{
-                                                    fontSize: '14px !important;',
-                                                    lineHeight: '1',
-                                                }}>{header}</span>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                            <div className="tbody" style={{
-                                height: `${Math.floor(trades.length * rowHeight)}px`,
-                                backgroundColor: '#111111',
-                                // GPU 가속 제거하여 메모리 사용량 감소
-                                position: 'relative',
-                                // 최소 높이를 보장하여 검은 배경 버그 방지
-                                minHeight: trades.length > 0 ? `${Math.floor(trades.length * rowHeight)}px` : '100px'
-                            }}>
-                                {/* 데이터가 없거나 업데이트 중일 때도 기본 메시지 표시 */}
-                                {visibleTradesData.length === 0 && !isLoading && (
-                                    <div style={{
-                                        position: 'absolute',
-                                        top: '50%',
-                                        left: '50%',
-                                        transform: 'translate(-50%, -50%)',
-                                        color: 'rgba(255, 255, 255, 0.5)',
-                                        fontSize: '16px'
-                                    }}>
-                                        {isUpdating ? '데이터 업데이트 중...' : '표시할 데이터가 없습니다.'}
-                                    </div>
-                                )}
-                                {visibleTradesData.map(({tradeData: row, originalIndex}) => {
-                                    // 파산 행인 경우 특별 렌더링
-                                    if (row.__isBankruptRow) {
-                                        return (
-                                            <div
-                                                key={`bankrupt-${originalIndex}`}
-                                                className="tr bankrupt-row"
-                                                style={{
-                                                    position: 'absolute',
-                                                    top: `${Math.floor(originalIndex * rowHeight)}px`,
-                                                    left: 0,
-                                                    width: '100%',
-                                                    height: `${rowHeight}px`,
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    justifyContent: 'center',
-                                                    backgroundColor: 'rgba(242, 54, 69, 0.15)',
-                                                    borderTop: '2px solid #f23645',
-                                                    fontSize: '18px',
-                                                    fontWeight: 'bold',
-                                                    color: '#f23645',
-                                                    zIndex: 10
-                                                }}
-                                            >
-                                                파산으로 거래 종료
-                                            </div>
-                                        );
-                                    }
-
-                                    const currentTradeNo = row["거래 번호"];
-
-                                    // 조기 반환을 통한 성능 최적화
-                                    const nextTradeOriginalIndex = originalIndex + 1;
-                                    const nextTrade = nextTradeOriginalIndex < trades.length ? trades[nextTradeOriginalIndex] : null;
-                                    const nextTradeNo = nextTrade ? nextTrade["거래 번호"] : null;
-                                    const isDifferentFromNext = nextTradeNo !== null && currentTradeNo !== nextTradeNo;
-                                    const isLastRowOfDataset = originalIndex === trades.length - 1;
-
-                                    // 다음 행이 파산 행인지 확인
-                                    const isNextRowBankrupt = nextTrade?.__isBankruptRow === true;
-
-                                    // isActiveRow 계산 최적화
-                                    let isActiveRow = false;
-                                    if (originalIndex === 0) {
-                                        isActiveRow = currentTradeNo !== 0;
-                                    } else {
-                                        const prevTrade = trades[originalIndex - 1];
-                                        if (prevTrade) {
-                                            const prevTradeNo = prevTrade["거래 번호"];
-                                            isActiveRow = currentTradeNo !== 0 && currentTradeNo !== prevTradeNo;
-                                        }
-                                    }
-
-                                    return (
-                                        <TradeRow
-                                            key={`${originalIndex}-${currentTradeNo}`} // 키 최적화
-                                            row={row}
-                                            originalIndex={originalIndex}
-                                            allHeaders={allHeaders}
-                                            columnWidths={columnWidths}
-                                            rowHeight={rowHeight}
-                                            isActiveRow={isActiveRow}
-                                            hoverTradeNo={hoverTradeNo}
-                                            hoverColumn={hoverColumn}
-                                            hoverColumnGroup={hoverColumnGroup}
-                                            selectedColumnGroup={selectedColumnGroup}
-                                            initialBalance={initialBalance}
-                                            config={config}
-                                            symbolLogoMap={symbolLogoMap}
-                                            isDifferentFromNext={isDifferentFromNext}
-                                            isLastRowOfDataset={isLastRowOfDataset}
-                                            isNextRowBankrupt={isNextRowBankrupt}
-                                            selectedCell={selectedCell}
-                                            onMouseEnter={handleMouseEnter}
-                                            onMouseLeave={handleMouseLeave}
-                                            onCellClick={handleCellClick}
-                                            onCellHover={handleCellHover}
-                                        />
-                                    );
-                                })}
-                            </div>
-                        </div>
+        <div className="tl-root" ref={rootRef}>
+            <div className="tl-page">
+                <div className="tl-scroll" ref={scrollRef}>
+                    <div className="tl-list"
+                         style={{...vars, height: geo.total, visibility: layout ? 'visible' : 'hidden'}}>
+                        {cards}
                     </div>
                 </div>
-            </motion.div>
-        </motion.div>
-    )
+
+                <div className="tl-measure" ref={measureRef} aria-hidden="true"/>
+            </div>
+        </div>
+    );
 }
