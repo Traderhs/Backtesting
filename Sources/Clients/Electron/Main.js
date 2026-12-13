@@ -183,11 +183,12 @@ function createWindow() {
     // 로드 실패 시 재시도
     let retryCount = 0;
     mainWindow.webContents.on('did-fail-load', (event, errorCode) => {
-        if ((errorCode === -102 || errorCode === -3) && retryCount < 10) {
+        // 개발 모드는 웹 개발 서버가 서버 포트를 확인한 뒤에 뜨므로 더 오래 기다림 (최대 약 30초)
+        if ((errorCode === -102 || errorCode === -3) && retryCount < (isDev ? 120 : 10)) {
             retryCount++;
             setTimeout(() => {
                 mainWindow.loadURL(targetURL).then();
-            }, 100);
+            }, isDev ? 250 : 100);
         }
     });
 
@@ -267,6 +268,16 @@ app.whenReady().then(async () => {
 
         app.quit();
         return;
+    }
+
+    // 개발 모드: 실제로 연 포트를 남겨 웹 개발 서버(Configs/DevWeb.js)가 같은 포트로 프록시 · WebSocket 을 잇게 함
+    //   (Windows 가 7777 을 예약 포트 범위에 넣으면 다른 포트가 잡힘)
+    if (isDev) {
+        try {
+            fs.writeFileSync(path.join(__dirname, '../node_modules/.backboard-dev-port'), String(port), 'utf8');
+        } catch (e) {
+            console.warn('Failed to write dev port file:', e);
+        }
     }
 
     // 서버 시작

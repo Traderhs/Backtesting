@@ -36,7 +36,7 @@
   "main": "Electron/Main.js",
   "scripts": {
     "start:electron": "cross-env NODE_ENV=development Electron .",
-    "start:web": "wait-on tcp:7777 && vite --config Configs/vite.config.ts",
+    "start:web": "node Configs/DevWeb.js",
     "dev": "run-p start:electron start:web",
     "build": "tsc -b Configs/tsconfig.json && vite build --config Configs/vite.config.ts",
     "build:electron": "npm run build && electron-builder --config Configs/electron.builder.json",
