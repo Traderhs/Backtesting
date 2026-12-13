@@ -28,7 +28,7 @@ struct BACKTESTING_API LeverageBracket {
 // 하나의 펀딩 정보를 나타내는 구조체
 struct BACKTESTING_API FundingInfo {
   double funding_rate;   // 펀딩 비율
-  int64_t funding_time;  // 펀딩 시간
+  int64_t funding_time;  // 펀딩 시각
   double mark_price;     // 펀딩 시 사용하는 마크 가격
 };
 

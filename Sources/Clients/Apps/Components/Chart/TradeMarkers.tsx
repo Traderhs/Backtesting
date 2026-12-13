@@ -146,7 +146,7 @@ interface MarkerItem {
     candle: CandleData;
 }
 
-// 시간 파싱 함수
+// 시각 파싱 함수
 function parseTimeStringToUTCSec(timeString: string): number | null {
     if (timeString === '-') return null;
     try {
@@ -170,29 +170,29 @@ function parseTimeStringToUTCSec(timeString: string): number | null {
         const date = new Date(timeString);
         return date.getTime() / 1000;
     } catch (e) {
-        console.error("시간 문자열 파싱 오류:", timeString, e);
+        console.error("시각 문자열 파싱 오류:", timeString, e);
         return null;
     }
 }
 
-// 캔들 데이터 내에서 가장 가까운 시간 찾기 함수 개선
+// 캔들 데이터 내에서 가장 가까운 시각 찾기 함수 개선
 function findNearestCandleTime(candleData: CandleData[], targetTime: number): CandleData | null {
     if (!candleData || candleData.length === 0) return null;
 
-    // 이진 탐색으로 타겟 시간보다 작거나 같은 가장 가까운 캔들 찾기
+    // 이진 탐색으로 타겟 시각보다 작거나 같은 가장 가까운 캔들 찾기
     let left = 0;
     let right = candleData.length - 1;
-    let candidateIdx = -1; // 타겟 시간보다 큰 첫 번째 캔들 인덱스
+    let candidateIdx = -1; // 타겟 시각보다 큰 첫 번째 캔들 인덱스
 
     while (left <= right) {
         const mid = Math.floor((left + right) / 2);
         const candleTime = Number(candleData[mid].time);
 
         if (candleTime === targetTime) {
-            // 정확히 일치하는 시간을 찾으면 바로 반환
+            // 정확히 일치하는 시각을 찾으면 바로 반환
             return candleData[mid];
         } else if (candleTime > targetTime) {
-            // 타겟 시간보다 큰 캔들 찾음
+            // 타겟 시각보다 큰 캔들 찾음
             candidateIdx = mid;
             right = mid - 1;
         } else {
@@ -200,15 +200,15 @@ function findNearestCandleTime(candleData: CandleData[], targetTime: number): Ca
         }
     }
 
-    // 타겟 시간보다 작거나 같은 캔들 중 가장 큰 시간을 가진 캔들 찾기
+    // 타겟 시각보다 작거나 같은 캔들 중 가장 큰 시각을 가진 캔들 찾기
     if (candidateIdx > 0) {
-        // 찾은 캔들의 바로 이전 캔들 반환 (타겟 시간보다 작거나 같은 캔들 중 가장 근접한 것)
+        // 찾은 캔들의 바로 이전 캔들 반환 (타겟 시각보다 작거나 같은 캔들 중 가장 근접한 것)
         return candleData[candidateIdx - 1];
     } else if (candidateIdx === 0) {
-        // 모든 캔들이 타겟 시간보다 크다면, 첫 번째 캔들 반환
+        // 모든 캔들이 타겟 시각보다 크다면, 첫 번째 캔들 반환
         return candleData[0];
     } else {
-        // 모든 캔들이 타겟 시간보다 작다면, 마지막 캔들 반환
+        // 모든 캔들이 타겟 시각보다 작다면, 마지막 캔들 반환
         return candleData[candleData.length - 1];
     }
 }
@@ -422,31 +422,31 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
 
         // 좌표가 유효하지 않으면 null 반환
         if (point === null) {
-            // fallback: 이진 탐색으로 가장 가까운 시간 찾기
+            // fallback: 이진 탐색으로 가장 가까운 시각 찾기
             return findNearestCandleTime(candleStickData, targetTime);
         }
 
-        // 좌표에서 시간으로 다시 변환 (가장 가까운 시간 포인트 가져옴)
+        // 좌표에서 시각으로 다시 변환 (가장 가까운 시각 포인트 가져옴)
         const nearestTime = timeScale.coordinateToTime(point);
         if (nearestTime === null) {
-            // fallback: 이진 탐색으로 가장 가까운 시간 찾기
+            // fallback: 이진 탐색으로 가장 가까운 시각 찾기
             return findNearestCandleTime(candleStickData, targetTime);
         }
 
-        // 타겟 시간보다 큰 가장 가까운 캔들의 인덱스를 찾기
+        // 타겟 시각보다 큰 가장 가까운 캔들의 인덱스를 찾기
         let leftIdx = 0;
         let rightIdx = candleStickData.length - 1;
-        let candidateIdx = -1; // 타겟 시간보다 큰 첫 번째 캔들 인덱스
+        let candidateIdx = -1; // 타겟 시각보다 큰 첫 번째 캔들 인덱스
 
         while (leftIdx <= rightIdx) {
             const midIdx = Math.floor((leftIdx + rightIdx) / 2);
             const candleTime = Number(candleStickData[midIdx].time);
 
             if (candleTime === targetTime) {
-                // 정확히 일치하는 시간을 찾으면 바로 반환
+                // 정확히 일치하는 시각을 찾으면 바로 반환
                 return candleStickData[midIdx];
             } else if (candleTime > targetTime) {
-                // 타겟 시간보다 큰 캔들 찾음
+                // 타겟 시각보다 큰 캔들 찾음
                 candidateIdx = midIdx;
                 rightIdx = midIdx - 1;
             } else {
@@ -454,15 +454,15 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             }
         }
 
-        // 타겟 시간보다 작거나 같은 캔들 중 가장 큰 시간을 가진 캔들 찾기
+        // 타겟 시각보다 작거나 같은 캔들 중 가장 큰 시각을 가진 캔들 찾기
         if (candidateIdx > 0) {
-            // 찾은 캔들의 바로 이전 캔들 반환 (타겟 시간보다 작거나 같은 캔들 중 가장 근접한 것)
+            // 찾은 캔들의 바로 이전 캔들 반환 (타겟 시각보다 작거나 같은 캔들 중 가장 근접한 것)
             return candleStickData[candidateIdx - 1];
         } else if (candidateIdx === 0) {
-            // 모든 캔들이 타겟 시간보다 크다면, 첫 번째 캔들 반환
+            // 모든 캔들이 타겟 시각보다 크다면, 첫 번째 캔들 반환
             return candleStickData[0];
         } else {
-            // 모든 캔들이 타겟 시간보다 작다면, 마지막 캔들 반환
+            // 모든 캔들이 타겟 시각보다 작다면, 마지막 캔들 반환
             return candleStickData[candleStickData.length - 1];
         }
     };

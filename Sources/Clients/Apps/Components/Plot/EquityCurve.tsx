@@ -205,7 +205,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
                         console.error("첫 유효 거래의 잘못된 청산 시각 형식:", firstValidExitTimeStr);
                     }
                 } catch (e) {
-                    console.error("Fallback 초기 시간 계산 오류:", e)
+                    console.error("Fallback 초기 시각 계산 오류:", e)
                 }
             }
 
@@ -269,7 +269,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
                         maxDrawdown: maxDrawdown // 최고 드로우다운 정보 추가
                     });
                 } catch (e) {
-                    // 에러 로그에 원본 시간과 거래 정보 포함
+                    // 에러 로그에 원본 시각과 거래 정보 포함
                     console.error("데이터 변환 오류", trade["청산 시각"], trade, e);
                 }
             });
@@ -713,7 +713,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
             const days = ['일', '월', '화', '수', '목', '금', '토'];
             const dayOfWeek = days[date.getDay()];
 
-            // 시간 포맷에 요일 추가
+            // 시각 포맷에 요일 추가
             timeAxisLabel.innerHTML = `${yy}-${mm}-${dd} ${hh}:${mi}:${ss} (${dayOfWeek})`;
             timeAxisLabel.style.display = 'block';
             timeAxisLabel.style.bottom = 'auto';

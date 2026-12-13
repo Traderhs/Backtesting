@@ -364,7 +364,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             tradesBySymbol.set(symbol, []);
         });
 
-        // 시간 데이터 수집
+        // 시각 데이터 수집
         const exitTimeSet = new Set<number>();
         const entryTimeSet = new Set<number>();
 
@@ -386,14 +386,14 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             }
             symbolGroups.get(tradeNumber)!.push(trade);
 
-            // 시간 수집
+            // 시각 수집
             const exitTime = new Date(trade["청산 시각"] as string).getTime() / 1000;
             const entryTime = new Date(trade["진입 시각"] as string).getTime() / 1000;
             exitTimeSet.add(exitTime);
             entryTimeSet.add(entryTime);
         });
 
-        // 시간 배열로 변환 및 정렬
+        // 시각 배열로 변환 및 정렬
         const allExitTimes = Array.from(exitTimeSet).sort((a, b) => a - b);
         const allEntryTimes = Array.from(entryTimeSet).sort((a, b) => a - b);
 
@@ -423,7 +423,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
         };
     }, [actualTrades, configSymbols]);
 
-    // timeframe에 따른 0 포인트 추가 시간 계산
+    // timeframe에 따른 0 포인트 추가 시각 계산
     const getTimesWithZeroPoint = useCallback((baseTimes: number[]) => {
         if (!timeframePeriod || baseTimes.length === 0) return baseTimes;
 
@@ -703,7 +703,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             // timeframe이 있으면 0 포인트 추가
             if (timeframePeriod && allExitTimes.length > 0) {
                 data.push({
-                    time: allExitTimes[0], // 첫 시간 - timeframe
+                    time: allExitTimes[0], // 첫 시각 - timeframe
                     value: 0              // 명시적으로 0
                 });
             }
@@ -760,7 +760,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             if (processedTradeNumbers.has(tradeNumber)) return;
             processedTradeNumbers.add(tradeNumber);
 
-            // 시간을 timestamp로 변환
+            // 시각을 timestamp로 변환
             const dateObject = new Date(entryTime);
             const timestamp = dateObject.getTime() / 1000;
 
@@ -782,7 +782,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
     const generateWinRateData = () => {
         const tradeResults = preprocessedData.tradeResults;
 
-        // tradeResults에서 실제 시간들만 수집
+        // tradeResults에서 실제 시각들만 수집
         const tradeResultTimes = tradeResults.map((result) => {
             const dateObject = new Date(result.exitTime);
             return dateObject.getTime() / 1000;
@@ -813,7 +813,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             const exitTime = result.exitTime;
             const isWin = result.isWin;
 
-            // 시간을 timestamp로 변환
+            // 시각을 timestamp로 변환
             const dateObject = new Date(exitTime);
             const timestamp = dateObject.getTime() / 1000;
 
@@ -843,7 +843,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
     const generateProfitLossRatioData = () => {
         const tradeResults = preprocessedData.tradeResults;
 
-        // tradeResults에서 실제 시간들만 수집
+        // tradeResults에서 실제 시각들만 수집
         const tradeResultTimes = tradeResults.map((result) => {
             const dateObject = new Date(result.exitTime);
             return dateObject.getTime() / 1000;
@@ -875,7 +875,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             const totalPnl = result.totalPnl;
             const isWin = result.isWin;
 
-            // 시간을 timestamp로 변환
+            // 시각을 timestamp로 변환
             const dateObject = new Date(exitTime);
             const timestamp = dateObject.getTime() / 1000;
 
@@ -932,7 +932,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
     const generateExpectedValueData = () => {
         const tradeResults = preprocessedData.tradeResults;
 
-        // tradeResults에서 실제 시간들만 수집
+        // tradeResults에서 실제 시각들만 수집
         const tradeResultTimes = tradeResults.map((result) => {
             const dateObject = new Date(result.exitTime);
             return dateObject.getTime() / 1000;
@@ -964,7 +964,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             const totalPnl = result.totalPnl;
             const isWin = result.isWin;
 
-            // 시간을 timestamp로 변환
+            // 시각을 timestamp로 변환
             const dateObject = new Date(exitTime);
             const timestamp = dateObject.getTime() / 1000;
 
@@ -1016,10 +1016,10 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
     const generateHoldingTimeTotalData = () => {
         const symbolDataArray: { symbol: string; data: { time: number; value: number }[] }[] = [];
 
-        // 보유 시간 관련 시간들을 수집할 Set
+        // 보유 시간 관련 시각들을 수집할 Set
         const holdingTimeSet = new Set<number>();
 
-        // 먼저 모든 심볼에서 보유 시간 관련 시간들을 수집
+        // 먼저 모든 심볼에서 보유 시간 관련 시각들을 수집
         configSymbols.forEach((symbol: string) => {
             const symbolTrades = preprocessedData.tradesBySymbol.get(symbol) || [];
 
@@ -1033,7 +1033,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             });
         });
 
-        // 시간 배열로 변환 및 정렬
+        // 시각 배열로 변환 및 정렬
         const holdingTimes = Array.from(holdingTimeSet).sort((a, b) => a - b);
         const allHoldingTimes = getTimesWithZeroPoint(holdingTimes);
 
@@ -1129,10 +1129,10 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
     const generateLiquidationCountData = () => {
         const symbolDataArray: { symbol: string; data: { time: number; value: number }[] }[] = [];
 
-        // 강제 청산 관련 시간들을 수집할 Set
+        // 강제 청산 관련 시각들을 수집할 Set
         const liquidationTimeSet = new Set<number>();
 
-        // 먼저 모든 심볼에서 강제 청산 관련 시간들을 수집
+        // 먼저 모든 심볼에서 강제 청산 관련 시각들을 수집
         configSymbols.forEach((symbol: string) => {
             const symbolTrades = preprocessedData.tradesBySymbol.get(symbol) || [];
 
@@ -1145,7 +1145,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             });
         });
 
-        // 시간 배열로 변환 및 정렬
+        // 시각 배열로 변환 및 정렬
         const liquidationTimes = Array.from(liquidationTimeSet).sort((a, b) => a - b);
 
         // 강제 청산 데이터가 없으면 일반 청산 시각 사용
@@ -1205,10 +1205,10 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
     const generateFundingCountData = () => {
         const symbolDataArray: { symbol: string; data: { time: number; value: number }[] }[] = [];
 
-        // 펀딩 횟수 관련 시간들을 수집할 Set
+        // 펀딩 횟수 관련 시각들을 수집할 Set
         const fundingTimeSet = new Set<number>();
 
-        // 먼저 모든 심볼에서 펀딩 관련 시간들을 수집
+        // 먼저 모든 심볼에서 펀딩 관련 시각들을 수집
         configSymbols.forEach((symbol: string) => {
             const symbolTrades = preprocessedData.tradesBySymbol.get(symbol) || [];
 
@@ -1222,7 +1222,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
                 tradesByNumber.get(tradeNumber)!.push(trade);
             });
 
-            // 각 거래 번호별로 최대 펀딩 횟수를 가진 거래의 시간 수집
+            // 각 거래 번호별로 최대 펀딩 횟수를 가진 거래의 시각 수집
             tradesByNumber.forEach((trades: any[]) => {
                 if (trades.length === 0) return;
 
@@ -1250,7 +1250,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             });
         });
 
-        // 시간 배열로 변환 및 정렬
+        // 시각 배열로 변환 및 정렬
         const fundingTimes = Array.from(fundingTimeSet).sort((a, b) => a - b);
         const allFundingTimes = getTimesWithZeroPoint(fundingTimes);
 
@@ -1378,7 +1378,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
         let currentValue = 0; // 항상 0에서 시작
 
         for (const time of allTimes) {
-            // 현재 시간보다 작거나 같은 데이터가 있으면 값 업데이트
+            // 현재 시각보다 작거나 같은 데이터가 있으면 값 업데이트
             while (currentIndex < symbolData.length && symbolData[currentIndex].time <= time) {
                 currentValue = symbolData[currentIndex].value;
                 currentIndex++;
@@ -1599,7 +1599,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             const days = ['일', '월', '화', '수', '목', '금', '토'];
             const dayOfWeek = days[date.getDay()];
 
-            // 시간 포맷에 요일 추가
+            // 시각 포맷에 요일 추가
             timeAxisLabel.innerHTML = `${yy}-${mm}-${dd} ${hh}:${mi}:${ss} (${dayOfWeek})`;
             timeAxisLabel.style.display = 'block';
             timeAxisLabel.style.bottom = 'auto';
@@ -1680,15 +1680,15 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
 
             // 차트의 모든 시리즈 가져오기 (Lightweight Charts 방식)
             if (chartRef.current && param.time) {
-                // 저장된 모든 시리즈 ref에서 해당 시간의 실제 데이터 값 가져오기 (순서 보장)
+                // 저장된 모든 시리즈 ref에서 해당 시각의 실제 데이터 값 가져오기 (순서 보장)
                 symbolsRef.current.forEach((symbol, index) => {
                     try {
                         const seriesRef = seriesRefs.current.get(symbol);
                         if (seriesRef) {
-                            // 해당 시간의 실제 데이터 포인트 찾기
+                            // 해당 시각의 실제 데이터 포인트 찾기
                             const data = seriesRef.data();
                             if (data && data.length > 0) {
-                                // 가장 가까운 시간의 데이터 포인트 찾기
+                                // 가장 가까운 시각의 데이터 포인트 찾기
                                 let closestPoint = null;
                                 let minTimeDiff = Infinity;
 
@@ -1864,7 +1864,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
                                 if (seriesRef) {
                                     const data = seriesRef.data();
                                     if (data && data.length > 1) {
-                                        // 현재 시간보다 작은 가장 가까운 이전 데이터 포인트 찾기
+                                        // 현재 시각보다 작은 가장 가까운 이전 데이터 포인트 찾기
                                         const currentTime = param.time;
                                         let closestPrevious = null;
 
@@ -2156,7 +2156,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
                 // 데이터가 없으면 0으로 초기화된 데이터 생성
                 interpolatedData = allTimes.map((time: number) => ({time, value: 0}));
             } else {
-                // 실제 거래 시간에 대한 보간 데이터 생성
+                // 실제 거래 시각에 대한 보간 데이터 생성
                 interpolatedData = generateInterpolatedData(data, allTimes);
             }
 
@@ -2171,7 +2171,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
                 },
             });
 
-            // 중복 시간 제거된 데이터 생성
+            // 중복 시각 제거된 데이터 생성
             const timeValueMap = new Map<number, number>();
             const timeToTradeMap = new Map<number, any[]>();
 
@@ -2185,7 +2185,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
                 timeToTradeMap.get(timestamp)!.push(trade);
             });
 
-            // interpolatedData에서 중복 시간 처리
+            // interpolatedData에서 중복 시각 처리
             interpolatedData.forEach((item: { time: number; value: number }) => {
                 const currentTime = item.time;
                 const tradesAtTime = timeToTradeMap.get(currentTime) || [];

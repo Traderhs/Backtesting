@@ -35,7 +35,7 @@ const mergeTimeRanges = (ranges: TimeRange[]): TimeRange[] => {
 
         // 현재 범위가 마지막 병합된 범위와 겹치거나 인접한 경우
         if (current.start <= lastMerged.end) {
-            // 병합: 끝 시간을 더 큰 값으로 설정
+            // 병합: 끝 시각을 더 큰 값으로 설정
             lastMerged.end = Math.max(lastMerged.end, current.end);
         } else {
             // 겹치지 않으면 새로운 범위로 추가

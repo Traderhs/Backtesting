@@ -137,10 +137,10 @@ string Analyzer::GetMainDirectory() const { return main_directory_; }
 // =============================================================================
 void Analyzer::CreateDirectories() {
   try {
-    // 현재 시간이 이번 백테스팅의 메인 폴더
+    // 현재 시각이 이번 백테스팅의 메인 폴더
     string main_directory = GetCurrentLocalDatetime();
 
-    // 시간 구분 문자 제거 및 공백 언더 스코어화
+    // 시각 구분 문자 제거 및 공백 언더 스코어화
     erase(main_directory, ':');
     erase(main_directory, '-');
     ranges::replace(main_directory, ' ', '_');
@@ -181,7 +181,7 @@ void Analyzer::SaveIndicatorData() {
 
     arrow::MemoryPool* pool = arrow::default_memory_pool();
 
-    // 기본 시간 벡터 생성
+    // 기본 시각 벡터 생성
     vector<int64_t> time_vector;
     if (num_symbols > 0) {
       // 정렬 여부 확인
@@ -211,7 +211,7 @@ void Analyzer::SaveIndicatorData() {
         const auto first_num_bars = trading_bar_data->GetNumBars(0);
         time_vector.reserve(first_num_bars);
 
-        // 첫 번째 심볼 시간 추가
+        // 첫 번째 심볼 시각 추가
         for (size_t bar_idx = 0; bar_idx < first_num_bars; ++bar_idx) {
           const auto value = trading_bar_data->GetBar(0, bar_idx).open_time;
           if (time_vector.empty() || time_vector.back() != value) {
@@ -219,7 +219,7 @@ void Analyzer::SaveIndicatorData() {
           }
         }
 
-        // 나머지 심볼 시간 병합
+        // 나머지 심볼 시각 병합
         for (int symbol_idx = 1; symbol_idx < num_symbols; ++symbol_idx) {
           const auto num_bars = trading_bar_data->GetNumBars(symbol_idx);
           vector<int64_t> merged;
@@ -735,7 +735,7 @@ void Analyzer::SaveConfig() {
             {"바 개수", trading_num_bars},
             {"누락된 바",
              {{"개수", trading_missing_count},
-              {"시간", trading_missing_times}}}};
+              {"시각", trading_missing_times}}}};
 
         // 돋보기 기능 사용 시 돋보기 바 정보 저장
         if (use_bar_magnifier) {
@@ -759,7 +759,7 @@ void Analyzer::SaveConfig() {
               {"바 개수", magnifier_num_bars},
               {"누락된 바",
                {{"개수", magnifier_missing_count},
-                {"시간", magnifier_missing_times}}}};
+                {"시각", magnifier_missing_times}}}};
         } else {
           symbol["돋보기 바 데이터"] = ordered_json::object();
         }
@@ -794,7 +794,7 @@ void Analyzer::SaveConfig() {
                {"바 개수", reference_num_bars},
                {"누락된 바",
                 {{"개수", reference_missing.first},
-                 {"시간", reference_missing.second}}}});
+                 {"시각", reference_missing.second}}}});
         }
 
         // 마크 가격 바 정보 저장
@@ -820,7 +820,7 @@ void Analyzer::SaveConfig() {
             {"바 개수", mark_price_num_bars},
             {"누락된 바",
              {{"개수", mark_price_missing_count},
-              {"시간", mark_price_missing_times}}}};
+              {"시각", mark_price_missing_times}}}};
 
         // 펀딩 비율 저장
         const auto& funding_rates = symbol_info.GetFundingRates();
@@ -1192,15 +1192,15 @@ pair<int, vector<string>> Analyzer::FindMissingBars(
 
   int64_t previous_open_time = bar_data->GetBar(symbol_idx, 0).open_time;
 
-  // 모든 바를 순회하면서 누락된 시간을 확인
+  // 모든 바를 순회하면서 누락된 시각을 확인
   for (size_t bar_idx = 1; bar_idx < num_bars; ++bar_idx) {
-    // 다음 예상 시간은 이전 바의 open_time에 interval의 합
+    // 다음 예상 시각은 이전 바의 open_time에 interval의 합
     int64_t expected = previous_open_time + interval;
 
     // 현재 바의 실제 open_time
     const int64_t current = bar_data->GetBar(symbol_idx, bar_idx).open_time;
 
-    // 예상 시간이 실제 시간보다 작으면 누락된 바가 존재
+    // 예상 시각이 실제 시각보다 작으면 누락된 바가 존재
     while (expected < current) {
       if (!in_range) {
         // 누락이 시작되는 첫 시점 저장
@@ -1218,7 +1218,7 @@ pair<int, vector<string>> Analyzer::FindMissingBars(
     // 예상 시각이 현재 시각보다 크거나 같아졌으면 누락 구간의 종료
     if (in_range && expected >= current) {
       if (range_start == range_end) {
-        // 한 구간만 빠졌을 경우는 단일 시간 문자열로 저장
+        // 한 구간만 빠졌을 경우는 단일 시각 문자열로 저장
         missing_ranges.push_back(UtcTimestampToUtcDatetime(range_start));
       } else {
         // 여러 구간이 연속해서 빠졌으면 시작 - 종료 형태로 저장

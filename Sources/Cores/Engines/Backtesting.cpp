@@ -29,7 +29,7 @@
 //   ● 기본 작동 ●
 //
 //   ◆ Windows/MSVC만 지원
-//   ◆ 시간은 GMT 기준
+//   ◆ 시각은 GMT 기준
 //   ◆ 바 데이터 형식은 Parquet만 지원하며,
 //     Open Time, Open, High, Low, Close, Volume, Close Time 열이 존재해야 함.
 //   ◆ 타임프레임 길이는 돋보기 < 트레이딩 <= 참조 바 데이터의
@@ -224,7 +224,7 @@ void Backtesting::RunSingleBacktesting(const string& json_str) {
 
     auto delta = now_system - system_tp;
 
-    // 미래 시간 방어
+    // 미래 시각 방어
     if (delta < chrono::milliseconds(0)) {
       delta = chrono::milliseconds(0);
     }
@@ -296,14 +296,14 @@ void Backtesting::RunSingleBacktesting(const string& json_str) {
           const auto last_data_update = LocalDatetimeToUtcTimestamp(
               last_data_update_datetime, "%Y-%m-%d %H:%M:%S");
 
-          // 마지막 데이터 업데이트 시간으로부터 24시간이 지났으면
+          // 마지막 데이터 업데이트 시각으로부터 24시간이 지났으면
           // 데이터 업데이트 필요
           if (constexpr int64_t ts_24_hour_ms = 24 * 60 * 60 * 1000;
               now - last_data_update >= ts_24_hour_ms) {
             logger_->Log(
                 INFO_L,
                 format(
-                    "현재 시간 [{}]이 마지막 데이터 업데이트 시간 [{}]으로부터 "
+                    "현재 시각 [{}]이 마지막 데이터 업데이트 시각 [{}]으로부터 "
                     "24시간이 경과하여 거래소 정보 및 레버리지 구간 데이터를 "
                     "업데이트합니다.",
                     UtcTimestampToLocalDatetime(now),
@@ -314,7 +314,7 @@ void Backtesting::RunSingleBacktesting(const string& json_str) {
           }
         } else {
           logger_->Log(INFO_L,
-                       "마지막 데이터 업데이트 시간이 존재하지 않아 "
+                       "마지막 데이터 업데이트 시각이 존재하지 않아 "
                        "거래소 정보 및 레버리지 구간 데이터를 업데이트합니다.",
                        __FILE__, __LINE__, true);
 
@@ -343,7 +343,7 @@ void Backtesting::RunSingleBacktesting(const string& json_str) {
       } else {
         logger_->Log(
             INFO_L,
-            format("현재 시간 [{}]이 마지막 데이터 업데이트 시간 [{}]으로부터 "
+            format("현재 시각 [{}]이 마지막 데이터 업데이트 시각 [{}]으로부터 "
                    "24시간이 경과하지 않아 거래소 정보 및 레버리지 구간 데이터 "
                    "업데이트를 건너뜁니다.",
                    UtcTimestampToLocalDatetime(now), last_data_update_datetime),

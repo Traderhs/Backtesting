@@ -164,7 +164,7 @@ class BACKTESTING_API Order {
   double entry_order_size_;   // 진입 주문 수량
 
   // 시장가, 지정가 진입 체결 시 업데이트
-  int64_t entry_filled_time_;  // 진입 체결 시간
+  int64_t entry_filled_time_;  // 진입 체결 시각
   double entry_filled_price_;  // 진입 체결 가격
   double entry_filled_size_;   // 진입 체결 수량
 
@@ -188,7 +188,7 @@ class BACKTESTING_API Order {
   double exit_order_size_;   // 청산 주문 수량
 
   // 시장가, 지정가 청산 체결 시 업데이트
-  int64_t exit_filled_time_;  // 청산 체결 시간
+  int64_t exit_filled_time_;  // 청산 체결 시각
   double exit_filled_price_;  // 청산 체결 가격
   double exit_filled_size_;   // 청산 체결 수량
                               // (원본 진입의 경우 총 청산 수량이 누적됨)

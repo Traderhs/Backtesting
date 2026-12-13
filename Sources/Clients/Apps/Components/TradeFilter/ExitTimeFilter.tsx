@@ -330,7 +330,7 @@ const ExitTimeFilter: React.FC<ExitTimeFilterProps> = ({timeframe = "1h", active
                 />
             )}
 
-            {/* 청산 끝 시간 달력 */}
+            {/* 청산 끝 시각 달력 */}
             {isExitTimeMaxOpen && (
                 <FilterCalendar
                     context="청산 시각"

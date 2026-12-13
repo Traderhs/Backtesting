@@ -348,7 +348,7 @@ function toSeconds(v) {
     return t;
 }
 
-// 열 이름 → Float64Array (null · 문자열 'NaN' → NaN, 시간 열은 초 단위)
+// 열 이름 → Float64Array (null · 문자열 'NaN' → NaN, 시각 열은 초 단위)
 async function readColumns(filePath, columns, timeColumn) {
     const key = `${filePath}|${columns.join(",")}`;
     const cached = columnCache.get(key);

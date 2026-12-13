@@ -32,7 +32,7 @@ using namespace logger;
 namespace backtesting::engine {
 
 /// 백테스팅 기간을 지정하는 구조체.\n
-/// Start와 End 시간을 지정하지 않으면 캔들 범위 전체로 백테스팅 진행
+/// Start와 End 시각을 지정하지 않으면 캔들 범위 전체로 백테스팅 진행
 struct BACKTESTING_API Period {
   Period() = default;
   explicit Period(const string& start_time, const string& end_time,
@@ -49,7 +49,7 @@ struct BACKTESTING_API Period {
  private:
   string start_time;  // 백테스팅 시작 시각
   string end_time;    // 백테스팅 종료 시각
-  string format;      // 시간 문자열 포맷
+  string format;      // 시각 문자열 포맷
 };
 
 /// 엔진의 사전 설정값을 담당하는 빌더 클래스
@@ -95,12 +95,12 @@ class BACKTESTING_API Config final {
   Config& SetStrategySourcePath(const string& strategy_source_path);
 
   /// 백테스팅 기간을 설정하는 함수.\n
-  /// Start와 End 시간을 지정하지 않으면 캔들 범위 전체로 백테스팅을 진행
+  /// Start와 End 시각을 지정하지 않으면 캔들 범위 전체로 백테스팅을 진행
   /// @param start_time 트레이딩 바 데이터의 타임프레임을 기준으로,
   ///                   지정된 Start Time 이후의 Open Time부터 백테스팅
   /// @param end_time 트레이딩 바 데이터의 타임프레임을 기준으로,
   ///                 지정된 End Time 이전의 Close Time까지 백테스팅
-  /// @param format Start Time과 End Time의 시간 포맷
+  /// @param format Start Time과 End Time의 시각 포맷
   Config& SetBacktestPeriod(const string& start_time = "",
                             const string& end_time = "",
                             const string& format = "%Y-%m-%d %H:%M:%S");

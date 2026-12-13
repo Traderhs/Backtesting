@@ -121,7 +121,7 @@ class BACKTESTING_API BinanceFetcher final : public BaseFetcher {
   static string header_;            // 바이낸스 API 헤더 문자열
   static string futures_endpoint_;  // 선물 엔드 포인트
 
-  static string server_time_url_;        // 서버 시간 URL
+  static string server_time_url_;        // 서버 시각 URL
   static string continuous_klines_url_;  // 연속 선물 Klines URL
   static string mark_price_klines_url_;  // 마크 가격 Klines URL
   static string funding_rates_url_;      // 펀딩 비율 URL
@@ -251,7 +251,7 @@ class BACKTESTING_API BinanceFetcher final : public BaseFetcher {
   /// 백슬래시를 모두 슬래시로 변환하여 반환하는 함수
   static string ConvertBackslashToSlash(const string& path_string);
 
-  /// 바이낸스 선물 서버 시간을 Fetch하여 반환하는 함수
+  /// 바이낸스 선물 서버 시각을 Fetch하여 반환하는 함수
   static int64_t GetServerTime();
 };
 

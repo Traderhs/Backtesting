@@ -12,7 +12,7 @@ interface FilterCalendarProps {
     context?: string;   // 제목 앞 흐린 이름 (예: 진입 시각 / 시작)
 }
 
-// 타임프레임에 따른 시간 간격 생성 함수
+// 타임프레임 간격의 시각 목록 생성 함수
 const generateTimeOptions = (timeframe: string | undefined): string[] => {
     const options: string[] = [];
 
@@ -152,7 +152,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
     // 타임프레임이 1d 이상인지 확인
     const isDailyOrHigher = isDailyOrHigherTimeframe(timeframe);
 
-    // 시간 옵션 생성
+    // 시각 옵션 생성
     const timeOptions = generateTimeOptions(timeframe);
 
     // 상태 관리
@@ -381,7 +381,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
         }
     }, [dateInputValue]);
 
-    // 시간 입력값 변경 시 유효한 값이면 드롭다운 UI 업데이트
+    // 시각 입력값 변경 시 유효한 값이면 드롭다운 UI 업데이트
     useEffect(() => {
         const timePattern = /^(\d{1,2}):(\d{1,2})$/;
         const match = timeInputValue.match(timePattern);
@@ -436,7 +436,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
         setCurrentYear(prev => prev + 1);
     };
 
-    // 시간 선택 위치로 즉시 스크롤 이동
+    // 시각 선택 위치로 즉시 스크롤 이동
     const immediateScrollToTime = (time: string) => {
         if (!timeOptionsRef.current) return;
 
@@ -452,7 +452,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
         }
     };
 
-    // 시간 입력창 클릭 시 드롭다운 표시
+    // 시각 입력창 클릭 시 드롭다운 표시
     const handleTimeInputClick = (e: React.MouseEvent) => {
         e.stopPropagation();
         setIsTimeDropdownOpen(true);
@@ -469,7 +469,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
         setDateInputValue(formatDate(newDate));
     };
 
-    // 시간 선택 시
+    // 시각 선택 시
     const handleTimeSelect = (time: string) => {
         setSelectedTime(time);
         setTimeInputValue(time);
@@ -751,7 +751,7 @@ const FilterCalendar: React.FC<FilterCalendarProps> = ({
 
         if (!isDailyOrHigher) {
             const [hours, minutes] = selectedTime.split(':').map(Number);
-            utcDate.setUTCHours(hours, minutes, 0, 0); // GMT 기준으로 시간 설정
+            utcDate.setUTCHours(hours, minutes, 0, 0); // GMT 기준으로 시각 설정
         } else {
             utcDate.setUTCHours(0, 0, 0, 0); // GMT 기준으로 00:00 설정
         }

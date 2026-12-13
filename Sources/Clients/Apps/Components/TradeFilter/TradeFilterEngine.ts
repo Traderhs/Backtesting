@@ -103,7 +103,7 @@ export function buildTradeIndex(trades: TradeItem[]): TradeIndex {
         return t;
     };
 
-    // 고급 시간 필터용 로컬 시각 성분: 연 · 월(1~12) · 일 · 요일 · 시 · 분 · 초
+    // 고급 시각 필터용 로컬 시각 성분: 연 · 월(1~12) · 일 · 요일 · 시 · 분 · 초
     const parts = (side: 'entry' | 'exit') => {
         let p = partCache[side];
         if (!p) {
@@ -268,7 +268,7 @@ export function filterRows(ix: TradeIndex, filter: NormFilter): Int32Array {
         exitDayOfWeekSet !== null || exitHourSet !== null || exitMinuteSet !== null ||
         exitSecondSet !== null;
 
-    // 고급 시간 필터 활성화 여부
+    // 고급 시각 필터 활성화 여부
     const hasAdvancedEntryFilter = entryYearSet !== null || entryMonthSet !== null || entryDaySet !== null ||
         entryDayOfWeekSet !== null || entryHourSet !== null || entryMinuteSet !== null ||
         entrySecondSet !== null;

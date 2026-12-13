@@ -42,45 +42,45 @@ constexpr int64_t kYear = 12 * kMonth;
 [[nodiscard]] BACKTESTING_API int64_t GetCurrentUtcTimestamp();
 
 /**
- * 현재 시스템의 로컬 시간대를 기준으로 현재 날짜와 시간을 반환하는 함수
+ * 현재 시스템의 로컬 시간대를 기준으로 현재 날짜와 시각을 반환하는 함수
  *
- * @return 현재 로컬 날짜와 시간의 문자열
+ * @return 현재 로컬 날짜와 시각의 문자열
  */
 [[nodiscard]] BACKTESTING_API string GetCurrentLocalDatetime();
 
 /**
- * 최적화된 현재 시간 포맷팅 함수 (로그용)
+ * 최적화된 현재 시각 포맷팅 함수 (로그용)
  * Thread-local 캐시를 사용하여 극한 성능 최적화
  *
  * @param buffer 출력 버퍼
- * @return 포맷된 시간 문자열의 길이
+ * @return 포맷된 시각 문자열의 길이
  */
 [[nodiscard]] BACKTESTING_API size_t FormatCurrentTimeFast(char* buffer);
 
 /**
- * 주어진 타임스탬프(밀리초 기준)를 유닉스 에포크 시간대부터 UTC 날짜-시간
+ * 주어진 타임스탬프(밀리초 기준)를 유닉스 에포크 기준으로 UTC 날짜-시각
  * 문자열로 변환하여 반환하는 함수
  *
  * @param timestamp_ms 변환할 밀리초 단위의 타임스탬프
- * @return UTC 날짜와 시간의 문자열 표현
+ * @return UTC 날짜와 시각의 문자열 표현
  */
 [[nodiscard]] BACKTESTING_API string
 UtcTimestampToUtcDatetime(int64_t timestamp_ms);
 
 /**
- * 주어진 타임스탬프(밀리초 기준)를 유닉스 에포크 시간대부터 로컬 날짜-시간
+ * 주어진 타임스탬프(밀리초 기준)를 유닉스 에포크 기준으로 로컬 날짜-시각
  * 문자열로 변환하여 반환하는 함수
  *
  * @param timestamp_ms 변환할 밀리초 단위의 타임스탬프
- * @return 로컬 날짜와 시간의 문자열 표현
+ * @return 로컬 날짜와 시각의 문자열 표현
  */
 [[nodiscard]] BACKTESTING_API string
 UtcTimestampToLocalDatetime(int64_t timestamp_ms);
 
 /**
- * 주어진 UTC 날짜 및 시간 문자열을 UTC 타임스탬프로 변환하여 반환하는 함수
+ * 주어진 UTC 날짜 및 시각 문자열을 UTC 타임스탬프로 변환하여 반환하는 함수
  *
- * @param datetime 변환할 UTC 날짜 및 시간의 문자열
+ * @param datetime 변환할 UTC 날짜 및 시각의 문자열
  * @param format datetime 문자열의 포맷을 지정하는 형식 문자열
  * @return 밀리초 단위의 UTC 타임스탬프
  */
@@ -88,9 +88,9 @@ UtcTimestampToLocalDatetime(int64_t timestamp_ms);
 UtcDatetimeToUtcTimestamp(const string& datetime, const string& format);
 
 /**
- * 주어진 로컬 날짜 및 시간 문자열을 UTC 타임스탬프로 변환하여 반환하는 함수
+ * 주어진 로컬 날짜 및 시각 문자열을 UTC 타임스탬프로 변환하여 반환하는 함수
  *
- * @param datetime 변환할 로컬 날짜 및 시간의 문자열
+ * @param datetime 변환할 로컬 날짜 및 시각의 문자열
  * @param format datetime 문자열의 포맷을 지정하는 형식 문자열
  * @return 밀리초 단위의 UTC 타임스탬프
  */
@@ -115,7 +115,7 @@ BACKTESTING_API int64_t ParseTimeframe(const string& timeframe_str);
 /// 타임스탬프 값이 ms 단위인지 검사하는 함수
 [[nodiscard]] BACKTESTING_API bool IsTimestampMs(int64_t timestamp);
 
-/// 주어진 타임스탬프에서 다음 월 경계 시간을 계산하는 함수
+/// 주어진 타임스탬프에서 다음 월 경계 시각을 계산하는 함수
 [[nodiscard]] BACKTESTING_API int64_t
 CalculateNextMonthBoundary(int64_t timestamp_ms);
 

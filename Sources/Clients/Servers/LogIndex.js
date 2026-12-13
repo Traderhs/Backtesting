@@ -42,9 +42,9 @@ const levelAt = (buf, s, e) => {
     return LV.OTHER;
 };
 
-// 메시지 맨 앞의 심볼: '... | [BTCUSDT] ...' · '... | [BTCUSDT 1d] ...' → 심볼 번호 (없으면 0), '진행 시간: ...' 줄은 TIME
+// 메시지 맨 앞의 심볼: '... | [BTCUSDT] ...' · '... | [BTCUSDT 1d] ...' → 심볼 번호 (없으면 0), '진행 시각: ...' 줄은 TIME
 const TIME = 0xFFFF;
-const TIME_HEAD = Buffer.from('진행 시간');
+const TIME_HEAD = Buffer.from('진행 시각');
 const SYMBOL = /^[A-Z0-9]{2,}(?:USDT|USDC|FDUSD|BUSD|TUSD|USD|BTC|ETH|BNB|EUR|GBP|TRY|KRW)$/;
 const symbolAt = (buf, s, e, names) => {
     const lim = Math.min(e - 2, s + 160);
@@ -183,7 +183,7 @@ async function buildIndex(file, size) {
     }
 }
 
-// 심볼별 줄 수 (레벨별 + 전체). 전체 · INFO 에는 함께 보여 줄 '진행 시간' 줄도 셈 (viewLines 와 같은 기준)
+// 심볼별 줄 수 (레벨별 + 전체). 전체 · INFO 에는 함께 보여 줄 '진행 시각' 줄도 셈 (viewLines 와 같은 기준)
 function symbolCounts(levels, syms, n, names) {
     const list = [...names.keys()].map(name => ({name, counts: {ALL: 0, INFO: 0, WARN: 0, ERROR: 0, BALANCE: 0, DEBUG: 0}}));
     const seenAll = new Int32Array(list.length + 1).fill(-1);
@@ -290,7 +290,7 @@ async function readList(idx, list) {
 //  - level  레벨 하나 (없으면 전체)
 //  - symbol 그 심볼의 줄만
 //  - hits   검색된 줄만 (searchLines 결과)
-//  심볼 · 검색으로 걸러도 언제 일인지 알 수 있게, 남은 줄이 속한 봉의 '진행 시간' 줄은 함께 둠 (전체 · INFO 일 때)
+//  심볼 · 검색으로 걸러도 언제 일인지 알 수 있게, 남은 줄이 속한 봉의 '진행 시각' 줄은 함께 둠 (전체 · INFO 일 때)
 const SEP_FLAG = 0x80000000;
 function viewLines(idx, {level, symbol, hits, hitKey} = {}) {
     const lv = level && level !== 'ALL' ? LV[String(level).toUpperCase()] : null;

@@ -361,7 +361,7 @@ const Chart: React.FC<{
     // TimeSlider 잠금 상태를 관리하는 state 추가
     const [isTimeSliderLocked, setIsTimeSliderLocked] = useState(true);
 
-    // TimeSlider로 이동할 목표 시간을 관리하는 state 추가
+    // TimeSlider로 이동할 목표 시각을 관리하는 state 추가
     const [targetTime, setTargetTime] = useState<number | undefined>(undefined);
 
     // 달력 이동 완료 여부를 추적하는 ref 추가
@@ -374,7 +374,7 @@ const Chart: React.FC<{
     const [calendarLastSelectedDate, setCalendarLastSelectedDate] = useState<Date | null>(null);
     const [calendarLastSelectedTime, setCalendarLastSelectedTime] = useState<string>('00:00');
 
-    // 달력이 처음 열리는 것인지 추적 (true면 첫 데이터 포인트 시간 사용)
+    // 달력이 처음 열리는 것인지 추적 (true면 첫 데이터 포인트 시각 사용)
     const [isCalendarFirstOpen, setIsCalendarFirstOpen] = useState(true);
 
     // 캘린더 이동 중 로딩 상태 관리
@@ -593,7 +593,7 @@ const Chart: React.FC<{
 
     }, [applyInitialVisibleRange, finishChartLoading]);
 
-    // 특정 시간으로 차트 이동
+    // 특정 시각으로 차트 이동
     const moveToTimestamp = useCallback((timestamp: number) => {
         if (!chartRef.current || dataCacheRef.current.length === 0) return;
 
@@ -1840,7 +1840,7 @@ const Chart: React.FC<{
                                             } else {
                                                 // 캘린더 요청인 경우: 초기 중앙 이동은 생략하고
                                                 // Calendar -> Chart 흐름에서 Calendar가 완료 신호를 받은 후
-                                                // 바로 목표 시간으로 이동
+                                                // 바로 목표 시각으로 이동
                                             }
                                         }
 

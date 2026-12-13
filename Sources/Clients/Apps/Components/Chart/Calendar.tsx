@@ -9,8 +9,8 @@ interface CalendarProps {
     onDateSelected: (timestamp: number) => void;
     timeframe?: string; // 타임프레임 추가
     lastSelectedDate: Date | null; // props로 이전 선택 날짜 받기
-    lastSelectedTime: string; // props로 이전 선택 시간 받기
-    onDateTimeSelected: (date: Date, time: string) => void; // 날짜/시간 선택 시 부모에게 알리는 콜백
+    lastSelectedTime: string; // props로 이전 선택 시각 받기
+    onDateTimeSelected: (date: Date, time: string) => void; // 날짜/시각 선택 시 부모에게 알리는 콜백
     onLoadingStart: () => void; // 캘린더 로딩 시작 콜백
     onLoadingEnd: () => void; // 캘린더 로딩 종료 콜백
     // 목표 시각 주변 구간 요청 (Chart가 받아서 데이터를 교체하고 응답을 돌려줌)
@@ -19,20 +19,20 @@ interface CalendarProps {
     dataRange?: { from: number; to: number } | null;
 }
 
-// 타임프레임에 따른 시간 간격 생성 함수
+// 타임프레임 간격의 시각 목록 생성 함수
 const generateTimeOptions = (timeframe: string | undefined): string[] => {
     const options: string[] = [];
 
-    // timeframe이 없으면 기본 시간만 반환
+    // timeframe이 없으면 기본 시각만 반환
     if (!timeframe) {
         options.push('00:00');
         return options;
     }
 
-    // 모든 시간을 중복 없이 추적하기 위한 Set
+    // 모든 시각을 중복 없이 추적하기 위한 Set
     const seenTimes = new Set<string>();
 
-    // timeframe에 따라 시간 옵션 생성
+    // timeframe에 따라 시각 옵션 생성
     if (timeframe.includes('m')) {
         // 분 단위 타임프레임 (예: 1m, 5m, 15m, 30m)
         const minutes = parseInt(timeframe.replace('m', ''));
@@ -54,7 +54,7 @@ const generateTimeOptions = (timeframe: string | undefined): string[] => {
         // 시간 단위 타임프레임 (예: 1h, 2h, 4h, 7h)
         const hours = parseInt(timeframe.replace('h', ''));
 
-        // 모든 가능한 시간 표시 (24시간 주기 이상까지)
+        // 모든 가능한 시각 표시 (24시간 주기 이상까지)
         // 7h의 경우: 00, 07, 14, 21, 04, 11, 18, 01, 08, 15, 22 ...
         let currentHour = 0;
 
@@ -73,7 +73,7 @@ const generateTimeOptions = (timeframe: string | undefined): string[] => {
             currentHour = (currentHour + hours) % 24;
             iterations++;
 
-            // 모든 가능한 시간을 다 봤거나 처음으로 돌아왔으면 종료
+            // 모든 가능한 시각을 다 봤거나 처음으로 돌아왔으면 종료
             if (seenTimes.size === 24 || (iterations > 1 && currentHour === 0)) {
                 break;
             }
@@ -160,7 +160,7 @@ const Calendar: React.FC<CalendarProps> = ({
     const candleStickData = candleDataRef.current || [];
     const now = new Date();
 
-    // 첫 데이터 포인트 시간을 기본값으로 사용 - 항상 호출되도록 수정
+    // 첫 데이터 포인트 시각을 기본값으로 사용 - 항상 호출되도록 수정
     const initialTimeData = (() => {
         if (candleStickData && candleStickData.length > 0) {
             const firstPoint = candleStickData[0];
@@ -169,10 +169,10 @@ const Calendar: React.FC<CalendarProps> = ({
             // GMT 기준 날짜 생성
             const date = new Date(timestamp);
 
-            // 타임프레임에 맞는 시간 포맷팅
+            // 타임프레임에 맞는 시각 포맷팅
             let timeStr = '00:00';
 
-            // 일일 이상이 아닌 경우만 시간 표시
+            // 일일 이상이 아닌 경우만 시각 표시
             if (!isDailyOrHigherTimeframe(timeframe)) {
                 const hours = date.getUTCHours(); // UTC 시간 사용
                 const minutes = date.getUTCMinutes(); // UTC 분 사용
@@ -182,14 +182,14 @@ const Calendar: React.FC<CalendarProps> = ({
             return {date, timeStr};
         }
 
-        // 데이터가 없으면 현재 시간 사용
+        // 데이터가 없으면 현재 시각 사용
         return {
             date: now,
             timeStr: isDailyOrHigherTimeframe(timeframe) ? '00:00' : `${now.getUTCHours().toString().padStart(2, '0')}:${now.getUTCMinutes().toString().padStart(2, '0')}`
         };
     })();
 
-    // lastSelectedDate와 lastSelectedTime이 없을 때만 초기 데이터 포인트 시간 사용
+    // lastSelectedDate와 lastSelectedTime이 없을 때만 초기 데이터 포인트 시각 사용
     const getInitialDate = () => {
         return lastSelectedDate || initialTimeData.date;
     };
@@ -209,7 +209,7 @@ const Calendar: React.FC<CalendarProps> = ({
     // 타임프레임이 1d 이상인지 확인
     const isDailyOrHigher = isDailyOrHigherTimeframe(timeframe);
 
-    // 시간 옵션 생성
+    // 시각 옵션 생성
     const timeOptions = generateTimeOptions(timeframe);
 
     // 상태 초기화
@@ -289,9 +289,9 @@ const Calendar: React.FC<CalendarProps> = ({
         // 유효하지 않은 경우 아무것도 하지 않음 (입력값 그대로 유지)
     }, [dateInputValue]);
 
-    // 시간 입력값이 변경될 때 유효한 값이면 드롭다운 UI 업데이트
+    // 시각 입력값이 변경될 때 유효한 값이면 드롭다운 UI 업데이트
     useEffect(() => {
-        // 입력된 시간 형식 확인 (HH:MM)
+        // 입력된 시각 형식 확인 (HH:MM)
         const timePattern = /^(\d{1,2}):(\d{1,2})$/;
         const match = timeInputValue.match(timePattern);
 
@@ -552,7 +552,7 @@ const Calendar: React.FC<CalendarProps> = ({
         setDateInputValue(value);
     };
 
-    // 시간 입력값 변경 시 - 숫자와 콜론만 허용
+    // 시각 입력값 변경 시 - 숫자와 콜론만 허용
     const handleTimeInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         let value = e.target.value.replace(/[^0-9:]/g, '');
 
@@ -606,7 +606,7 @@ const Calendar: React.FC<CalendarProps> = ({
         }
     };
 
-    // 시간 입력에서 키 입력 제한 및 엔터 키 처리
+    // 시각 입력에서 키 입력 제한 및 엔터 키 처리
     const handleTimeInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
         // Ctrl+A 허용
         if (e.ctrlKey && e.key === 'a') {
@@ -628,7 +628,7 @@ const Calendar: React.FC<CalendarProps> = ({
         }
     };
 
-    // 시간 선택 위치로 즉시 스크롤 이동
+    // 시각 선택 위치로 즉시 스크롤 이동
     const immediateScrollToTime = (time: string) => {
         if (!timeOptionsRef.current) return;
 
@@ -645,12 +645,12 @@ const Calendar: React.FC<CalendarProps> = ({
         }
     };
 
-    // 시간 입력창 클릭 시 드롭다운 표시
+    // 시각 입력창 클릭 시 드롭다운 표시
     const handleTimeInputClick = (e: React.MouseEvent) => {
         e.stopPropagation();
         setIsTimeDropdownOpen(true);
 
-        // 선택된 시간 위치로 즉시 스크롤
+        // 선택된 시각 위치로 즉시 스크롤
         requestAnimationFrame(() => {
             immediateScrollToTime(selectedTime);
         });
@@ -666,7 +666,7 @@ const Calendar: React.FC<CalendarProps> = ({
         onDateTimeSelected(newDate, selectedTime);
     };
 
-    // 시간 선택 시
+    // 시각 선택 시
     const handleTimeSelect = (time: string) => {
         setSelectedTime(time);
         setTimeInputValue(time); // 입력 필드도 업데이트
@@ -708,7 +708,7 @@ const Calendar: React.FC<CalendarProps> = ({
         setDateInputValue(formatDate(selectedDate));
     };
 
-    // 시간 입력 포커스 아웃 시 유효성 검사
+    // 시각 입력 포커스 아웃 시 유효성 검사
     const handleTimeInputBlur = () => {
         // 일일 이상 타임프레임에서는 항상 00:00으로 고정
         if (isDailyOrHigher) {
@@ -717,7 +717,7 @@ const Calendar: React.FC<CalendarProps> = ({
             return;
         }
 
-        // 입력된 시간 형식 확인 (HH:MM)
+        // 입력된 시각 형식 확인 (HH:MM)
         const timePattern = /^(\d{1,2}):(\d{1,2})$/;
         const match = timeInputValue.match(timePattern);
 
@@ -746,13 +746,13 @@ const Calendar: React.FC<CalendarProps> = ({
 
                 const formattedTime = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
 
-                // 타임프레임에 있는 시간인지 확인
+                // 타임프레임에 있는 시각인지 확인
                 if (timeOptions.includes(formattedTime)) {
                     setSelectedTime(formattedTime);
                     setTimeInputValue(formattedTime);
                     return;
                 } else {
-                    // 가장 가까운 시간 옵션 찾기
+                    // 가장 가까운 시각 옵션 찾기
                     const hoursMinutes = hours * 60 + minutes;
 
                     let closestOption = timeOptions[0];
@@ -776,7 +776,7 @@ const Calendar: React.FC<CalendarProps> = ({
             }
         }
 
-        // 유효하지 않은 시간은 현재 선택된 시간으로 다시 설정
+        // 유효하지 않은 시각은 현재 선택된 시각으로 다시 설정
         setTimeInputValue(selectedTime);
     };
 
@@ -885,10 +885,10 @@ const Calendar: React.FC<CalendarProps> = ({
             selectedDate.getDate()
         ));
 
-        // 타임프레임이 1d 이상인 경우 시간은 무시하고, 그렇지 않으면 시간 설정
+        // 타임프레임이 1d 이상인 경우 시각은 무시하고, 그렇지 않으면 시각 설정
         if (!isDailyOrHigher) {
             const [hours, minutes] = selectedTime.split(':').map(Number);
-            utcDate.setUTCHours(hours, minutes, 0, 0); // GMT 기준으로 시간 설정
+            utcDate.setUTCHours(hours, minutes, 0, 0); // GMT 기준으로 시각 설정
         } else {
             utcDate.setUTCHours(0, 0, 0, 0); // GMT 기준으로 00:00 설정
         }
@@ -915,7 +915,7 @@ const Calendar: React.FC<CalendarProps> = ({
         onLoadingStart(); // 로딩 시작 알림
 
         try {
-            // 요청한 시간이 현재 로딩되어 있는 차트 범위를 벗어나는 경우: 데이터 재로딩
+            // 요청한 시각이 현재 로딩되어 있는 차트 범위를 벗어나는 경우: 데이터 재로딩
             await reloadDataFromTimestamp(timestamp);
             onDateTimeSelected(selectedDate, selectedTime);
         } finally {

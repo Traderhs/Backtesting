@@ -130,7 +130,7 @@ class BACKTESTING_API Engine final : public BaseEngine {
   // ===========================================================================
   vector<size_t> funding_rates_indices_;     // 각 심볼의 펀딩 비율 인덱스
   vector<double> next_funding_rates_;        // 다음 펀딩 비율
-  vector<int64_t> next_funding_times_;       // 다음 펀딩 시간
+  vector<int64_t> next_funding_times_;       // 다음 펀딩 시각
   vector<double> next_funding_mark_prices_;  // 다음 펀딩 시 사용하는 마크 가격
 
   // ProcessOhlc 함수에서 현재 가격 타입이 HIGH 또는 LOW일 경우 CLOSE에서 방향을
@@ -149,14 +149,14 @@ class BACKTESTING_API Engine final : public BaseEngine {
   int64_t current_close_time_;  // 현재 진행 중인 Close Time
 
   // ===========================================================================
-  int64_t next_month_boundary_;  // 다음 월 경계 시간 (콘솔 로그 여부 결정)
+  int64_t next_month_boundary_;  // 다음 월 경계 시각 (콘솔 로그 여부 결정)
 
   // ===========================================================================
   vector<bool> trading_began_;  // 심볼별로 트레이딩이 진행 중인지 결정
   vector<bool> trading_ended_;  // 심볼별로 트레이딩이 끝났는지 결정
   bool all_trading_ended_;  // 모든 심볼의 트레이딩이 끝났는지 결정하는 플래그
 
-  // 현재 트레이딩 바 시간에서 트레이딩을 진행하는 심볼 인덱스
+  // 현재 트레이딩 바 시각에서 트레이딩을 진행하는 심볼 인덱스
   vector<int> activated_symbol_indices_;
 
   // 심볼 이름들
@@ -174,7 +174,7 @@ class BACKTESTING_API Engine final : public BaseEngine {
   /// 바 데이터의 유효성을 검증하는 함수
   static void IsValidBarData();
 
-  /// Start, End의 시간 범위가 바 데이터 시간 범위 내인지 유효성을 검증하는 함수
+  /// Start, End 시각이 바 데이터 시간 범위 내인지 유효성을 검증하는 함수
   void IsValidDateRange();
 
   /// 펀딩 비율, 거래소 및 레버리지 정보의 유효성을 검증하는 함수
@@ -202,7 +202,7 @@ class BACKTESTING_API Engine final : public BaseEngine {
   void BacktestingMain();
 
   /**
-   * 모든 심볼에 대하여 현재 트레이딩 바 시간에서 트레이딩을 진행하는지
+   * 모든 심볼에 대하여 현재 트레이딩 바 시각에서 트레이딩을 진행하는지
    * 확인하고 상태를 업데이트하는 함수.
    *
    * 돋보기 기능을 사용하지 않는다면 무조건 트레이딩 바에서, 돋보기 기능을
@@ -218,7 +218,7 @@ class BACKTESTING_API Engine final : public BaseEngine {
   // 전량 청산을 하는 함수
   void ExecuteAllTradingEnd();
 
-  /// 각 심볼의 펀딩 시간과 현재 시간을 비교하여 펀딩 시간이 됐다면 펀딩을
+  /// 각 심볼의 펀딩 시각과 현재 시각을 비교하여 펀딩 시각이 됐다면 펀딩을
   /// 실행하는 함수
   void CheckFundingTime();
 

@@ -713,7 +713,7 @@ void Engine::IsValidDateRange() {
           start_time_ts < begin_open_time_) {
         throw runtime_error(std::format(
             "지정된 백테스팅 시작 시각 [{}]은(는) 바 데이터 최소 "
-            "시간 [{}]의 전으로 지정할 수 없습니다.",
+            "시각 [{}]의 전으로 지정할 수 없습니다.",
             start_time, UtcTimestampToUtcDatetime(begin_open_time_)));
       } else {
         begin_open_time_ = start_time_ts;
@@ -726,7 +726,7 @@ void Engine::IsValidDateRange() {
           end_time_ts > end_close_time_) {
         throw runtime_error(
             std::format("지정된 백테스팅 종료 시각 [{}]은(는) 바 데이터 최대 "
-                        "시간 [{}]의 후로 지정할 수 없습니다.",
+                        "시각 [{}]의 후로 지정할 수 없습니다.",
                         end_time, UtcTimestampToUtcDatetime(end_close_time_)));
       } else {
         end_close_time_ = end_time_ts;
@@ -945,7 +945,7 @@ void Engine::InitializeEngine() {
   // 심볼 정보 크기 초기화
   symbol_info_.resize(trading_bar_num_symbols_);
 
-  // 트레이딩 시간 정보 초기화
+  // 트레이딩 시각 정보 초기화
   current_open_time_ = begin_open_time_;
   current_close_time_ = begin_open_time_ + trading_bar_time_diff_ - 1;
 
@@ -1156,7 +1156,7 @@ void Engine::InitializeSymbolInfo() {
             mark_price.empty() ? NAN : stod(mark_price)};
       }
 
-      // 첫 펀딩 비율 및 시간 캐시
+      // 첫 펀딩 비율 및 시각 캐시
       bool funding_rate_exist = false;
 
       for (size_t idx = 0; idx < funding_rates_vector.size(); ++idx) {
@@ -1257,7 +1257,7 @@ void Engine::BacktestingMain() {
     RET_IF_STOP_REQUESTED()
 
     // =========================================================================
-    // [진행 시간 로그]
+    // [진행 시각 로그]
     // =========================================================================
     LogSeparator(false);
 
@@ -1271,7 +1271,7 @@ void Engine::BacktestingMain() {
     // 월이 바뀔 때만 콘솔에 로그 출력
     logger_->Log(
         INFO_L,
-        format("진행 시간: {}", UtcTimestampToUtcDatetime(current_open_time_)),
+        format("진행 시각: {}", UtcTimestampToUtcDatetime(current_open_time_)),
         __FILE__, __LINE__, log_to_console);
 
     // =========================================================================
@@ -1302,14 +1302,14 @@ void Engine::BacktestingMain() {
     // =========================================================================
     // [펀딩비 정산 및 OHLC를 진행하며 대기 주문 체결 확인]
     // =========================================================================
-    // 돋보기 바 기능 사용 시 돋보기 바 시간 진행
+    // 돋보기 바 기능 사용 시 돋보기 바 시각 진행
     if (use_bar_magnifier_) {
       const auto original_open_time = current_open_time_;
       const auto original_close_time = current_close_time_;
       bar_->SetCurrentBarDataType(MAGNIFIER, "");
 
-      // do-while 루프 시작하자마자 시간을 증가시키므로
-      // 전 돋보기 바로 시간을 설정
+      // do-while 루프 시작하자마자 시각을 증가시키므로
+      // 전 돋보기 바로 시각을 설정
       current_open_time_ = original_open_time - magnifier_bar_time_diff_;
       current_close_time_ = original_open_time - 1;
 
@@ -1318,7 +1318,7 @@ void Engine::BacktestingMain() {
 
       do {
         // 현재 Open Time과 Close Time을 돋보기 바 하나만큼 증가
-        // Open Time은 돋보기 바로 진행 시 정확한 주문, 체결 시간을 얻기 위함
+        // Open Time은 돋보기 바로 진행 시 정확한 주문, 체결 시각을 얻기 위함
         // Close Time은 마크 가격 바 인덱스를 일치시키기 위함
         current_open_time_ += magnifier_bar_time_diff_;
         current_close_time_ += magnifier_bar_time_diff_;
@@ -1346,7 +1346,7 @@ void Engine::BacktestingMain() {
               logger_->Log(
                   WARN_L,
                   format("[{}] 심볼의 [{}] 돋보기 바가 누락되어 체결 확인을 "
-                         "건너뜁니다. (돋보기 바 다음 시간: [{}])",
+                         "건너뜁니다. (돋보기 바 다음 시각: [{}])",
                          symbol_names_[symbol_idx],
                          UtcTimestampToUtcDatetime(current_open_time_),
                          magnifier_next_open_time),
@@ -1385,14 +1385,14 @@ void Engine::BacktestingMain() {
         // 해당 돋보기 바를 진행
         ProcessOhlc(MAGNIFIER, activated_magnifier_symbol_indices);
 
-        // 다음 시간 진행을 위해 활성화 된 심볼 초기화
+        // 다음 시각 진행을 위해 활성화 된 심볼 초기화
         activated_magnifier_symbol_indices.clear();
 
         // 돋보기 바의 Close Time이 트레이딩 바의 Close Time과 같아지면
-        // 돋보기 바 시간 진행 종료
+        // 돋보기 바 시각 진행 종료
       } while (current_close_time_ != original_close_time);
 
-      // 돋보기 바 진행이 끝났다면 시간을 원상 복구
+      // 돋보기 바 진행이 끝났다면 시각을 원상 복구
       current_open_time_ = original_open_time;
       current_close_time_ = original_close_time;
     } else {
@@ -1424,7 +1424,7 @@ void Engine::BacktestingMain() {
     }
 
     // =========================================================================
-    // [인덱스 및 시간 증가]
+    // [인덱스 및 시각 증가]
     // =========================================================================
     // 활성화된 심볼들의 트레이딩 바 인덱스 증가
     for (const auto symbol_idx : activated_symbol_indices_) {
@@ -1476,14 +1476,14 @@ void Engine::UpdateTradingStatus() {
           trading_bar_open_time != current_open_time_) {
         logger_->Log(
             WARN_L,
-            format("[{}] 심볼의 [{}] 트레이딩 바가 누락되어 이번 시간의 "
-                   "트레이딩을 건너뜁니다. (트레이딩 바 다음 시간: [{}])",
+            format("[{}] 심볼의 [{}] 트레이딩 바가 누락되어 이번 시각의 "
+                   "트레이딩을 건너뜁니다. (트레이딩 바 다음 시각: [{}])",
                    symbol_names_[symbol_idx],
                    UtcTimestampToUtcDatetime(current_open_time_),
                    UtcTimestampToUtcDatetime(trading_bar_open_time)),
             __FILE__, __LINE__, true);
 
-        // 결손 시 현재 시간보다 큰 시간을 가리키므로 인덱스는 증가시키지 않음
+        // 결손 시 현재 시각보다 큰 시각을 가리키므로 인덱스는 증가시키지 않음
         continue;
       }
 
@@ -1553,7 +1553,7 @@ void Engine::UpdateTradingStatus() {
           break;
         }
 
-        // ※ 2. 하나의 참조 바라도 마지막 참조 바 인덱스 시간부터 참조 바
+        // ※ 2. 하나의 참조 바라도 마지막 참조 바 인덱스 시각부터 참조 바
         //       타임프레임만큼 시간이 지나면 더 이상 참조 바 사용이
         //       불가해지므로 해당 심볼의 트레이딩 종료 (원래 참조 바
         //       타임프레임만큼 시간이 지나면 인덱스가 업데이트 되어야하므로
@@ -1720,9 +1720,9 @@ void Engine::CheckFundingTime() {
   for (const auto symbol_idx : activated_symbol_indices_) {
     bar_->SetCurrentSymbolIndex(symbol_idx);
 
-    // 펀딩 시간이 되면 펀딩
+    // 펀딩 시각이 되면 펀딩
     // 만약 펀딩 비율 데이터가 종료되었으면 펀딩비는 없음
-    // → 데이터 종료 시 펀딩 시간이 MAX 값으로 설정되므로 자동으로 조건 미통과
+    // → 데이터 종료 시 펀딩 시각이 MAX 값으로 설정되므로 자동으로 조건 미통과
     if (const auto funding_time = next_funding_times_[symbol_idx];
         current_open_time_ >= funding_time) {
       const double next_funding_price = next_funding_mark_prices_[symbol_idx];
@@ -1736,7 +1736,7 @@ void Engine::CheckFundingTime() {
                      mark_price_bar_data_->GetBar(
                          symbol_idx, (*mark_price_indices_)[symbol_idx]);
                  current_close_time_ == current_mark_price_bar.close_time) {
-        // 2. 마크 가격의 Close Time이 현재 진행 시간의 Close Time과 같다면
+        // 2. 마크 가격의 Close Time이 현재 진행 시각의 Close Time과 같다면
         //    마크 가격의 Open 가격을 사용
         funding_price = current_mark_price_bar.open;
       } else if (const auto& current_market_bar =
@@ -1744,15 +1744,15 @@ void Engine::CheckFundingTime() {
                                       bar_->GetCurrentReferenceTimeframe())
                          ->GetBar(symbol_idx, bar_->GetCurrentBarIndex());
                  current_close_time_ == current_market_bar.close_time) {
-        // 3. 시장 가격의 Close Time이 현재 진행 시간의 Close Time과 같다면
+        // 3. 시장 가격의 Close Time이 현재 진행 시각의 Close Time과 같다면
         //    시장 가격의 Open 가격을 사용
         funding_price = current_market_bar.open;
       } else [[unlikely]] {
         // 4. 모든 일치하는 데이터가 없다면 펀딩비 정산 불가
         order_handler_->LogFormattedInfo(
             WARN_L,
-            format("펀딩 시간 [{}] 데이터에 마크 가격이 존재하지 않으며, "
-                   "현재 진행 시간 [{}]과 일치하는 마크 가격 바와 시장 가격 "
+            format("펀딩 시각 [{}] 데이터에 마크 가격이 존재하지 않으며, "
+                   "현재 진행 시각 [{}]과 일치하는 마크 가격 바와 시장 가격 "
                    "바가 존재하지 않으므로 펀딩비를 정산할 수 없습니다.",
                    UtcTimestampToUtcDatetime(funding_time),
                    UtcTimestampToUtcDatetime(current_open_time_)),

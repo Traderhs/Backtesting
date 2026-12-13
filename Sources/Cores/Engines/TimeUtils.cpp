@@ -14,7 +14,7 @@ using namespace chrono;
 
 namespace backtesting::utils {
 
-// Thread-local 시간 캐시 (1초 단위로 캐싱)
+// Thread-local 시각 캐시 (1초 단위로 캐싱)
 thread_local char time_cache[32];
 thread_local int64_t last_cached_second = 0;
 
@@ -26,21 +26,21 @@ int64_t GetCurrentUtcTimestamp() {
       .count();
 }
 
-// 최적화된 현재 시간 포맷팅 함수 (로그용)
+// 최적화된 현재 시각 포맷팅 함수 (로그용)
 size_t FormatCurrentTimeFast(char* buffer) {
   const auto now = system_clock::now();
   const time_t now_time_t = system_clock::to_time_t(now);
 
   // 1초 단위로 캐싱
   if (now_time_t == last_cached_second) {
-    // 캐시된 시간 복사
+    // 캐시된 시각 복사
     char* p = buffer;
     const char* cached = time_cache;
     while (*cached) *p++ = *cached++;
     return p - buffer;
   }
 
-  // 새로운 시간 포맷팅
+  // 새로운 시각 포맷팅
   tm local_time{};
   localtime_s(&local_time, &now_time_t);
 
@@ -117,7 +117,7 @@ string UtcTimestampToUtcDatetime(const int64_t timestamp_ms) {
   const system_clock::time_point tp(timestamp_s);
   const time_t timestamp_time_t = system_clock::to_time_t(tp);
 
-  // UTC 시간으로 변환
+  // UTC 시각으로 변환
   tm utc_time{};
   gmtime_s(&utc_time, &timestamp_time_t);
 
@@ -137,7 +137,7 @@ string UtcTimestampToLocalDatetime(const int64_t timestamp_ms) {
   const system_clock::time_point tp(timestamp_s);
   const time_t timestamp_time_t = system_clock::to_time_t(tp);
 
-  // 로컬 시간으로 변환
+  // 로컬 시각으로 변환
   tm local_time{};
   localtime_s(&local_time, &timestamp_time_t);
 
@@ -330,7 +330,7 @@ string FormatTimeDiff(const int64_t diff_ms) {
 }
 
 bool IsTimestampMs(const int64_t timestamp) {
-  // 현재 시간을 초, 밀리초 단위로 가져옴
+  // 현재 시각을 초, 밀리초 단위로 가져옴
   const int64_t current_s = system_clock::now().time_since_epoch() / seconds(1);
   const int64_t current_ms =
       system_clock::now().time_since_epoch() / milliseconds(1);

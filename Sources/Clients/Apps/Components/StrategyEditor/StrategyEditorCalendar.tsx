@@ -5,22 +5,22 @@ interface CalendarProps {
     onClose: () => void;
     timeframe?: string; // 타임프레임 추가
     lastSelectedDate: Date | null; // props로 이전 선택 날짜 받기
-    lastSelectedTime: string; // props로 이전 선택 시간 받기
-    onDateTimeSelected: (date: Date, time: string) => void; // 날짜/시간 선택 시 부모에게 알리는 콜백
+    lastSelectedTime: string; // props로 이전 선택 시각 받기
+    onDateTimeSelected: (date: Date, time: string) => void; // 날짜/시각 선택 시 부모에게 알리는 콜백
     mode?: 'start' | 'end'; // 제목 표시 (시작 시각 / 종료 시각)
 }
 
-// 타임프레임에 따른 시간 간격 생성 함수
+// 타임프레임 간격의 시각 목록 생성 함수
 const generateTimeOptions = (timeframe: string | undefined): string[] => {
     const options: string[] = [];
 
-    // timeframe이 없으면 기본 시간만 반환
+    // timeframe이 없으면 기본 시각만 반환
     if (!timeframe) {
         options.push('00:00:00');
         return options;
     }
 
-    // 모든 시간을 중복 없이 추적하기 위한 Set
+    // 모든 시각을 중복 없이 추적하기 위한 Set
     const seenTimes = new Set<string>();
 
     // 초 단위 타임프레임 (예: 30s)
@@ -180,8 +180,8 @@ const Calendar: React.FC<CalendarProps> = ({
     const now = new Date();
 
     // 전략 에디터에서는 lastSelected를 우선 사용.
-    // 설정된 값이 없다면 시작 모드는 epoch, 종료 모드는 현재 시간을 사용.
-    // 타임프레임이 일 이상이면 시간은 00:00:00으로 고정.
+    // 설정된 값이 없다면 시작 모드는 epoch, 종료 모드는 현재 시각을 사용.
+    // 타임프레임이 일 이상이면 시각은 00:00:00으로 고정.
     const effectiveTimeframe = (timeframe && String(timeframe).trim()) ? String(timeframe).trim() : '1d';
     const isDailyOrHigher = isDailyOrHigherTimeframe(effectiveTimeframe);
     const timeOptions = generateTimeOptions(effectiveTimeframe);
@@ -201,7 +201,7 @@ const Calendar: React.FC<CalendarProps> = ({
     const [isTimeDropdownOpen, setIsTimeDropdownOpen] = useState(false);
     const [wasDragging, setWasDragging] = useState(false);
 
-    // 일간 이상이면 시간 고정(00:00:00)
+    // 일간 이상이면 시각 고정(00:00:00)
     React.useEffect(() => {
         if (isDailyOrHigher) {
             setSelectedTime('00:00:00');
@@ -277,9 +277,9 @@ const Calendar: React.FC<CalendarProps> = ({
         // 유효하지 않은 경우 아무것도 하지 않음 (입력값 그대로 유지)
     }, [dateInputValue]);
 
-    // 시간 입력값이 변경될 때 유효한 값이면 드롭다운 UI 업데이트
+    // 시각 입력값이 변경될 때 유효한 값이면 드롭다운 UI 업데이트
     useEffect(() => {
-        // 입력된 시간 형식 확인 (HH:MM)
+        // 입력된 시각 형식 확인 (HH:MM)
         const timePattern = /^(\d{1,2}):(\d{1,2})$/;
         const match = timeInputValue.match(timePattern);
 
@@ -539,7 +539,7 @@ const Calendar: React.FC<CalendarProps> = ({
         setDateInputValue(value);
     };
 
-    // 시간 입력값 변경 시 - 숫자와 콜론만 허용, 초까지 자동 포맷
+    // 시각 입력값 변경 시 - 숫자와 콜론만 허용, 초까지 자동 포맷
     const handleTimeInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         let value = e.target.value.replace(/[^0-9:]/g, '');
 
@@ -606,7 +606,7 @@ const Calendar: React.FC<CalendarProps> = ({
         }
     };
 
-    // 시간 입력에서 키 입력 제한 및 엔터 키 처리
+    // 시각 입력에서 키 입력 제한 및 엔터 키 처리
     const handleTimeInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
         // Ctrl+A 허용
         if (e.ctrlKey && e.key === 'a') {
@@ -628,7 +628,7 @@ const Calendar: React.FC<CalendarProps> = ({
         }
     };
 
-    // 시간 선택 위치로 즉시 스크롤 이동
+    // 시각 선택 위치로 즉시 스크롤 이동
     const immediateScrollToTime = (time: string) => {
         if (!timeOptionsRef.current) return;
 
@@ -645,12 +645,12 @@ const Calendar: React.FC<CalendarProps> = ({
         }
     };
 
-    // 시간 입력창 클릭 시 드롭다운 표시
+    // 시각 입력창 클릭 시 드롭다운 표시
     const handleTimeInputClick = (e: React.MouseEvent) => {
         e.stopPropagation();
         setIsTimeDropdownOpen(true);
 
-        // 선택된 시간 위치로 즉시 스크롤
+        // 선택된 시각 위치로 즉시 스크롤
         requestAnimationFrame(() => {
             immediateScrollToTime(selectedTime);
         });
@@ -664,7 +664,7 @@ const Calendar: React.FC<CalendarProps> = ({
         // 부모 컴포넌트에 선택 정보 전달은 확인 버튼(또는 확인 이벤트) 시에 수행됩니다.
     };
 
-    // 시간 선택 시
+    // 시각 선택 시
     const handleTimeSelect = (time: string) => {
         setSelectedTime(time);
         setTimeInputValue(time); // 입력 필드도 업데이트
@@ -704,7 +704,7 @@ const Calendar: React.FC<CalendarProps> = ({
         setDateInputValue(formatDate(selectedDate));
     };
 
-    // 시간 입력 포커스 아웃 시 유효성 검사 (초 포함 지원)
+    // 시각 입력 포커스 아웃 시 유효성 검사 (초 포함 지원)
     const handleTimeInputBlur = () => {
         // 일일 이상 타임프레임에서는 항상 00:00:00으로 고정
         if (isDailyOrHigher) {
@@ -713,7 +713,7 @@ const Calendar: React.FC<CalendarProps> = ({
             return;
         }
 
-        // 입력된 시간 형식 확인 (HH:MM 또는 HH:MM:SS)
+        // 입력된 시각 형식 확인 (HH:MM 또는 HH:MM:SS)
         const timePattern = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/;
         const match = timeInputValue.match(timePattern);
 
@@ -765,13 +765,13 @@ const Calendar: React.FC<CalendarProps> = ({
 
                 const formattedTime = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 
-                // 타임프레임에 있는 시간인지 확인
+                // 타임프레임에 있는 시각인지 확인
                 if (timeOptions.includes(formattedTime)) {
                     setSelectedTime(formattedTime);
                     setTimeInputValue(formattedTime);
                     return;
                 } else {
-                    // 가장 가까운 시간 옵션 찾기 (초 단위 비교)
+                    // 가장 가까운 시각 옵션 찾기 (초 단위 비교)
                     const total = hours * 3600 + minutes * 60 + seconds;
 
                     let closestOption = timeOptions[0];
@@ -795,7 +795,7 @@ const Calendar: React.FC<CalendarProps> = ({
             }
         }
 
-        // 유효하지 않은 시간은 현재 선택된 시간으로 다시 설정
+        // 유효하지 않은 시각은 현재 선택된 시각으로 다시 설정
         setTimeInputValue(selectedTime);
     };
 
@@ -892,7 +892,7 @@ const Calendar: React.FC<CalendarProps> = ({
 
     return (
         <CalendarPanel
-            title={mode === 'start' ? '백테스팅 시작 시각' : mode === 'end' ? '백테스팅 종료 시각' : '시간'}
+            title={mode === 'start' ? '백테스팅 시작 시각' : mode === 'end' ? '백테스팅 종료 시각' : '시각'}
             containerRef={calendarRef}
             headerRef={dragRef}
             onHeaderMouseDown={handleMouseDown}

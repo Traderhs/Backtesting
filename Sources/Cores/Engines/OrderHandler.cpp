@@ -1616,7 +1616,7 @@ void OrderHandler::ExecuteFunding(const double funding_rate,
         LogFormattedInfo(
             INFO_L,
             format(
-                "[{}] 펀딩비 [{}] 수령 (펀딩 시간 {} | 펀딩 비율 {} | 펀딩 "
+                "[{}] 펀딩비 [{}] 수령 (펀딩 시각 {} | 펀딩 비율 {} | 펀딩 "
                 "가격 {} | 포지션 수량 {} | 할당 마진 {} → {} | 강제 청산 가격 "
                 "{} → {})",
                 entry_name, FormatDollar(abs_actual_funding, true),
@@ -1657,7 +1657,7 @@ void OrderHandler::ExecuteFunding(const double funding_rate,
         LogFormattedInfo(
             INFO_L,
             format(
-                "[{}] 펀딩비 [{}] 지불 (펀딩 시간 {} | 펀딩 비율 "
+                "[{}] 펀딩비 [{}] 지불 (펀딩 시각 {} | 펀딩 비율 "
                 "{} | 펀딩 가격 {} | 포지션 수량 {} | 할당 마진 {} → {} | "
                 "강제 청산 가격 {} → {})",
                 entry_name, FormatDollar(abs_actual_funding, true),
@@ -1691,7 +1691,7 @@ void OrderHandler::ExecuteFunding(const double funding_rate,
 
       // 현재 Open 가격에서 강제 청산
       // (펀딩비는 항상 OHLC 시작 전에 정산되므로 시가에서 강제 청산이 타당)
-      // 현재 바의 Open Time이 현재 진행 시간의 Open Time과 같지 않으면
+      // 현재 바의 Open Time이 현재 진행 시각의 Open Time과 같지 않으면
       // 펀딩비는 부과되지 않으므로 이 함수 실행 시점에서는 단순히 Open
       // 가격만 가져와서 사용하면 됨
       FillLiquidation(filled_entry, "강제 청산 (마진 부족)", symbol_idx,
@@ -1711,7 +1711,7 @@ void OrderHandler::FillLiquidation(const shared_ptr<Order>& filled_entry,
                                    const string& exit_name,
                                    const int symbol_idx,
                                    const double fill_price) {
-  // 현재 바 시간 로딩
+  // 현재 바 시각 로딩
   const auto current_open_time = engine_->GetCurrentOpenTime();
 
   // 강제 청산 주문 생성
@@ -2219,7 +2219,7 @@ void OrderHandler::FillPendingMarketEntry(const shared_ptr<Order>& market_entry,
   // 해당 진입 이름으로 체결된 주문이 없는지 확인
   RET_IF_INVALID(IsValidEntryName(entry_name, symbol_idx))
 
-  // 현재 바 시간 로딩
+  // 현재 바 시각 로딩
   const auto current_open_time = engine_->GetCurrentOpenTime();
 
   // 주문 정보 로딩
@@ -2448,7 +2448,7 @@ optional<FillInfo> OrderHandler::CheckPendingLitExit(
     if (IsPriceTouched(lit_exit->GetExitTouchDirection(), price,
                        lit_exit->GetExitTouchPrice())) {
       // 주문 업데이트:
-      // 청산은 마진이 잡히지 않기 때문에 따로 주문이 필요없으므로 시간만 설정
+      // 청산은 마진이 잡히지 않기 때문에 따로 주문이 필요없으므로 시각만 설정
       lit_exit->SetExitOrderTime(engine_->GetCurrentOpenTime());
 
       const auto& symbol_info = symbol_info_[symbol_idx];
@@ -2543,7 +2543,7 @@ void OrderHandler::FillPendingExitOrder(
     const shared_ptr<Order>& exit_order,
     const pair<shared_ptr<Order>, int>& target_entry_order,
     const int symbol_idx, const double fill_price) {
-  // 현재 바 시간 로딩
+  // 현재 바 시각 로딩
   const auto current_open_time = engine_->GetCurrentOpenTime();
 
   // 참조 삭제 방지를 위해 명시적 복사
@@ -2725,7 +2725,7 @@ void OrderHandler::AddTrade(const shared_ptr<Order>& exit_order,
                                                                      : "매도")
           .SetEntryTime(UtcTimestampToUtcDatetime(entry_time))
           .SetExitTime(UtcTimestampToUtcDatetime(exit_time))
-          // 단순한 차를 쓰는 이유는 체결 시간의 정확성을 보장할 수 없으므로
+          // 단순한 차를 쓰는 이유는 체결 시각의 정확성을 보장할 수 없으므로
           // 평균값을 사용하기 때문. 예를 들면, 1시 ~ 4시 주문일 시
           // 평균 1시 30분 진입 ~ 평균 4시 30분 청산 => 3시간 보유
           .SetHoldingTime(FormatTimeDiff(exit_time - entry_time))

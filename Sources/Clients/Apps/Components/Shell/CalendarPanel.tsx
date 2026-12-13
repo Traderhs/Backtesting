@@ -28,7 +28,7 @@ export interface CalendarPanelProps {
 
     date: InputHandlers;
 
-    // 시간: hidden(일봉 이상 · 숨김), disabled(일봉 이상 · 00:00:00 고정 표시), enabled
+    // 시각: hidden(일봉 이상 · 숨김), disabled(일봉 이상 · 00:00:00 고정 표시), enabled
     timeMode: 'hidden' | 'disabled' | 'enabled';
     time: InputHandlers & {
         onClick: (e: React.MouseEvent) => void;

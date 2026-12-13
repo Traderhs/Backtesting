@@ -265,7 +265,7 @@ Numeric<double> Indicator::operator[](const size_t index) {
   // 2단계: 순방향 검색 (과거 -> 현재)
   // target_close_time과 정확히 일치하는 다음 바가 있는지 확인
   // 정확히 일치하는 바가 있다면 그 바를 사용
-  // (1단계에서 목표 시간보다 과거로 갔을 수도 있으므로 정확한 시점을 찾기 위함)
+  // (1단계에서 목표 시각보다 과거로 갔을 수도 있으므로 정확한 시점을 찾기 위함)
   // =========================================================================
   const auto num_bars = reference_num_bars_[symbol_idx];
   while (ref_bar_idx + 1 < num_bars) {

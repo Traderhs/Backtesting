@@ -861,7 +861,7 @@ future<vector<json>> BinanceFetcher::FetchKlines(
             result.push_back(data);
           }
 
-          // 다음 startTime은 마지막 startTime의 뒤 시간
+          // 다음 startTime은 마지막 startTime의 뒤 시각
           param["startTime"] =
               to_string(result.back().at(0).get<int64_t>() + 1);
         } else {
@@ -870,7 +870,7 @@ future<vector<json>> BinanceFetcher::FetchKlines(
                ++kline)
             result.push_front(*kline);
 
-          // 다음 endTime은 첫 startTime의 앞 시간
+          // 다음 endTime은 첫 startTime의 앞 시각
           param["endTime"] = to_string(result.front().at(0).get<int64_t>() - 1);
         }
       } catch (const exception& e) {
@@ -939,7 +939,7 @@ future<vector<json>> BinanceFetcher::FetchContinuousFundingRates(
           result.push_back(data);
         }
 
-        // 다음 startTime은 마지막 startTime의 뒤 시간
+        // 다음 startTime은 마지막 startTime의 뒤 시각
         param["startTime"] =
             to_string(result.back()["fundingTime"].get<int64_t>() + 1);
       } catch (const exception& e) {
@@ -1025,7 +1025,7 @@ vector<json> BinanceFetcher::TransformKlines(const vector<json>& klines,
 
 vector<json> BinanceFetcher::ConcatKlines(const vector<json>& spot_klines,
                                           const vector<json>& futures_klines) {
-  // 연결 시점의 시간 정보 로깅
+  // 연결 시점의 시각 정보 로깅
   logger_->Log(
       INFO_L,
       format(
@@ -1119,7 +1119,7 @@ vector<shared_ptr<arrow::Array>> BinanceFetcher::GetArraysAddedKlines(
       &open_time, nullptr, nullptr, nullptr, nullptr, nullptr, &close_time};
 
   for (int column_idx = 0; column_idx < 7; ++column_idx) {
-    if (column_idx == 0 || column_idx == 6) {  // 시간 데이터
+    if (column_idx == 0 || column_idx == 6) {  // 시각 데이터
       auto builder = make_shared<arrow::Int64Builder>();
       if (auto* int64_builder = builder.get();
           !int64_builder->AppendValues(*time_data[column_idx]).ok() ||
@@ -1154,7 +1154,7 @@ int64_t BinanceFetcher::GetServerTime() {
 
     return Fetch(server_time_url_).get()["serverTime"];
   } catch (const exception& e) {
-    logger_->Log(ERROR_L, "서버 시간의 요청이 실패했습니다.", __FILE__,
+    logger_->Log(ERROR_L, "서버 시각 요청이 실패했습니다.", __FILE__,
                  __LINE__, true);
 
     throw runtime_error(e.what());

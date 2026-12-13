@@ -131,7 +131,7 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
     const [entryOptions, setEntryOptions] = useState<{ name: string }[]>([]);
     const [exitOptions, setExitOptions] = useState<{ name: string }[]>([]);
 
-    // 고급 시간 필터 옵션 계산 완료 상태
+    // 고급 시각 필터 옵션 계산 완료 상태
     const [timeOptionsCalculated, setTimeOptionsCalculated] = useState(false);
 
     // 현재 선택된 Results 폴더
@@ -396,7 +396,7 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
         void fetchTrades();
     }, [selectedResult]);
 
-    // 고급 필터가 처음 열릴 때만 시간 옵션 계산
+    // 고급 필터가 처음 열릴 때만 시각 옵션 계산
     useEffect(() => {
         if (filterExpanded && !timeOptionsCalculated && allTrades.length > 0) {
             // 비동기로 처리하여 UI 블로킹 방지

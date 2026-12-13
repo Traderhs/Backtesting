@@ -49,7 +49,7 @@ const toBar = (kind: string, v: unknown): BarData | null => {
         end: str(p['종료']),
         count: num(b['바 개수']),
         missingCount: num(m['개수']),
-        missingTimes: Array.isArray(m['시간']) ? (m['시간'] as unknown[]).map(str) : [],
+        missingTimes: Array.isArray(m['시각']) ? (m['시각'] as unknown[]).map(str) : [],
         path: str(b['데이터 경로']),
     };
 };
