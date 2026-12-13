@@ -1672,21 +1672,14 @@ void OrderHandler::ExecuteFunding(const double funding_rate,
       }
     }
 
-    // 유지 마진(Maintenance Margin) 조건에 의한 강제 청산 검사
-    const auto abs_size = fabs(left_position_size);
-    const auto& leverage_bracket =
-        GetLeverageBracket(symbol_idx, funding_price, abs_size);
-    const double maintenance_margin =
-        funding_price * abs_size * leverage_bracket.maintenance_margin_rate -
-        leverage_bracket.maintenance_amount;
-
-    if (IsLess(adjusted_margin, maintenance_margin)) {
+    // 펀딩비 지불로 할당 마진을 모두 소진하면 강제 청산
+    // (그 외에는 갱신된 강제 청산 가격으로 마크 가격에서 강제 청산 검사)
+    if (IsLessOrEqual(adjusted_margin, 0.0)) {
       LogFormattedInfo(
           WARN_L,
-          format("[{}] 펀딩비 누적으로 인해 할당 마진 [{}]이(가) 유지 마진 "
-                 "[{}] 미만으로 떨어져 강제 청산됩니다.",
-                 entry_name, FormatDollar(adjusted_margin, true),
-                 FormatDollar(maintenance_margin, true)),
+          format("[{}] 펀딩비 지불로 할당 마진을 모두 소진하여 강제 "
+                 "청산됩니다. (할당 마진 {})",
+                 entry_name, FormatDollar(adjusted_margin, true)),
           __FILE__, __LINE__);
 
       // 현재 Open 가격에서 강제 청산
