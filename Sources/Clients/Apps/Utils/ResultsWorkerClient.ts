@@ -44,7 +44,7 @@ function createWorker(): Worker | null {
 
             try {
                 worker?.terminate();
-            } catch (e) {
+            } catch {
                 // 무시
             }
 
@@ -52,7 +52,7 @@ function createWorker(): Worker | null {
         };
 
         return worker;
-    } catch (err) {
+    } catch {
         worker = null;
 
         return null;
@@ -109,7 +109,7 @@ async function prefetch(resources: Resource[], opts?: { timeoutMs?: number }) {
 
         try {
             w.postMessage({id, type: 'prefetch', resources, timeoutMs});
-        } catch (err) {
+        } catch {
             clearTimeout(timer);
             pending.delete(id);
             fallbackPrefetch(resources, timeoutMs).then(resolve).catch(reject);
@@ -142,7 +142,7 @@ export function prefetchWithAbort(resources: Resource[], opts?: { timeoutMs?: nu
 
             try {
                 w.postMessage({id, type: 'prefetch', resources, timeoutMs});
-            } catch (err) {
+            } catch {
                 clearTimeout(timer);
                 pending.delete(id);
                 fallbackPrefetch(resources, timeoutMs).then(resolve).catch(reject);
@@ -161,7 +161,7 @@ export function prefetchWithAbort(resources: Resource[], opts?: { timeoutMs?: nu
                 entry.reject(new Error('aborted'));
                 pending.delete(id);
             }
-        } catch (e) {
+        } catch {
             // 무시
         }
     };

@@ -20,7 +20,7 @@ self.addEventListener('message', async (ev: MessageEvent) => {
             const timeout = setTimeout(() => {
                 try {
                     ac.abort();
-                } catch (e) {
+                } catch {
                     // 무시
                 }
             }, timeoutMs);

@@ -46,7 +46,7 @@ export const ResultsProvider: React.FC<React.PropsWithChildren<{}>> = ({children
             setResults(list);
 
             return list;
-        } catch (err) {
+        } catch {
             setResults([]);
             return [];
         }
@@ -99,7 +99,7 @@ export const ResultsProvider: React.FC<React.PropsWithChildren<{}>> = ({children
             if (prev && typeof prev.abort === 'function') {
                 prev.abort();
             }
-        } catch (e) {
+        } catch {
             // ignore
         }
 
@@ -158,12 +158,12 @@ export const ResultsProvider: React.FC<React.PropsWithChildren<{}>> = ({children
                     const compositeAbort = () => {
                         try {
                             abort();
-                        } catch (e) {
+                        } catch {
                             // 무시
                         }
                         try {
                             controller.abort();
-                        } catch (e) {
+                        } catch {
                             // 무시
                         }
                     };
@@ -179,7 +179,7 @@ export const ResultsProvider: React.FC<React.PropsWithChildren<{}>> = ({children
                         safeFetch(`/api/results/${encodeURIComponent(name)}/backtesting.log`, 2000).catch(() => null)
                     ]);
                 }
-            } catch (e) {
+            } catch {
                 // 워커 로드/실행 실패 시 기존 방식으로 폴백
                 prefetchPromise = Promise.allSettled([
                     safeFetch(`/api/config?result=${encodeURIComponent(name)}`, 2000).catch(() => null),
@@ -200,7 +200,7 @@ export const ResultsProvider: React.FC<React.PropsWithChildren<{}>> = ({children
 
             // 너무 빠르게 깜빡이지 않도록 최소 표시 시간 보장
             await new Promise(r => setTimeout(r, 120));
-        } catch (err) {
+        } catch {
             // 무시
         } finally {
             // 결과 전환 시 전체 스피너는 최소 3000ms는 돔
@@ -230,7 +230,7 @@ export const ResultsProvider: React.FC<React.PropsWithChildren<{}>> = ({children
                         check();
                     });
                 }
-            } catch (e) {
+            } catch {
                 // 무시
             }
 
@@ -244,26 +244,26 @@ export const ResultsProvider: React.FC<React.PropsWithChildren<{}>> = ({children
                         requestAnimationFrame(() => {
                             try {
                                 window.dispatchEvent(new CustomEvent('backboard.selectTab', {detail: {tab: 'Overview'}}));
-                            } catch (e) {
+                            } catch {
                                 // 무시
                             }
                         });
                     }
-                } catch (e) {
+                } catch {
                     // 무시
                 }
 
                 // 선택 완료는 Chart 등에서 리셋이 필요할 수 있으므로 버전 증가로 하위 컴포넌트 리마운트 트리거
                 try {
                     setSelectedResultVersion(v => v + 1);
-                } catch (e) {
+                } catch {
                     // 무시
                 }
 
                 // 정리
                 try {
                     delete (selectResult as any)._abort;
-                } catch (e) {
+                } catch {
                     // 무시
                 }
             }
@@ -308,14 +308,14 @@ export const ResultsProvider: React.FC<React.PropsWithChildren<{}>> = ({children
                     requestAnimationFrame(() => {
                         try {
                             window.dispatchEvent(new CustomEvent('backboard.selectTab', {detail: {tab: 'Overview'}}));
-                        } catch (e) {
+                        } catch {
                             // 무시
                         }
                     });
                 } else {
                     await selectResult(pick, {autoSwitchOverview: true});
                 }
-            } catch (err) {
+            } catch {
                 // 무시
             }
         };

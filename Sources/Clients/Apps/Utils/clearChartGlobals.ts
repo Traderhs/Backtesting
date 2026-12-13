@@ -16,11 +16,11 @@ export function clearChartGlobals(): void {
                     if (r && typeof r.dispose === 'function') {
                         r.dispose();
                     }
-                } catch (e) {
+                } catch {
                     // 무시
                 }
             });
-        } catch (e) {
+        } catch {
             // 무시
         }
 
@@ -32,101 +32,101 @@ export function clearChartGlobals(): void {
                     if (div instanceof HTMLElement && div.parentNode) {
                         div.parentNode.removeChild(div);
                     }
-                } catch (e) {
+                } catch {
                     // 무시
                 }
             });
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         // 3단계: 지표 혹은 페인 관련 전역 변수 삭제
         try {
             delete (window as any).indicatorSeriesRefs;
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         try {
             delete (window as any).indicatorPaths;
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         try {
             delete (window as any).indicatorData;
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         try {
             delete (window as any).indicatorSeriesInfo;
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         // 페인/레이아웃 관련
         try {
             delete (window as any).paneIndicatorDivs;
-        } catch (e) {
+        } catch {
             // 무시
         }
         try {
             (window as any).paneCount = undefined;
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         // 캔들/메인 시리즈 관련
         try {
             delete (window as any).mainSeries;
-        } catch (e) {
+        } catch {
             // 무시
         }
         try {
             delete (window as any).mainSeriesBySymbol;
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         // 차트/포털 관련
         try {
             delete (window as any).chartRef;
-        } catch (e) {
+        } catch {
             // 무시
         }
         try {
             delete (window as any).symbol;
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         // 캘린더/플로우 관련 플래그
         try {
             (window as any).calendarDataResetComplete = false;
-        } catch (e) {
+        } catch {
             // 무시
         }
         try {
             (window as any).lastCalendarDateRequest = false;
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         // isRecreatingCandleSeries 플래그 초기화
         try {
             (window as any).isRecreatingCandleSeries = false;
-        } catch (e) {
+        } catch {
             // 무시
         }
 
         // 렌더링 제어 함수
         try {
             delete (window as any).showIndicators;
-        } catch (e) {
+        } catch {
             // 무시
         }
-    } catch (err) {
+    } catch {
         // cleanup은 항상 실패 허용
     }
 }
