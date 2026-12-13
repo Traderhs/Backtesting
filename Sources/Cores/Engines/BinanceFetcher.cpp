@@ -340,9 +340,9 @@ void BinanceFetcher::UpdateContinuousKlines(
     const auto& concatenated_tables_result =
         ConcatenateTables(tables_to_concatenate);
 
-    // 저장
+    // 저장 (뒤에 바만 추가되므로 기존의 꽉 찬 분할 파일은 그대로 둠)
     TableToParquet(concatenated_tables_result.ValueOrDie(), directory_path,
-                   filename_timeframe + ".parquet", true, true);
+                   filename_timeframe + ".parquet", true, false);
 
     logger_->Log(
         INFO_L,

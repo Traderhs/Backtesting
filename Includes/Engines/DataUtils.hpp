@@ -26,6 +26,10 @@ class OutputStream;
 }  // namespace io
 }  // namespace arrow
 
+namespace parquet {
+class WriterProperties;
+}  // namespace parquet
+
 namespace parquet::arrow {
 class FileWriter;
 }  // namespace parquet::arrow
@@ -141,7 +145,10 @@ GetScalarValue(const shared_ptr<arrow::Scalar>& scalar);
  * @param directory_path 데이터를 저장할 폴더의 경로
  * @param file_name 파일 이름
  * @param save_split_files 분할 저장을 할지 결정하는 플래그
- * @param reset_directory 저장 폴더를 초기화하고 저장하는지 결정하는 플래그
+ * @param reset_directory 저장 폴더를 초기화하고 저장하는지 결정하는 플래그.
+ *                        초기화하지 않으면 이미 있는 꽉 찬 분할 파일은 다시
+ *                        쓰지 않고, 데이터에 없는 분할 파일은 삭제
+ *                        (뒤에 바를 추가하는 업데이트용)
  */
 BACKTESTING_API void TableToParquet(const shared_ptr<arrow::Table>& table,
                                     const string& directory_path,
@@ -153,10 +160,11 @@ BACKTESTING_API void TableToParquet(const shared_ptr<arrow::Table>& table,
 [[nodiscard]] BACKTESTING_API shared_ptr<arrow::io::OutputStream>
 OpenParquetOutputStream(const string& file_path);
 
-/// Parquet writer를 여는 함수
+/// 지정한 쓰기 설정(압축 등)으로 Parquet writer를 여는 함수
 [[nodiscard]] BACKTESTING_API unique_ptr<parquet::arrow::FileWriter>
 OpenParquetFileWriter(const arrow::Schema& schema, arrow::MemoryPool* pool,
-                      const shared_ptr<arrow::io::OutputStream>& output_stream);
+                      const shared_ptr<arrow::io::OutputStream>& output_stream,
+                      const shared_ptr<parquet::WriterProperties>& properties);
 
 /// Json을 지정된 경로에 파일로 저장하는 함수
 BACKTESTING_API void JsonToFile(future<json> data, const string& file_path);

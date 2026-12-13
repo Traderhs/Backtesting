@@ -13,6 +13,7 @@
 #include <mutex>
 #include <numeric>
 #include <thread>
+#include <unordered_set>
 
 // 외부 라이브러리
 #include "arrow/io/file.h"
@@ -310,6 +311,25 @@ void TableToParquet(const shared_ptr<arrow::Table>& table,
     }
   }
 
+  // 바 데이터 Parquet 쓰기 설정 (전체 파일과 분할 파일 공통)
+  // - 압축: ZSTD 1단계. 엔진과 BackBoard(hyparquet) 모두 읽을 수 있으며,
+  //   무압축 사전 인코딩보다 크기는 약 1/4이면서 읽기도 더 빠름
+  // - 시각(Int64) 열: 일정 간격으로 증가하므로 델타 인코딩
+  // - 가격 및 거래량 열: 사전 인코딩 없이 저장 (반복 값은 ZSTD가 압축)
+  parquet::WriterProperties::Builder properties_builder;
+  properties_builder.compression(parquet::Compression::ZSTD)
+      ->compression_level(1)
+      ->disable_dictionary();
+
+  for (const auto& field : table->schema()->fields()) {
+    if (field->type()->id() == arrow::Type::INT64) {
+      properties_builder.encoding(field->name(),
+                                  parquet::Encoding::DELTA_BINARY_PACKED);
+    }
+  }
+
+  const auto properties = properties_builder.build();
+
   // ※ 전체 저장
   // 파일 열기
   const string& file_path = directory_path + "/" + file_name;
@@ -325,8 +345,9 @@ void TableToParquet(const shared_ptr<arrow::Table>& table,
   const auto& outfile = result.ValueOrDie();
 
   // Parquet로 테이블 쓰기
-  const auto write_result = parquet::arrow::WriteTable(
-      *table, arrow::default_memory_pool(), outfile, table->num_rows());
+  const auto write_result =
+      parquet::arrow::WriteTable(*table, arrow::default_memory_pool(), outfile,
+                                 table->num_rows(), properties);
   if (!write_result.ok()) {
     throw runtime_error(format("[{}] 파일을 저장하는 데 실패했습니다. {}",
                                file_path, write_result.ToString()));
@@ -347,6 +368,24 @@ void TableToParquet(const shared_ptr<arrow::Table>& table,
   // 전체 행 수와 청크 크기 설정
   int64_t total_rows = table->num_rows();
   int64_t chunk_size = 10000;
+
+  // 폴더를 초기화하지 않은 경우(이어서 저장하는 업데이트), 기존 분할 파일 중
+  // 행이 꽉 찬 청크와 이름이 같은 파일은 같은 바들이므로 다시 쓰지 않음.
+  // 분할 경계는 항상 첫 행부터 10,000행 단위라 뒤에 바가 추가되어도 앞쪽의
+  // 꽉 찬 청크는 그대로이고, 마지막 청크만 바뀜
+  unordered_set<string> existing_split_files;
+  if (!reset_directory) {
+    for (const auto& entry : filesystem::directory_iterator(directory_path)) {
+      if (const auto& entry_path = entry.path();
+          filesystem::is_regular_file(entry_path) &&
+          entry_path.extension() == ".parquet" &&
+          entry_path.filename().string() != file_name) {
+        existing_split_files.insert(entry_path.filename().string());
+      }
+    }
+  }
+
+  unordered_set<string> saved_split_files;
 
   // 테이블을 10000행씩 분할하여 저장
   for (int64_t offset = 0; offset < total_rows; offset += chunk_size) {
@@ -392,10 +431,17 @@ void TableToParquet(const shared_ptr<arrow::Table>& table,
     int64_t end_time_sec = end_time_ms / 1000;
 
     // 파일명 생성: <start_time_sec>_<end_time_sec>.parquet
-    stringstream ss;
-    ss << directory_path << "/" << start_time_sec << "_" << end_time_sec
-       << ".parquet";
-    string out_file = ss.str();
+    const string split_file_name =
+        format("{}_{}.parquet", start_time_sec, end_time_sec);
+    saved_split_files.insert(split_file_name);
+
+    // 이미 저장된 꽉 찬 청크는 다시 쓰지 않음
+    if (current_chunk_size == chunk_size &&
+        existing_split_files.contains(split_file_name)) {
+      continue;
+    }
+
+    const string out_file = directory_path + "/" + split_file_name;
 
     // FileOutputStream 열기 (append false: 덮어쓰기)
     auto out_result = arrow::io::FileOutputStream::Open(out_file, false);
@@ -411,7 +457,7 @@ void TableToParquet(const shared_ptr<arrow::Table>& table,
     // (row_group_size를 current_chunk_size로 지정)
     auto write_status =
         parquet::arrow::WriteTable(*table_chunk, arrow::default_memory_pool(),
-                                   split_file, current_chunk_size);
+                                   split_file, current_chunk_size, properties);
 
     if (!write_status.ok()) {
       throw runtime_error(format("[{}] 파일을 저장하는 데 실패했습니다. {}",
@@ -421,6 +467,13 @@ void TableToParquet(const shared_ptr<arrow::Table>& table,
     if (const auto close_status = split_file->Close(); !close_status.ok()) {
       throw runtime_error(format("[{}] 파일을 닫는 데 실패했습니다. {}",
                                  out_file, close_status.ToString()));
+    }
+  }
+
+  // 이번 데이터에 없는 기존 분할 파일(이전의 마지막 청크 등) 삭제
+  for (const auto& existing_split_file : existing_split_files) {
+    if (!saved_split_files.contains(existing_split_file)) {
+      filesystem::remove(directory_path + "/" + existing_split_file);
     }
   }
 }
@@ -439,8 +492,10 @@ shared_ptr<arrow::io::OutputStream> OpenParquetOutputStream(
 
 unique_ptr<parquet::arrow::FileWriter> OpenParquetFileWriter(
     const arrow::Schema& schema, arrow::MemoryPool* pool,
-    const shared_ptr<arrow::io::OutputStream>& output_stream) {
-  auto result = parquet::arrow::FileWriter::Open(schema, pool, output_stream);
+    const shared_ptr<arrow::io::OutputStream>& output_stream,
+    const shared_ptr<parquet::WriterProperties>& properties) {
+  auto result =
+      parquet::arrow::FileWriter::Open(schema, pool, output_stream, properties);
   if (!result.ok()) {
     throw runtime_error(format("Parquet writer를 여는 데 실패했습니다. {}",
                                result.status().ToString()));

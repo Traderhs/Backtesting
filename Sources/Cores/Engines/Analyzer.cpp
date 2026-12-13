@@ -20,6 +20,7 @@
 #include "arrow/table.h"
 #include "nlohmann/json.hpp"
 #include "parquet/arrow/writer.h"
+#include "parquet/properties.h"
 
 // 파일 헤더
 #include "Engines/Analyzer.hpp"
@@ -282,14 +283,36 @@ void Analyzer::SaveIndicatorData() {
     constexpr int64_t full_chunk_size = 100000;
     constexpr int64_t split_chunk_size = 10000;
 
-    // 모든 전략의 각 지표를 순회하며 저장
-    for (const auto& indicator : indicators) {
-      // 백테스팅 중지 요청 시 중지
-      RET_IF_STOP_REQUESTED()
+    // 지표 Parquet 쓰기 설정 (전체 파일과 분할 파일 공통)
+    // - 압축: ZSTD 1단계 (BackBoard의 hyparquet은 Node 내장 zlib로 풂)
+    // - 시각 열: 일정 간격으로 증가하므로 델타 인코딩
+    // - 지표값 열: 트레이딩 바보다 큰 타임프레임의 지표는 같은 값이 길게
+    //   반복되므로 사전 인코딩(반복 구간은 RLE)을 쓰고, 같은 타임프레임의
+    //   지표는 값이 거의 모두 달라 사전 인코딩이 크기만 키우므로 끔
+    const auto make_indicator_properties = [](const bool use_dictionary) {
+      parquet::WriterProperties::Builder builder;
+      builder.compression(parquet::Compression::ZSTD)->compression_level(1);
 
-      // OHLCV와 플롯하지 않는 지표는 저장하지 않음
-      const auto& indicator_name = indicator->GetIndicatorName();
-      if (indicator_name == strategy->open.GetIndicatorName() ||
+      if (use_dictionary) {
+        builder.enable_dictionary();
+      } else {
+        builder.disable_dictionary();
+      }
+
+      builder.disable_dictionary("time")->encoding(
+          "time", parquet::Encoding::DELTA_BINARY_PACKED);
+
+      return builder.build();
+    };
+
+    const auto larger_timeframe_properties = make_indicator_properties(true);
+    const auto same_timeframe_properties = make_indicator_properties(false);
+
+    // 저장할 지표 목록 (OHLCV와 플롯하지 않는 지표는 저장하지 않음)
+    vector<shared_ptr<Indicator>> indicators_to_save;
+    for (const auto& indicator : indicators) {
+      if (const auto& indicator_name = indicator->GetIndicatorName();
+          indicator_name == strategy->open.GetIndicatorName() ||
           indicator_name == strategy->high.GetIndicatorName() ||
           indicator_name == strategy->low.GetIndicatorName() ||
           indicator_name == strategy->close.GetIndicatorName() ||
@@ -298,268 +321,361 @@ void Analyzer::SaveIndicatorData() {
         continue;
       }
 
-      // 지표의 타임프레임이 트레이딩 바 타임프레임보다 큰지 확인
-      const auto& timeframe = indicator->GetTimeframe();
-      const auto& reference_bar_data = bar_->GetBarData(REFERENCE, timeframe);
-      const bool is_indicator_timeframe_larger =
-          trading_time_diff < ParseTimeframe(timeframe);
+      indicators_to_save.push_back(indicator);
+    }
 
-      // 참조 바 close_time 캐싱 (큰 타임프레임인 경우)
-      vector<vector<int64_t>> reference_close_times_cache;
+    // 지표마다 독립된 폴더와 파일에 저장하므로 지표 단위로 병렬 저장
+    exception_ptr first_indicator_exception;
+    mutex indicator_exception_mutex;
+    atomic indicator_failed{false};
 
-      // 참조 바 타임프레임
-      const int64_t reference_time_diff = ParseTimeframe(timeframe);
-
-      // 각 심볼의 마지막 트레이딩 바 close_time
-      vector<int64_t> last_trading_close_times;
-
-      if (is_indicator_timeframe_larger) {
-        reference_close_times_cache.resize(num_symbols);
-        last_trading_close_times.resize(num_symbols);
-
-        for (int symbol_idx = 0; symbol_idx < num_symbols; symbol_idx++) {
-          // 참조 바 데이터 정보 캐싱
-          const size_t reference_num_bars =
-              reference_bar_data->GetNumBars(symbol_idx);
-          auto& reference_close_times = reference_close_times_cache[symbol_idx];
-          reference_close_times.reserve(reference_num_bars);
-
-          // 참조 바 데이터 캐싱
-          for (size_t i = 0; i < reference_num_bars; i++) {
-            reference_close_times.push_back(
-                reference_bar_data->GetBar(symbol_idx, i).close_time);
+    for_each(
+        execution::par, indicators_to_save.begin(), indicators_to_save.end(),
+        [&](const shared_ptr<Indicator>& indicator) {
+          // 백테스팅 중지 요청 또는 다른 지표 저장 실패 시 중지
+          if (Backtesting::IsStopRequested() ||
+              indicator_failed.load(memory_order_acquire)) {
+            return;
           }
 
-          // 트레이딩 바 마지막 close_time 저장
-          last_trading_close_times[symbol_idx] =
-              trading_bar_data
-                  ->GetBar(symbol_idx,
-                           trading_bar_data->GetNumBars(symbol_idx) - 1)
-                  .close_time;
-        }
-      }
+          try {
+            const auto& indicator_name = indicator->GetIndicatorName();
 
-      const auto& indicator_output = indicator->output_;
-      const auto num_indicator_symbols = indicator_output.size();
-      vector<int> symbol_indices(num_indicator_symbols);
-      iota(symbol_indices.begin(), symbol_indices.end(), 0);
+            // 지표의 타임프레임이 트레이딩 바 타임프레임보다 큰지 확인
+            const auto& timeframe = indicator->GetTimeframe();
+            const auto& reference_bar_data =
+                bar_->GetBarData(REFERENCE, timeframe);
+            const bool is_indicator_timeframe_larger =
+                trading_time_diff < ParseTimeframe(timeframe);
 
-      // 지표 데이터 저장 경로 생성
-      const string& indicators_base =
-          Backtesting::IsServerMode()
-              ? format("{}/Indicators", main_directory_)
-              : format("{}/BackBoard/Indicators", main_directory_);
+            const auto& indicator_properties = is_indicator_timeframe_larger
+                                                   ? larger_timeframe_properties
+                                                   : same_timeframe_properties;
 
-      const string indicator_directory =
-          format("{}/{}", indicators_base, indicator_name);
+            // 참조 바 close_time 캐싱 (큰 타임프레임인 경우)
+            vector<vector<int64_t>> reference_close_times_cache;
 
-      fs::create_directories(indicator_directory);
+            // 참조 바 타임프레임
+            const int64_t reference_time_diff = ParseTimeframe(timeframe);
 
-      // 지표 스키마 생성
-      vector<shared_ptr<arrow::Field>> schema_fields;
-      schema_fields.reserve(num_indicator_symbols + 1);
-      schema_fields.push_back(field("time", timestamp(arrow::TimeUnit::MILLI)));
+            // 각 심볼의 마지막 트레이딩 바 close_time
+            vector<int64_t> last_trading_close_times;
 
-      for (size_t symbol_idx = 0; symbol_idx < num_indicator_symbols;
-           ++symbol_idx) {
-        schema_fields.push_back(
-            field(engine_->symbol_names_[symbol_idx], arrow::float64()));
-      }
+            if (is_indicator_timeframe_larger) {
+              reference_close_times_cache.resize(num_symbols);
+              last_trading_close_times.resize(num_symbols);
 
-      const auto schema = arrow::schema(schema_fields);
+              for (int symbol_idx = 0; symbol_idx < num_symbols; symbol_idx++) {
+                // 참조 바 데이터 정보 캐싱
+                const size_t reference_num_bars =
+                    reference_bar_data->GetNumBars(symbol_idx);
+                auto& reference_close_times =
+                    reference_close_times_cache[symbol_idx];
+                reference_close_times.reserve(reference_num_bars);
 
-      const string full_file_path =
-          format("{}/{}.parquet", indicator_directory, indicator_name);
+                // 참조 바 데이터 캐싱
+                for (size_t i = 0; i < reference_num_bars; i++) {
+                  reference_close_times.push_back(
+                      reference_bar_data->GetBar(symbol_idx, i).close_time);
+                }
 
-      // 전체 Parquet writer 생성
-      const auto output_file = OpenParquetOutputStream(full_file_path);
-      auto writer = OpenParquetFileWriter(*schema, pool, output_file);
+                // 트레이딩 바 마지막 close_time 저장
+                last_trading_close_times[symbol_idx] =
+                    trading_bar_data
+                        ->GetBar(symbol_idx,
+                                 trading_bar_data->GetNumBars(symbol_idx) - 1)
+                        .close_time;
+              }
+            }
 
-      // 심볼별 지표 진행 인덱스
-      vector<size_t> same_timeframe_bar_indices(num_indicator_symbols, 0);
-      vector<size_t> last_found_indices(num_indicator_symbols, 0);
+            const auto& indicator_output = indicator->output_;
+            const auto num_indicator_symbols = indicator_output.size();
+            vector<int> symbol_indices(num_indicator_symbols);
+            iota(symbol_indices.begin(), symbol_indices.end(), 0);
 
-      // 행 청크별 지표 데이터 계산 및 저장
-      for (size_t offset = 0; offset < total_rows; offset += full_chunk_size) {
-        const int64_t current_chunk_size = static_cast<int64_t>(
-            min<size_t>(full_chunk_size, total_rows - offset));
-        vector<shared_ptr<arrow::Array>> arrays(num_indicator_symbols + 1);
+            // 지표 데이터 저장 경로 생성
+            const string& indicators_base =
+                Backtesting::IsServerMode()
+                    ? format("{}/Indicators", main_directory_)
+                    : format("{}/BackBoard/Indicators", main_directory_);
 
-        arrow::TimestampBuilder time_builder(timestamp(arrow::TimeUnit::MILLI),
-                                             pool);
+            const string indicator_directory =
+                format("{}/{}", indicators_base, indicator_name);
 
-        auto status = time_builder.AppendValues(time_vector.data() + offset,
-                                                current_chunk_size);
+            fs::create_directories(indicator_directory);
 
-        if (status.ok()) {
-          status = time_builder.Finish(&arrays[0]);
-        }
+            // 지표 스키마 생성
+            vector<shared_ptr<arrow::Field>> schema_fields;
+            schema_fields.reserve(num_indicator_symbols + 1);
+            schema_fields.push_back(
+                field("time", timestamp(arrow::TimeUnit::MILLI)));
 
-        if (!status.ok()) {
-          throw runtime_error(status.message());
-        }
+            for (size_t symbol_idx = 0; symbol_idx < num_indicator_symbols;
+                 ++symbol_idx) {
+              schema_fields.push_back(
+                  field(engine_->symbol_names_[symbol_idx], arrow::float64()));
+            }
 
-        // 심볼별 값 배열 병렬 생성
-        exception_ptr first_exception;
-        mutex exception_mutex;
-        atomic failed{false};
+            const auto schema = arrow::schema(schema_fields);
 
-        for_each(
-            execution::par, symbol_indices.begin(), symbol_indices.end(),
-            [&](const int symbol_idx) {
-              if (failed.load(memory_order_acquire)) {
-                return;
+            const string full_file_path =
+                format("{}/{}.parquet", indicator_directory, indicator_name);
+
+            // 전체 Parquet writer 생성
+            const auto output_file = OpenParquetOutputStream(full_file_path);
+            auto writer = OpenParquetFileWriter(*schema, pool, output_file,
+                                                indicator_properties);
+
+            // 심볼별 지표 진행 인덱스
+            vector<size_t> same_timeframe_bar_indices(num_indicator_symbols, 0);
+            vector<size_t> last_found_indices(num_indicator_symbols, 0);
+
+            // 행 청크별 지표 데이터 계산 및 저장
+            for (size_t offset = 0; offset < total_rows;
+                 offset += full_chunk_size) {
+              const int64_t current_chunk_size = static_cast<int64_t>(
+                  min<size_t>(full_chunk_size, total_rows - offset));
+              vector<shared_ptr<arrow::Array>> arrays(num_indicator_symbols +
+                                                      1);
+
+              arrow::TimestampBuilder time_builder(
+                  timestamp(arrow::TimeUnit::MILLI), pool);
+
+              auto status = time_builder.AppendValues(
+                  time_vector.data() + offset, current_chunk_size);
+
+              if (status.ok()) {
+                status = time_builder.Finish(&arrays[0]);
               }
 
-              try {
-                vector<double> values(current_chunk_size);
-                const auto& output = indicator_output[symbol_idx];
+              if (!status.ok()) {
+                throw runtime_error(status.message());
+              }
 
-                if (is_indicator_timeframe_larger) {
-                  // 큰 타임프레임 지표 매핑
-                  const auto& reference_close_times =
-                      reference_close_times_cache[symbol_idx];
+              // 심볼별 값 배열 병렬 생성
+              exception_ptr first_exception;
+              mutex exception_mutex;
+              atomic failed{false};
 
-                  const size_t reference_num_bars =
-                      reference_close_times.size();
-
-                  const int64_t last_trading_close_time =
-                      last_trading_close_times[symbol_idx];
-
-                  const int64_t forward_fill_limit =
-                      reference_close_times[reference_num_bars - 1] +
-                      reference_time_diff - trading_time_diff;
-
-                  size_t& last_found_idx = last_found_indices[symbol_idx];
-
-                  for (int64_t chunk_idx = 0; chunk_idx < current_chunk_size;
-                       ++chunk_idx) {
-                    const int64_t current_bar_close_time =
-                        time_vector[offset + chunk_idx] + trading_time_diff - 1;
-
-                    if (current_bar_close_time > last_trading_close_time) {
-                      values[chunk_idx] = NAN;
-                      continue;
+              for_each(
+                  execution::par, symbol_indices.begin(), symbol_indices.end(),
+                  [&](const int symbol_idx) {
+                    if (failed.load(memory_order_acquire)) {
+                      return;
                     }
 
-                    size_t reference_bar_idx = 0;
-                    bool found = false;
+                    try {
+                      vector<double> values(current_chunk_size);
+                      const auto& output = indicator_output[symbol_idx];
 
-                    for (size_t bar_idx = last_found_idx;
-                         bar_idx < reference_num_bars; ++bar_idx) {
-                      if (current_bar_close_time <
-                          reference_close_times[bar_idx]) {
-                        if (bar_idx > 0) {
-                          reference_bar_idx = bar_idx - 1;
-                          found = true;
-                          last_found_idx = bar_idx - 1;
+                      if (is_indicator_timeframe_larger) {
+                        // 큰 타임프레임 지표 매핑
+                        const auto& reference_close_times =
+                            reference_close_times_cache[symbol_idx];
+
+                        const size_t reference_num_bars =
+                            reference_close_times.size();
+
+                        const int64_t last_trading_close_time =
+                            last_trading_close_times[symbol_idx];
+
+                        const int64_t forward_fill_limit =
+                            reference_close_times[reference_num_bars - 1] +
+                            reference_time_diff - trading_time_diff;
+
+                        size_t& last_found_idx = last_found_indices[symbol_idx];
+
+                        for (int64_t chunk_idx = 0;
+                             chunk_idx < current_chunk_size; ++chunk_idx) {
+                          const int64_t current_bar_close_time =
+                              time_vector[offset + chunk_idx] +
+                              trading_time_diff - 1;
+
+                          if (current_bar_close_time >
+                              last_trading_close_time) {
+                            values[chunk_idx] = NAN;
+                            continue;
+                          }
+
+                          size_t reference_bar_idx = 0;
+                          bool found = false;
+
+                          for (size_t bar_idx = last_found_idx;
+                               bar_idx < reference_num_bars; ++bar_idx) {
+                            if (current_bar_close_time <
+                                reference_close_times[bar_idx]) {
+                              if (bar_idx > 0) {
+                                reference_bar_idx = bar_idx - 1;
+                                found = true;
+                                last_found_idx = bar_idx - 1;
+                              }
+
+                              break;
+                            }
+
+                            if (bar_idx == reference_num_bars - 1 ||
+                                current_bar_close_time ==
+                                    reference_close_times[bar_idx]) {
+                              reference_bar_idx = bar_idx;
+                              found = true;
+                              last_found_idx = bar_idx;
+
+                              break;
+                            }
+                          }
+
+                          if (!found || reference_bar_idx >= output.size() ||
+                              (reference_bar_idx == reference_num_bars - 1 &&
+                               current_bar_close_time > forward_fill_limit)) {
+                            values[chunk_idx] = NAN;
+                          } else {
+                            values[chunk_idx] = output[reference_bar_idx];
+                          }
                         }
+                      } else {
+                        // 동일 타임프레임 지표 매핑
+                        size_t& bar_idx =
+                            same_timeframe_bar_indices[symbol_idx];
+                        const auto num_bars =
+                            reference_bar_data->GetNumBars(symbol_idx);
 
-                        break;
+                        for (int64_t chunk_idx = 0;
+                             chunk_idx < current_chunk_size; ++chunk_idx) {
+                          if (bar_idx < num_bars &&
+                              time_vector[offset + chunk_idx] ==
+                                  reference_bar_data
+                                      ->GetBar(symbol_idx, bar_idx)
+                                      .open_time) {
+                            values[chunk_idx] = output[bar_idx++];
+                          } else {
+                            values[chunk_idx] = NAN;
+                          }
+                        }
                       }
 
-                      if (bar_idx == reference_num_bars - 1 ||
-                          current_bar_close_time ==
-                              reference_close_times[bar_idx]) {
-                        reference_bar_idx = bar_idx;
-                        found = true;
-                        last_found_idx = bar_idx;
+                      // 값 배열 생성
+                      arrow::DoubleBuilder value_builder(pool);
+                      auto value_status = value_builder.AppendValues(values);
+                      if (value_status.ok()) {
+                        value_status =
+                            value_builder.Finish(&arrays[symbol_idx + 1]);
+                      }
 
-                        break;
+                      if (!value_status.ok()) {
+                        throw runtime_error(value_status.message());
+                      }
+                    } catch (...) {
+                      lock_guard lock(exception_mutex);
+
+                      if (!first_exception) {
+                        first_exception = current_exception();
+                        failed.store(true, memory_order_release);
                       }
                     }
+                  });
 
-                    if (!found || reference_bar_idx >= output.size() ||
-                        (reference_bar_idx == reference_num_bars - 1 &&
-                         current_bar_close_time > forward_fill_limit)) {
-                      values[chunk_idx] = NAN;
-                    } else {
-                      values[chunk_idx] = output[reference_bar_idx];
-                    }
-                  }
-                } else {
-                  // 동일 타임프레임 지표 매핑
-                  size_t& bar_idx = same_timeframe_bar_indices[symbol_idx];
-                  const auto num_bars =
-                      reference_bar_data->GetNumBars(symbol_idx);
-
-                  for (int64_t chunk_idx = 0; chunk_idx < current_chunk_size;
-                       ++chunk_idx) {
-                    if (bar_idx < num_bars &&
-                        time_vector[offset + chunk_idx] ==
-                            reference_bar_data->GetBar(symbol_idx, bar_idx)
-                                .open_time) {
-                      values[chunk_idx] = output[bar_idx++];
-                    } else {
-                      values[chunk_idx] = NAN;
-                    }
-                  }
-                }
-
-                // 값 배열 생성
-                arrow::DoubleBuilder value_builder(pool);
-                auto value_status = value_builder.AppendValues(values);
-                if (value_status.ok()) {
-                  value_status = value_builder.Finish(&arrays[symbol_idx + 1]);
-                }
-
-                if (!value_status.ok()) {
-                  throw runtime_error(value_status.message());
-                }
-              } catch (...) {
-                lock_guard lock(exception_mutex);
-
-                if (!first_exception) {
-                  first_exception = current_exception();
-                  failed.store(true, memory_order_release);
-                }
+              if (first_exception) {
+                rethrow_exception(first_exception);
               }
-            });
 
-        if (first_exception) {
-          rethrow_exception(first_exception);
-        }
+              // 전체 파일 row group 기록
+              const auto chunk_table = arrow::Table::Make(schema, arrays);
+              status = writer->WriteTable(*chunk_table, current_chunk_size);
+              if (!status.ok()) {
+                throw runtime_error(status.message());
+              }
 
-        // 전체 파일 row group 기록
-        const auto chunk_table = arrow::Table::Make(schema, arrays);
-        status = writer->WriteTable(*chunk_table, current_chunk_size);
-        if (!status.ok()) {
-          throw runtime_error(status.message());
-        }
+              // 분할 파일 10,000행 단위 저장 (파일마다 독립이므로 병렬 저장)
+              vector<int64_t> split_offsets;
+              for (int64_t split_offset = 0; split_offset < current_chunk_size;
+                   split_offset += split_chunk_size) {
+                split_offsets.push_back(split_offset);
+              }
 
-        // 분할 파일 10,000행 단위 저장
-        for (int64_t split_offset = 0; split_offset < current_chunk_size;
-             split_offset += split_chunk_size) {
-          const int64_t current_split_size =
-              min(split_chunk_size, current_chunk_size - split_offset);
+              for_each(
+                  execution::par, split_offsets.begin(), split_offsets.end(),
+                  [&](const int64_t split_offset) {
+                    if (failed.load(memory_order_acquire)) {
+                      return;
+                    }
 
-          const auto split_table =
-              chunk_table->Slice(split_offset, current_split_size);
+                    try {
+                      const int64_t current_split_size = min(
+                          split_chunk_size, current_chunk_size - split_offset);
 
-          const int64_t start_time_sec =
-              time_vector[offset + split_offset] / 1000;
+                      const auto split_table =
+                          chunk_table->Slice(split_offset, current_split_size);
 
-          const int64_t end_time_sec =
-              time_vector[offset + split_offset + current_split_size - 1] /
-              1000;
+                      const int64_t start_time_sec =
+                          time_vector[offset + split_offset] / 1000;
 
-          TableToParquet(split_table, indicator_directory,
-                         format("{}_{}.parquet", start_time_sec, end_time_sec),
-                         false, false);
-        }
-      }
+                      const int64_t end_time_sec =
+                          time_vector[offset + split_offset +
+                                      current_split_size - 1] /
+                          1000;
 
-      // Parquet writer 종료
-      auto status = writer->Close();
-      if (!status.ok()) {
-        throw runtime_error(status.message());
-      }
+                      const string& split_file_path =
+                          format("{}/{}_{}.parquet", indicator_directory,
+                                 start_time_sec, end_time_sec);
+                      const auto split_output =
+                          OpenParquetOutputStream(split_file_path);
 
-      status = output_file->Close();
-      if (!status.ok()) {
-        throw runtime_error(status.message());
-      }
+                      if (const auto write_status = parquet::arrow::WriteTable(
+                              *split_table, pool, split_output,
+                              current_split_size, indicator_properties);
+                          !write_status.ok()) {
+                        throw runtime_error(
+                            format("[{}] 파일을 저장하는 데 실패했습니다. {}",
+                                   split_file_path, write_status.ToString()));
+                      }
+
+                      if (const auto close_status = split_output->Close();
+                          !close_status.ok()) {
+                        throw runtime_error(
+                            format("[{}] 파일을 닫는 데 실패했습니다. {}",
+                                   split_file_path, close_status.ToString()));
+                      }
+                    } catch (...) {
+                      lock_guard lock(exception_mutex);
+
+                      if (!first_exception) {
+                        first_exception = current_exception();
+                        failed.store(true, memory_order_release);
+                      }
+                    }
+                  });
+
+              if (first_exception) {
+                rethrow_exception(first_exception);
+              }
+            }
+
+            // Parquet writer 종료
+            auto status = writer->Close();
+            if (!status.ok()) {
+              throw runtime_error(status.message());
+            }
+
+            status = output_file->Close();
+            if (!status.ok()) {
+              throw runtime_error(status.message());
+            }
+          } catch (...) {
+            lock_guard lock(indicator_exception_mutex);
+
+            if (!first_indicator_exception) {
+              first_indicator_exception = current_exception();
+              indicator_failed.store(true, memory_order_release);
+            }
+          }
+        });
+
+    if (first_indicator_exception) {
+      rethrow_exception(first_indicator_exception);
     }
+
+    // 백테스팅 중지 요청 시 중지
+    RET_IF_STOP_REQUESTED()
 
     logger_->Log(INFO_L, "지표 데이터가 저장되었습니다.", __FILE__, __LINE__,
                  true);
