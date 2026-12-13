@@ -94,6 +94,8 @@ function createWindow() {
         fullscreenable: false, // 진짜 fullscreen 금지
         maximizable: true,     // 최대화 허용(프레임리스에서 토글 가능)
         resizable: true,
+        minWidth: 400,         // 화면이 온전히 보이는 최소 크기 (Styles/theme.css 의 .bb-shell 최소 크기와 같은 값)
+        minHeight: 300,
         frame: false,          // 프레임리스 창으로 커스텀 타이틀바 사용
 
         webPreferences: {
@@ -190,6 +192,15 @@ function createWindow() {
                 mainWindow.loadURL(targetURL).then();
             }, isDev ? 250 : 100);
         }
+    });
+
+    // 다운로드 저장 창: 제목이 blob 주소로 뜨지 않게 이름 · 기본 위치(다운로드 폴더 + 파일 이름)를 정함
+    mainWindow.webContents.session.on('will-download', (event, item) => {
+        const name = item.getFilename();
+        item.setSaveDialogOptions({
+            title: '다른 이름으로 저장',
+            defaultPath: path.join(app.getPath('downloads'), name)
+        });
     });
 
     mainWindow.on('closed', () => {

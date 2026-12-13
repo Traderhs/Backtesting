@@ -10,7 +10,7 @@
     width: 100%;
     height: 40px;
     padding: 0 0 0 12px;
-    border-bottom: 1px solid rgb(255 215 0 / 30%);
+    border-bottom: 1px solid rgb(233 184 78 / 30%);
     background: #111;
     -webkit-app-region: drag;
 }
@@ -40,7 +40,7 @@
 }
 
 .results-select:focus {
-    box-shadow: 0 0 0 3px rgb(255 215 0 / 6%);
+    box-shadow: 0 0 0 3px rgb(233 184 78 / 6%);
     outline: none;
 }
 
@@ -68,7 +68,7 @@
     margin-right: 6px;
     border-width: 2px !important;
     box-shadow: none !important;
-    border-top-color: rgb(255 215 0) !important;
+    border-top-color: rgb(233 184 78) !important;
 }
 
 .titlebar-dropdown-select {
@@ -81,7 +81,7 @@
     height: 32px !important;
     padding: 0 28px 0 8px !important;
     overflow: hidden;
-    border: 1px solid rgb(255 215 0 / 20%) !important;
+    border: 1px solid rgb(233 184 78 / 20%) !important;
     border-radius: 6px !important;
     background-color: transparent !important;
     color: inherit !important;
@@ -126,7 +126,7 @@
     width: 0;
     height: 0;
     margin-top: -3px;
-    border-top: 6px solid rgb(255 215 0 / 70%);
+    border-top: 6px solid rgb(233 184 78 / 70%);
     border-right: 4px solid transparent;
     border-left: 4px solid transparent;
     transform: none;
@@ -143,18 +143,18 @@
 }
 
 .titlebar-dropdown-select:hover {
-    border-color: rgb(255 215 0 / 80%) !important;
+    border-color: rgb(233 184 78 / 80%) !important;
     background-color: transparent;
 }
 
 .titlebar-dropdown-select:focus-visible {
-    outline: 2px solid rgb(255 215 0 / 12%);
+    outline: 2px solid rgb(233 184 78 / 12%);
     outline-offset: 2px;
 }
 
 .titlebar-dropdown-field:has(.titlebar-dropdown-options) .titlebar-dropdown-select {
-    border-color: rgb(255 215 0 / 80%) !important;
-    box-shadow: 0 0 6px rgb(255 215 0 / 40%) !important;
+    border-color: rgb(233 184 78 / 80%) !important;
+    box-shadow: 0 0 6px rgb(233 184 78 / 40%) !important;
 }
 
 .titlebar-dropdown-options {
@@ -166,7 +166,7 @@
     max-height: 220px;
     margin-top: 6px;
     overflow-y: auto;
-    border: 1px solid rgb(255 215 0 / 20%) !important;
+    border: 1px solid rgb(233 184 78 / 20%) !important;
     border-radius: 8px !important;
     background-color: #0f0f0f !important;
     box-shadow: 0 6px 24px rgb(0 0 0 / 75%) !important;
@@ -200,7 +200,7 @@
 }
 
 .titlebar-dropdown-option:hover {
-    background-color: rgb(255 215 0 / 12%);
+    background-color: rgb(233 184 78 / 12%);
 }
 
 .titlebar-dropdown-option-label {
@@ -213,8 +213,8 @@
 }
 
 .titlebar-dropdown-option.selected {
-    background-color: rgb(255 215 0 / 18%);
-    color: rgb(255 215 0 / 90%);
+    background-color: rgb(233 184 78 / 18%);
+    color: rgb(233 184 78 / 90%);
 }
 
 .titlebar-controls {
@@ -280,7 +280,7 @@
 }
 
 .tb-close:hover {
-    background: #f23645;
+    background: #F5506A;
     color: #fff;
 }
 

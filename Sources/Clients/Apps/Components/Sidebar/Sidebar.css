@@ -40,7 +40,7 @@
     border: 2px solid rgb(0 0 0 / 10%);
     border-radius: 50%;
     animation: spin 1s linear infinite;
-    border-top-color: #FFD700;
+    border-top-color: #E9B84E;
 }
 
 /* 서브 버튼용 작은 로딩 인디케이터 */
@@ -69,8 +69,8 @@
 }
 
 .symbol-icon-wrapper-active {
-    border: 1px solid rgb(255 215 0 / 80%);
-    box-shadow: 0 0 6px rgb(255 215 0 / 50%);
+    border: 1px solid rgb(233 184 78 / 80%);
+    box-shadow: 0 0 6px rgb(233 184 78 / 50%);
 }
 
 .symbol-icon-small {
@@ -119,7 +119,7 @@
 }
 
 .expand-arrow-expanded {
-    color: #FFD700;
+    color: #E9B84E;
 }
 
 .expand-arrow-collapsed {
@@ -142,7 +142,7 @@
     font-weight: 700;
     line-height: 50px;
     letter-spacing: 1px;
-    text-shadow: 0 0 10px rgb(255 215 0 / 50%);
+    text-shadow: 0 0 10px rgb(233 184 78 / 50%);
 }
 
 .icon-placeholder {
@@ -183,8 +183,8 @@
     height: 100vh;
     padding: 1rem;
     overflow: hidden auto;
-    border-right: 2px solid rgb(255 215 0 / 30%);
-    background-image: radial-gradient(circle, rgb(255 215 0 / 15%) 1px, transparent 1px), linear-gradient(180deg, #0b0b0b 0%, #121212 100%);
+    border-right: 2px solid rgb(233 184 78 / 30%);
+    background-image: radial-gradient(circle, rgb(233 184 78 / 15%) 1px, transparent 1px), linear-gradient(180deg, #0b0b0b 0%, #121212 100%);
     background-size: 22px 22px, 100% 100%;
     background-attachment: local, scroll;
     box-shadow: 0 0 20px rgb(0 0 0 / 60%);
@@ -235,7 +235,7 @@
     align-items: center;
     margin: 0;
     padding: 10px 16px;
-    border: 1px solid rgb(255 215 0 / 40%);
+    border: 1px solid rgb(233 184 78 / 40%);
     border-radius: 8px;
     color: white;
     font-family: Inter, Pretendard, sans-serif;
@@ -273,9 +273,9 @@
 /* 활성 버튼 스타일 */
 .sidebar-button.active,
 .symbol-button.active {
-    border-color: rgb(255 215 0 / 80%);
+    border-color: rgb(233 184 78 / 80%);
     background-color: rgb(113 97 11);
-    box-shadow: 0 0 12px rgb(255 215 0 / 30%);
+    box-shadow: 0 0 12px rgb(233 184 78 / 30%);
     font-weight: 600;
 }
 
@@ -300,15 +300,15 @@
 /* 활성 상태 강화 */
 .active-sidebar-button button,
 .active-symbol-button button {
-    border: 1px solid rgb(255 215 0 / 80%) !important;
-    box-shadow: 0 0 12px rgb(255 215 0 / 30%) !important;
+    border: 1px solid rgb(233 184 78 / 80%) !important;
+    box-shadow: 0 0 12px rgb(233 184 78 / 30%) !important;
 }
 
 /* 호버 효과 */
 .sidebar-button-container:hover button,
 .symbol-button-container:hover button {
-    border-color: rgb(255 215 0 / 80%) !important;
-    box-shadow: 0 0 9px rgb(255 215 0 / 50%) !important;
+    border-color: rgb(233 184 78 / 80%) !important;
+    box-shadow: 0 0 9px rgb(233 184 78 / 50%) !important;
 }
 
 .symbol-button-container:hover {
@@ -316,8 +316,8 @@
 }
 
 .symbol-button-container:hover .symbol-icon-wrapper {
-    border-color: rgb(255 215 0 / 80%) !important;
-    box-shadow: 0 0 9px rgb(255 215 0 / 50%) !important;
+    border-color: rgb(233 184 78 / 80%) !important;
+    box-shadow: 0 0 9px rgb(233 184 78 / 50%) !important;
 }
 
 .symbol-button-container:hover .symbol-icon-small {

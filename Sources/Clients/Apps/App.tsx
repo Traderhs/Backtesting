@@ -1,12 +1,18 @@
-import {lazy, Suspense, useEffect, useRef, useState} from "react";
+import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {useWebSocket, WebSocketProvider} from '@/Components/Server/WebSocketContext';
 import ServerAlert from "@/Components/Server/ServerAlert.tsx";
+import {installSmoothScroll} from "@/Components/Common/SmoothScroll";
 import {TradeFilterProvider} from "@/Components/TradeFilter/TradeFilterProvider.tsx";
 import {LogoProvider, useLogo} from "@/Contexts/LogoContext";
 import {ResultsProvider, useResults} from '@/Contexts/ResultsContext';
 import Sidebar from "@/Components/Sidebar/Sidebar";
 import TitleBar from "@/Components/Window/TitleBar";
+import FilterPanel from "@/Components/Shell/FilterPanel";
+import {FILTER_TABS, PLOT_TYPES, tradeCount} from "@/Components/Shell/nav";
+import {TradeDataScope, useTradeData, useTradeFilterPanel} from "@/Components/TradeFilter";
 import LoadingSpinner from '@/Components/Common/LoadingSpinner';
+import TooltipLayer from '@/Components/Common/Tooltip';
+import ValueCopyLayer from '@/Components/Common/ValueCopy';
 import {clearChartGlobals} from "./Utils/clearChartGlobals";
 
 // Plotly 미리 로딩 (앱 시작 시)
@@ -33,27 +39,50 @@ const StarField = lazy(() => import("@/Components/StarField").then(module => ({
     default: module.StarField
 })));
 
-/**
- * 메인 콘텐츠 영역 스타일을 조정하는 함수
- * 고정된 사이드바 너비 기준으로 메인 콘텐츠의 마진과 너비를 설정
- *
- * @returns 메인 콘텐츠에 적용할 스타일 객체
- */
-const getMainContentStyle = () => {
-    return {
-        marginLeft: "18rem",
-        width: "calc(100% - 18rem)",
-        display: "flex" as const,
-        flex: 1,
-        justifyContent: "flex-start" as const,
-        alignItems: "stretch" as const,
-        position: "absolute" as const,
-        top: 0,
-        right: 0,
-        bottom: 0,
-        overflow: "auto" as const,
+// 별 배경은 기본으로 끔 (숫자 가독성). localStorage 'backboard.starfield' = 'on' 이면 켬
+const isStarFieldOn = () => {
+    try {
+        return localStorage.getItem('backboard.starfield') === 'on';
+    } catch {
+        return false;
+    }
+};
+
+// CSS cubic-bezier(x1, y1, x2, y2) 와 같은 곡선 (화면 전환 루프용)
+const cubicBezier = (x1: number, y1: number, x2: number, y2: number) => {
+    const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+    const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    const X = (t: number) => ((ax * t + bx) * t + cx) * t;
+    const Y = (t: number) => ((ay * t + by) * t + cy) * t;
+    return (x: number) => {
+        if (x <= 0) return 0;
+        if (x >= 1) return 1;
+        let lo = 0, hi = 1, t = x;
+        for (let i = 0; i < 40; i++) {
+            if (X(t) < x) lo = t; else hi = t;
+            t = (lo + hi) / 2;
+        }
+        return Y(t);
     };
 };
+
+// 화면 전환: 0.5s, 구간마다 이 곡선 (0~30% 나감 · 30~75% 들어옴, Styles/theme.css '화면 전환' 설명)
+const TAB_EASE = cubicBezier(0.16, 1, 0.3, 1);
+const TAB_DUR = 500;
+const TAB_SHIFT = 32;
+
+// 상단바 + 필터 결과 거래 수: 결과를 읽는 건 상단바만 (앱 틀 전체가 필터 바뀔 때마다 다시 그리지 않게)
+// 상단바 + 필터가 거래를 걸러 내고 있는지 (필터 버튼의 금색 점, 결과 건수는 필터 패널 꼬리에만)
+function FilterTitleBar(props: {
+    activeTab: string;
+    showFilterButton: boolean;
+    filterOpen: boolean;
+    onToggleFilter: () => void;
+}) {
+    const {allTrades, filteredTrades} = useTradeData();
+
+    return <TitleBar {...props} filterActive={tradeCount(filteredTrades) < tradeCount(allTrades)}/>;
+}
 
 function AppContent() {
     const {serverError} = useWebSocket();
@@ -63,12 +92,14 @@ function AppContent() {
     const [animationDirection, setAnimationDirection] = useState<"" | "slide-in-left" | "slide-in-right">("");
     const [isAnimating, setIsAnimating] = useState(false);
     const {selectedResult, isSelectingResult, selectedResultVersion} = useResults();
+    const {filterExpanded, setFilterExpanded} = useTradeFilterPanel();
+    const [starFieldOn] = useState(isStarFieldOn);
 
     // 탭 순서 정의
     const tabOrder = ["StrategyEditor", "Overview", "Performance", "Plot", "Chart", "TradeList", "Config", "Log"];
 
     // 플롯 타입 순서 정의 (애니메이션 방향 결정용)
-    const plotTypeOrder = ["equity-drawdown", "profit-loss-comparison", "holding-time-pnl-distribution", "symbol-performance"];
+    const plotTypeOrder = PLOT_TYPES.map(p => p.id);
 
     // 각 탭의 방문 상태 추적
     const [visitedTabs, setVisitedTabs] = useState<Record<string, boolean>>({
@@ -95,8 +126,8 @@ function AppContent() {
     // StrategyEditor가 내부 준비 되었는지 여부
     const [isStrategyEditorReady, setIsStrategyEditorReady] = useState(false);
 
-    // 성과 분석(Plot) 탭의 활성 플롯 타입 상태 추가
-    const [activePlotType, setActivePlotType] = useState<string>("equity-drawdown");
+    // 성과 분석: 바로가기로 이동할 구역 (이동 뒤 성과 분석이 '' 로 되돌림)
+    const [activePlotType, setActivePlotType] = useState<string>("");
 
     // StarField 워커 참조 (전역 상태 공유를 위해)
     const starFieldWorkerRef = useRef<Worker | null>(null);
@@ -306,6 +337,18 @@ function AppContent() {
         });
     };
 
+    // 성과 분석: 바로가기 구역 이동을 마치면 비움 (같은 바로가기를 다시 눌러도 이동하게)
+    useEffect(() => {
+        const onPlotActive = (ev: Event) => {
+            const id = (ev as CustomEvent)?.detail;
+            if (typeof id === 'string') {
+                setActivePlotType(id);
+            }
+        };
+        window.addEventListener('backboard.plotActive', onPlotActive as EventListener);
+        return () => window.removeEventListener('backboard.plotActive', onPlotActive as EventListener);
+    }, []);
+
     // 외부에서 프로그래밍 방식으로 탭 전환을 요청할 수 있도록 전역 이벤트 수신기 등록
     useEffect(() => {
         const onSelectTabRequest = (ev: Event) => {
@@ -316,7 +359,7 @@ function AppContent() {
                 }
 
                 handleSelectTab(detail.tab, detail.config as any, detail.direction as any);
-            } catch (err) {
+            } catch {
                 // 무시
             }
         };
@@ -351,23 +394,11 @@ function AppContent() {
             Log: '백테스팅 로그'
         };
 
-        const plotTypeMap: Record<string, string> = {
-            'equity-drawdown': '자산 & 드로우다운',
-            'profit-loss-comparison': '시점별 순손익',
-            'holding-time-pnl-distribution': '보유 시간 분포',
-            'symbol-performance': '심볼별 성과'
-        };
-
         let title: string;
 
         if (tab === 'Chart' && chartConfig && chartConfig.symbol) {
             // '심볼 - 거래 차트' 형식
             title = `${chartConfig.symbol} - 거래 차트`;
-        } else if (tab === 'Plot' && activePlotType) {
-            const plotName = plotTypeMap[activePlotType] || activePlotType;
-
-            // '세부 - 성과 분석' 형식
-            title = `${plotName} - ${tabLabelMap[tab]}`;
         } else {
             // 기본: 탭 레이블만
             title = tabLabelMap[tab] || tab;
@@ -375,7 +406,7 @@ function AppContent() {
 
         // 항상 BackBoard 접미사 추가
         document.title = `${title} | BackBoard`;
-    }, [tab, chartConfig, activePlotType]);
+    }, [tab, chartConfig]);
 
     // config를 백그라운드에서 로딩 (3회 재시도). 실패해도 UI 오류는 표시하지 않음
     useEffect(() => {
@@ -421,12 +452,12 @@ function AppContent() {
                         const plotType = indicator['플롯']?.['플롯 종류'];
 
                         if (plotType !== '비활성화' && indicatorPath) {
-                            (window as any).indicatorPaths[indicatorName] = indicatorPath.replace(/\/[^\/]*$/, '');
+                            (window as any).indicatorPaths[indicatorName] = indicatorPath.replace(/\/[^/]*$/, '');
                         }
                     });
 
                     return; // 성공하면 종료
-                } catch (err) {
+                } catch {
                     // 마지막 시도 전에는 경고만 남기고 잠시 대기 후 재시도
                     if (attempt < maxAttempts) {
                         // 간단한 지연(지수 백오프의 단순화)
@@ -471,9 +502,13 @@ function AppContent() {
         window.addEventListener('wheel', preventZoom, {passive: false});
         window.addEventListener('keydown', preventZoom);
 
+        // 앱 전체 부드러운 스크롤 (백테스팅 로그와 같은 움직임)
+        const removeSmoothScroll = installSmoothScroll();
+
         return () => {
             window.removeEventListener('wheel', preventZoom);
             window.removeEventListener('keydown', preventZoom);
+            removeSmoothScroll();
         };
     }, []);
 
@@ -526,50 +561,163 @@ function AppContent() {
             pointerEvents: pointerEventsValue, // 현재 탭만 인터랙션 허용
             display: visitedTabs[tabName] ? 'block' : 'none', // 방문한 탭은 DOM에 유지
             visibility: visibilityValue, // visibility로 시각적 표시 제어
-            opacity: opacityValue, // 애니메이션 자연스럽게 처리
-            transition: 'opacity 0.2s ease-out', // 전환 애니메이션
+            opacity: opacityValue, // 전환 중 두 화면의 보이기 · 움직임은 아래 화면 전환 루프가 그림
         };
     };
 
+    // 필터 패널: 결과가 있고 거래 기반 화면일 때만
+    const filterPanelOpen = Boolean(selectedResult) && filterExpanded && FILTER_TABS.includes(tab);
+
+    // 실제로 보이는 패널: 화면 전환이 아니면 바로(버튼으로 열고 닫기 등), 화면 전환이면 덮개가 다 덮은 30% 순간에 바뀜
+    const [panelShown, setPanelShown] = useState(false);
+    useLayoutEffect(() => {
+        if (!isAnimating) {
+            setPanelShown(filterPanelOpen);
+        }
+    }, [filterPanelOpen, isAnimating]);
+
+    // 화면 전환 그리기 (Styles/theme.css '화면 전환' 설명): 덮개 · 두 화면 움직임 · 바꿔 끼우기 · 패널을 한 프레임 루프로
+    // - 화면은 GPU 층에 올리지 않음(글자가 끝나고 진해지지 않게): 흐려짐은 바탕색 덮개, 움직임은 정수 px translate
+    // - 바꿔 끼우기 · 패널 넣고 빼기는 덮개가 다 덮은 프레임에 한 번에 (중간에 비치는 프레임 없음)
+    const xfadeRef = useRef<HTMLDivElement | null>(null);
+    useLayoutEffect(() => {
+        if (!isAnimating || !animationDirection || prevTab === tab) {
+            return;
+        }
+        const enter = document.querySelector<HTMLElement>(`.tab-content[data-tab="${tab}"]`);
+        const exit = document.querySelector<HTMLElement>(`.tab-content[data-tab="${prevTab}"]`);
+        const cover = xfadeRef.current;
+        const panel = document.querySelector<HTMLElement>('.bb-fpanel');
+        const panelCover = panel?.querySelector<HTMLElement>(':scope > .bb-xfade') ?? null;
+        const panelTo = filterPanelOpen;
+        const panelSwap = Boolean(panel) && panel!.hidden === panelTo;
+        const dir = animationDirection === 'slide-in-right' ? 1 : -1;     // 들어오는 화면이 오른쪽(+)에서
+        const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        const veil = (el: HTMLElement | null, o: number) => {
+            if (el) {
+                el.style.display = o > 0 ? 'block' : 'none';
+                el.style.opacity = String(o);
+            }
+        };
+        const shift = (el: HTMLElement | null, x: number) => {
+            if (el) {
+                el.style.translate = Math.round(x) ? `${Math.round(x)}px 0` : '';
+            }
+        };
+
+        let swapped = false;
+        const swap = () => {
+            swapped = true;
+            if (exit) {
+                // 나간 화면은 바로 숨김: 그 안의 차트 캔버스(GPU 층)가 남아 있으면 겹친 새 화면도 GPU 층으로 올라가
+                // 전환이 끝날 때까지 글씨가 흐리게(회색조) 그려졌다가 끝나는 순간 진해짐
+                exit.style.opacity = '0';
+                exit.style.visibility = 'hidden';
+                shift(exit, 0);
+            }
+            if (enter) {
+                enter.style.opacity = '1';
+            }
+            if (panel && panelSwap) {
+                // DOM 만 바로 바꿈. React 상태(panelShown)는 전환이 끝난 뒤 맞춤 (여기서 앱 전체를 다시 그리면 루프가 멈춰 빈 화면이 길어짐)
+                panel.hidden = !panelTo;
+                panel.style.display = panelTo ? '' : 'none';
+                requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+            }
+        };
+        const finish = () => {
+            if (!swapped) {
+                swap();
+            }
+            shift(enter, 0);
+            veil(cover, 0);
+            veil(panelCover, 0);
+        };
+
+        // 첫 그림 전에: 들어오는 화면은 30%까지 숨김 (예전 불투명도 전환은 끔)
+        for (const el of [enter, exit]) {
+            if (el) {
+                el.style.transition = 'none';
+            }
+        }
+        if (enter) {
+            enter.style.opacity = '0';
+        }
+
+        let raf = 0;
+        const t0 = performance.now();
+        const frame = (now: number) => {
+            const p = still ? 1 : Math.min(1, (now - t0) / TAB_DUR);
+            if (p < 0.3) {
+                const k = TAB_EASE(p / 0.3);
+                veil(cover, k);
+                if (panelSwap) {
+                    veil(panelCover, k);
+                }
+                shift(exit, -TAB_SHIFT * dir * k);
+            } else {
+                if (!swapped) {
+                    swap();
+                }
+                const k = p < 0.75 ? TAB_EASE((p - 0.3) / 0.45) : 1;
+                veil(cover, 1 - k);
+                if (panelSwap) {
+                    veil(panelCover, 1 - k);
+                }
+                shift(enter, TAB_SHIFT * dir * (1 - k));
+            }
+            if (p < 1) {
+                raf = requestAnimationFrame(frame);
+            } else {
+                finish();
+            }
+        };
+        frame(t0);
+
+        return () => {
+            cancelAnimationFrame(raf);
+            finish();
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isAnimating, tab, prevTab, animationDirection]);
+
+    // 패널이 실제로 들어오고 빠지면 본문 폭이 바뀌므로 차트들이 다시 크기를 맞추도록 resize 이벤트 전달
+    useEffect(() => {
+        const fire = () => window.dispatchEvent(new Event('resize'));
+        const raf = requestAnimationFrame(fire);
+        const t = setTimeout(fire, 220);
+
+        return () => {
+            cancelAnimationFrame(raf);
+            clearTimeout(t);
+        };
+    }, [panelShown]);
+
     return (
-        // 타이틀바 높이 40px를 기준으로 앱 위치 조정
-        <div
-            className="flex h-full w-full overflow-hidden bg-[#111111]"
-            style={{
-                position: "relative",
-                marginTop: "40px",
-                height: "calc(100% - 40px)",
-                boxSizing: "border-box"
-            }}
-        >
+        <div className="bb-shell">
             {/* 이미지 로딩 중이거나 StrategyEditor가 활성화되어 있지만 아직 준비되지 않은 경우 전체 화면 로딩 스피너 표시 */}
             {(isGlobalLoading || isSelectingResult || (tab === 'StrategyEditor' && !isStrategyEditorReady)) &&
                 <LoadingSpinner/>}
 
-            {/* StarField 컴포넌트는 항상 렌더링하되, Chart 탭에서는 opacity로 숨김 처리 */}
-            <div style={{
-                position: 'absolute',
-                width: '100%',
-                height: '100%',
-                top: 0,
-                left: 0,
-                opacity: tab === "Chart" ? 0 : 1,
-                transition: 'opacity 0.3s ease-in-out',
-                zIndex: -1,
-                // 차트 탭에서 성능 최적화를 위해 포인터 이벤트와 visibility 제어
-                pointerEvents: tab === "Chart" ? 'none' : 'auto',
-                visibility: tab === "Chart" ? 'hidden' : 'visible',
-            }}>
-                <Suspense fallback={<div/>}>
-                    <StarField/>
-                </Suspense>
-            </div>
+            {/* 별 배경: 옵션으로만 (기본 꺼짐), 차트 탭에서는 숨김 */}
+            {starFieldOn && (
+                <div style={{
+                    position: 'absolute',
+                    inset: 0,
+                    opacity: tab === "Chart" ? 0 : 1,
+                    zIndex: 0,
+                    pointerEvents: 'none',
+                    visibility: tab === "Chart" ? 'hidden' : 'visible',
+                }}>
+                    <Suspense fallback={<div/>}>
+                        <StarField/>
+                    </Suspense>
+                </div>
+            )}
 
-            {/* 서버 오류 발생 시 경고 팝업 표시 */}
+            {/* 서버 오류 발생 시 배너 표시 */}
             {serverError && <ServerAlert serverError={serverError}/>}
-
-            {/* 커스텀 타이틀바 */}
-            <TitleBar/>
 
             <Sidebar
                 onSelectTab={handleSelectTab}
@@ -578,17 +726,27 @@ function AppContent() {
                 isChartLoading={isChartLoading}
                 activeSymbol={tab === "Chart" ? chartConfig?.symbol : undefined}
                 activePlotType={tab === "Plot" ? activePlotType : undefined}
+                lastChartSymbol={chartConfig?.symbol}
                 isAnimating={isAnimating}
                 timeframe={chartConfig?.timeframe}
             />
 
+            <div className="bb-main-col">
+                <FilterTitleBar
+                    activeTab={tab}
+                    showFilterButton={Boolean(selectedResult) && FILTER_TABS.includes(tab)}
+                    filterOpen={filterPanelOpen}
+                    onToggleFilter={() => setFilterExpanded(v => !v)}
+                />
+
+                <div className="bb-body">
             <main
-                className="h-full overflow-hidden flex flex-col w-full main-content"
-                style={{...getMainContentStyle(), zIndex: 1}}
+                className="h-full overflow-hidden flex flex-col w-full main-content bb-content"
+                style={{zIndex: 1}}
             >
                 {/* 애니메이션 컨테이너 - 항상 overflow hidden으로 설정하여 중첩 스크롤바 방지 */}
                 <div className={`tab-container ${animationDirection}`}
-                     style={{overflow: "hidden", height: "100%"}}>
+                     style={{overflow: "hidden", flex: 1, minHeight: 0}}>
                     {/* 각 탭 컨텐츠를 방문 상태에 기반하여 조건부 렌더링 */}
 
                     <div
@@ -614,9 +772,11 @@ function AppContent() {
                     >
                         {/* Overview는 방문한 경우에만 렌더링, 이후에는 display로 제어 */}
                         {visitedTabs["Overview"] && (
-                            <Suspense fallback={<div/>}>
-                                <Overview/>
-                            </Suspense>
+                            <TradeDataScope deferred={tab !== "Overview"}>
+                                <Suspense fallback={<LoadingSpinner/>}>
+                                    <Overview/>
+                                </Suspense>
+                            </TradeDataScope>
                         )}
                     </div>
 
@@ -627,9 +787,11 @@ function AppContent() {
                     >
                         {/* Performance는 방문한 경우에만 렌더링, 이후에는 display로 제어 */}
                         {visitedTabs["Performance"] && (
-                            <Suspense fallback={<div/>}>
-                                <Performance config={config || {}}/>
-                            </Suspense>
+                            <TradeDataScope deferred={tab !== "Performance"}>
+                                <Suspense fallback={<LoadingSpinner/>}>
+                                    <Performance config={config || {}}/>
+                                </Suspense>
+                            </TradeDataScope>
                         )}
                     </div>
 
@@ -640,9 +802,11 @@ function AppContent() {
                     >
                         {/* Plot 탭은 방문한 경우에만 렌더링, 이후에는 display로 제어 */}
                         {visitedTabs["Plot"] && (
-                            <Suspense fallback={<div/>}>
-                                <Plot plotType={activePlotType} config={config}/>
-                            </Suspense>
+                            <TradeDataScope deferred={tab !== "Plot"}>
+                                <Suspense fallback={<LoadingSpinner/>}>
+                                    <Plot plotType={activePlotType} config={config}/>
+                                </Suspense>
+                            </TradeDataScope>
                         )}
                     </div>
 
@@ -653,19 +817,21 @@ function AppContent() {
                     >
                         {/* Chart 탭은 방문한 경우에만 렌더링하고 chartConfig와 config가 있고, 현재 선택된 result와 config의 result가 일치할 때만 렌더링 */}
                         {visitedTabs["Chart"] && chartConfig && config && configResult === (selectedResult || '') && (
-                            <Suspense fallback={<div/>}>
-                                <Chart
-                                    key={`${chartConfig.symbol}::${chartConfig.timeframe}::${selectedResult || 'no-result'}::${selectedResultVersion}`}
-                                    symbol={chartConfig.symbol}
-                                    timeframe={chartConfig.timeframe}
-                                    priceStep={chartConfig.priceStep}
-                                    pricePrecision={chartConfig.pricePrecision}
-                                    config={config}
-                                    result={selectedResult || ''}
-                                    resultVersion={selectedResultVersion}
-                                    onChartLoaded={handleChartLoaded}
-                                />
-                            </Suspense>
+                            <TradeDataScope deferred={tab !== "Chart"}>
+                                <Suspense fallback={<LoadingSpinner/>}>
+                                    <Chart
+                                        key={`${chartConfig.symbol}::${chartConfig.timeframe}::${selectedResult || 'no-result'}::${selectedResultVersion}`}
+                                        symbol={chartConfig.symbol}
+                                        timeframe={chartConfig.timeframe}
+                                        priceStep={chartConfig.priceStep}
+                                        pricePrecision={chartConfig.pricePrecision}
+                                        config={config}
+                                        result={selectedResult || ''}
+                                        resultVersion={selectedResultVersion}
+                                        onChartLoaded={handleChartLoaded}
+                                    />
+                                </Suspense>
+                            </TradeDataScope>
                         )}
 
                         {/* Chart가 완전 언마운트 되는 동안 또는 config 로딩 중일 때 로딩 표시 */}
@@ -688,9 +854,11 @@ function AppContent() {
                     >
                         {/* TradeList 탭은 방문한 경우에만 렌더링, 이후에는 display로 제어 */}
                         {visitedTabs["TradeList"] && (
-                            <Suspense fallback={<div/>}>
-                                <TradeList config={config || {}}/>
-                            </Suspense>
+                            <TradeDataScope deferred={tab !== "TradeList"}>
+                                <Suspense fallback={<LoadingSpinner/>}>
+                                    <TradeList config={config || {}}/>
+                                </Suspense>
+                            </TradeDataScope>
                         )}
                     </div>
 
@@ -701,7 +869,7 @@ function AppContent() {
                     >
                         {/* Config 탭은 방문한 경우에만 렌더링, 이후에는 display로 제어 */}
                         {visitedTabs["Config"] && (
-                            <Suspense fallback={<div/>}>
+                            <Suspense fallback={<LoadingSpinner/>}>
                                 <Config config={config || {}}/>
                             </Suspense>
                         )}
@@ -714,13 +882,25 @@ function AppContent() {
                     >
                         {/* Log 탭은 방문한 경우에만 렌더링, 이후에는 display로 제어 */}
                         {visitedTabs["Log"] && (
-                            <Suspense fallback={<div/>}>
+                            <Suspense fallback={<LoadingSpinner/>}>
                                 <Log/>
                             </Suspense>
                         )}
                     </div>
                 </div>
+                {/* 화면 전환 덮개 (아래 화면 전환 루프가 씀) */}
+                <div ref={xfadeRef} className="bb-xfade" aria-hidden="true"/>
             </main>
+
+                    {/* 한 번 연 패널은 거래 기반이 아닌 화면(전략 에디터 등)에서도 숨겨 두기만 함
+                        (돌아올 때 필터 분포를 다시 계산하지 않아 전환이 바로 끝남) */}
+                    {Boolean(selectedResult) && filterExpanded && (
+                        <FilterPanel timeframe={chartConfig?.timeframe} hidden={!panelShown}
+                                     onClose={() => setFilterExpanded(false)}/>
+                    )}
+                </div>
+            </div>
+
         </div>
     );
 }
@@ -732,6 +912,8 @@ function App() {
                 <TradeFilterProvider>
                     <LogoProvider>
                         <AppContent/>
+                        <TooltipLayer/>
+                        <ValueCopyLayer/>
                     </LogoProvider>
                 </TradeFilterProvider>
             </ResultsProvider>
