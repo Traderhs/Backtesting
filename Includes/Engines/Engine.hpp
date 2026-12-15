@@ -127,6 +127,17 @@ class BACKTESTING_API Engine final : public BaseEngine {
   vector<size_t>* magnifier_indices_;   // 각 심볼의 돋보기 바 인덱스
   vector<size_t>* mark_price_indices_;  // 각 심볼의 마크 가격 바 인덱스
 
+  // 바마다 타임프레임 문자열로 찾지 않도록 미리 찾아둔 참조 바 정보
+  // (reference_bar_data_ 순회 순서와 같은 순서)
+  struct ReferenceBarInfo {
+    const string* timeframe;    // 타임프레임 (reference_bar_data_의 키)
+    BarData* bar_data;          // 바 데이터
+    vector<size_t>* indices;    // 각 심볼의 바 인덱스
+    int64_t time_diff;          // 바 사이의 타임스탬프 차이
+    bool is_trading_timeframe;  // 트레이딩 바와 타임프레임이 같은지 여부
+  };
+  vector<ReferenceBarInfo> reference_bar_infos_;
+
   // 참조 바 데이터 시작 전 대기 경고를 기록한 심볼 (심볼마다 한 번만 기록)
   vector<uint8_t> reference_wait_logged_;
 
@@ -140,6 +151,18 @@ class BACKTESTING_API Engine final : public BaseEngine {
   // 계산할 수 있게 하기 위한 가격과 가격 타입 캐시
   vector<double> price_cache_;
   vector<PriceType> price_type_cache_;
+
+  /// ProcessOhlc에서 한 심볼의 한 바 가격 확인 순서
+  /// (시가 → 고가/저가 → 저가/고가 → 종가)
+  struct OhlcSequence {
+    PriceData mark[4];    // 마크 가격 순서
+    PriceData market[4];  // 시장 가격 순서
+    bool may_fill;  // 이 바에서 강제 청산이나 체결이 일어날 수 있는지 여부
+    bool is_built;  // mark, market 순서가 만들어졌는지 여부
+  };
+
+  /// ProcessOhlc에서 심볼 순서별 가격 확인 순서 (매 바마다 재사용)
+  vector<OhlcSequence> ohlc_sequences_;
 
   // ===========================================================================
   StrategyType current_strategy_type_;      // 현재 사용 중인 전략 실행 타입
@@ -230,13 +253,20 @@ class BACKTESTING_API Engine final : public BaseEngine {
   void ProcessOhlc(BarDataType bar_data_type,
                    const vector<int>& symbol_indices);
 
-  /// 주어진 바 데이터 유형과 심볼들의 현재 바 인덱스에서 마크 가격과
-  /// 시장 가격의 시가, 고가/저가, 종가를 순서대로 확인하여
-  /// 강제 청산 및 대기 중인 주문의 체결을 확인할 수 있도록
-  /// 정보를 구조체 형태로 저장한 벡터를 반환하는 함수.
-  [[nodiscard]] pair<vector<PriceData>, vector<PriceData>> GetPriceQueue(
-      BarDataType market_bar_data_type,
-      const vector<int>& symbol_indices) const;
+  /// 시장 가격 바 데이터 유형에 맞는 현재 시장 가격 바를 반환하는 함수
+  [[nodiscard]] const Bar& GetMarketBarForOhlc(BarDataType market_bar_data_type,
+                                               int symbol_idx) const;
+
+  /// 마크 가격 바와 시장 가격 바 중
+  /// 강제 청산 확인에 사용할 바를 반환하는 함수
+  [[nodiscard]] const Bar& GetMarkBarForOhlc(const Bar& market_bar,
+                                             int symbol_idx) const;
+
+  /// 주어진 바 데이터 유형과 심볼의 현재 바 인덱스에서
+  /// 마크 가격과 시장 가격의 시가, 고가/저가, 종가를
+  /// 확인할 순서대로 저장하는 함수
+  void BuildOhlcSequence(BarDataType market_bar_data_type, int symbol_idx,
+                         OhlcSequence& sequence) const;
 
   /// 전 가격에서 현재 가격으로 올 때의 가격 방향을 계산하는 함수
   [[nodiscard]] Direction CalculatePriceDirection(

@@ -61,6 +61,12 @@ class BACKTESTING_API BarHandler final : public BaseBarHandler {
   void ProcessBarIndex(BarDataType bar_data_type, const string& timeframe,
                        int symbol_idx, int64_t target_close_time);
 
+  /// 주어진 바 인덱스를 target_close_time 시점의 인덱스까지
+  /// 최대한 진행시키고 진행된 인덱스를 반환하는 함수
+  /// (바 데이터와 인덱스를 미리 찾아둔 경우 사용)
+  static size_t AdvanceBarIndex(BarData& bar_data, size_t& bar_idx,
+                                int symbol_idx, int64_t target_close_time);
+
   /// 지정된 바 데이터의 모든 심볼의 인덱스를 target_close_time 시점의
   /// 인덱스까지 진행시키는 함수
   void ProcessBarIndices(BarDataType bar_data_type, const string& timeframe,

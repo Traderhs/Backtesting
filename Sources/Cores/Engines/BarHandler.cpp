@@ -444,33 +444,36 @@ void BarHandler::AddBarData(const vector<string>& symbol_names,
 void BarHandler::ProcessBarIndex(const BarDataType bar_data_type,
                                  const string& timeframe, const int symbol_idx,
                                  const int64_t target_close_time) {
-  const auto& bar_data = GetBarData(bar_data_type, timeframe);
-  auto& bar_indices = GetBarIndices(bar_data_type, timeframe);
-  const auto max_bar_idx = bar_data->GetNumBars(symbol_idx) - 1;
+  AdvanceBarIndex(*GetBarData(bar_data_type, timeframe),
+                  GetBarIndices(bar_data_type, timeframe)[symbol_idx],
+                  symbol_idx, target_close_time);
+}
 
-  while (true) {
-    size_t& bar_idx = bar_indices[symbol_idx];
+size_t BarHandler::AdvanceBarIndex(BarData& bar_data, size_t& bar_idx,
+                                   const int symbol_idx,
+                                   const int64_t target_close_time) {
+  const auto max_bar_idx = bar_data.GetNumBars(symbol_idx) - 1;
 
-    // 최대 인덱스로 이후로는 이동 불가
-    if (bar_idx == max_bar_idx) {
-      return;
-    }
-
+  // 최대 인덱스 이후로는 이동 불가
+  while (bar_idx != max_bar_idx) {
     if (const auto next_close_time =
-            bar_data->GetBar(symbol_idx, bar_idx + 1).close_time;
+            bar_data.GetBar(symbol_idx, bar_idx + 1).close_time;
         next_close_time < target_close_time) {
       // 다음 바의 Close Time이 Target Close Time보다 작으면
       // 인덱스 증가 후 반복
       bar_idx++;
-    } else if (next_close_time == target_close_time) {
-      // 다음 바의 Close Time이 Target Close Time과 같으면 인덱스 증가 후 탈출
-      bar_idx++;
-      return;
     } else {
-      // 다음 바 Close Time이 Target Close Time보다 크면 증가하지 않고 종료
-      return;
+      // 다음 바의 Close Time이 Target Close Time과 같으면 인덱스 증가 후 탈출,
+      // 크면 증가하지 않고 종료
+      if (next_close_time == target_close_time) {
+        bar_idx++;
+      }
+
+      break;
     }
   }
+
+  return bar_idx;
 }
 
 void BarHandler::ProcessBarIndices(const BarDataType bar_data_type,

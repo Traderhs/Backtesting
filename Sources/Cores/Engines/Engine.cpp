@@ -944,6 +944,15 @@ void Engine::InitializeEngine() {
   magnifier_indices_ = &bar_->GetBarIndices(MAGNIFIER, "");
   mark_price_indices_ = &bar_->GetBarIndices(MARK_PRICE, "");
 
+  // 참조 바 정보 (UpdateTradingStatus가 순회하는 순서 그대로)
+  reference_bar_infos_.clear();
+  for (const auto& [timeframe, bar_data] : reference_bar_data_) {
+    reference_bar_infos_.push_back({&timeframe, bar_data.get(),
+                                    &bar_->GetBarIndices(REFERENCE, timeframe),
+                                    reference_bar_time_diff_[timeframe],
+                                    timeframe == trading_bar_timeframe_});
+  }
+
   reference_wait_logged_.assign(trading_bar_num_symbols_, 0);
 
   // 가격 및 가격 타입 캐시 초기화
@@ -1334,8 +1343,9 @@ void Engine::BacktestingMain() {
 
         for (const auto symbol_idx : activated_symbol_indices_) {
           bar_->SetCurrentSymbolIndex(symbol_idx);
-          bar_->ProcessBarIndex(MAGNIFIER, "", symbol_idx, current_close_time_);
-          const auto moved_bar_idx = bar_->GetCurrentBarIndex();
+          const auto moved_bar_idx = BarHandler::AdvanceBarIndex(
+              *magnifier_bar_data_, (*magnifier_indices_)[symbol_idx],
+              symbol_idx, current_close_time_);
           const auto moved_close_time =
               magnifier_bar_data_->GetBar(symbol_idx, moved_bar_idx).close_time;
 
@@ -1410,7 +1420,9 @@ void Engine::BacktestingMain() {
 
       for (const auto symbol_idx : activated_symbol_indices_) {
         // 마크 가격 바 인덱스를 현재 트레이딩 바 Close Time으로 일치
-        bar_->ProcessBarIndex(MARK_PRICE, "", symbol_idx, current_close_time_);
+        BarHandler::AdvanceBarIndex(*mark_price_bar_data_,
+                                    (*mark_price_indices_)[symbol_idx],
+                                    symbol_idx, current_close_time_);
       }
 
       // 돋보기 기능 미사용 시 트레이딩 바 하나마다 펀딩비 확인 후 정산
@@ -1454,6 +1466,10 @@ void Engine::UpdateTradingStatus() {
   // 활성화된 심볼 벡터 초기화
   activated_symbol_indices_.clear();
 
+  // 심볼 처리 후 바 핸들러에 현재 참조 바로 남아야 하는 타임프레임
+  // (참조 바 확인에서 처리가 끝난 경우에만 값이 있음)
+  const string* last_reference_timeframe = nullptr;
+
   for (int symbol_idx = 0; symbol_idx < trading_bar_num_symbols_;
        symbol_idx++) {
     bar_->SetCurrentSymbolIndex(symbol_idx);
@@ -1463,6 +1479,7 @@ void Engine::UpdateTradingStatus() {
     // =========================================================================
     // 사용 중인 바 정보 업데이트
     bar_->SetCurrentBarDataType(TRADING, "");
+    last_reference_timeframe = nullptr;
     const auto bar_idx = bar_->GetCurrentBarIndex();
 
     if (trading_began_[symbol_idx]) {
@@ -1524,62 +1541,67 @@ void Engine::UpdateTradingStatus() {
     // =========================================================================
     bool can_use_reference = true;
 
-    for (const auto& [timeframe, bar_data] : reference_bar_data_) {
-      bar_->SetCurrentBarDataType(REFERENCE, timeframe);
+    // 바마다 타임프레임 문자열로 바 데이터와 인덱스를 찾지 않도록
+    // 미리 찾아둔 참조 바 정보를 사용
+    //
+    // 바 핸들러의 현재 참조 바는 마지막으로 확인한 참조 바여야 하므로,
+    // 기록해 두었다가 필요할 때 한 번만 설정
+    for (const auto& reference_bar_info : reference_bar_infos_) {
+      last_reference_timeframe = reference_bar_info.timeframe;
 
-      if (timeframe == trading_bar_timeframe_) {
-        // 참조 바의 타임프레임이 트레이딩 바의 타임프레임과 같을 때
-        bar_->ProcessBarIndex(REFERENCE, timeframe, symbol_idx,
-                              current_close_time_);
+      auto& bar_data = *reference_bar_info.bar_data;
+      const auto moved_bar_idx = BarHandler::AdvanceBarIndex(
+          bar_data, (*reference_bar_info.indices)[symbol_idx], symbol_idx,
+          current_close_time_);
 
-        // 타임프레임이 같으면 같은 데이터이므로,
-        // Close Time이 같아졌는지 유효성 검증은 미진행
-      } else {
-        // 참조 바의 타임프레임이 트레이딩 바의 타임프레임보다 클 때
-        bar_->ProcessBarIndex(REFERENCE, timeframe, symbol_idx,
-                              current_close_time_);
-        const auto moved_bar_idx = bar_->GetCurrentBarIndex();
-        const auto moved_close_time =
-            bar_data->GetBar(symbol_idx, moved_bar_idx).close_time;
+      // 참조 바의 타임프레임이 트레이딩 바의 타임프레임과 같으면
+      // 같은 데이터이므로, Close Time이 같아졌는지 유효성 검증은 미진행
+      if (reference_bar_info.is_trading_timeframe) {
+        continue;
+      }
 
-        // ※ 1. 하나의 참조 바라도 데이터가 아직 시작되지 않았으면 트레이딩 불가
-        if (moved_close_time > current_close_time_) {
-          /* 참조 바 데이터가 사용 불가능하면 트레이딩은 불가능하지만,
-             트레이딩 바 인덱스는 맞추어 흘러가야 Open Time, Close Time이 동기화
-             되므로 인덱스 증가
-             ※ 원래 트레이딩 바 인덱스는 활성화된 심볼에서만 증가함 */
-          if (!reference_wait_logged_[symbol_idx]) {
-            // 같은 경고가 바마다 반복되지 않도록 심볼마다 한 번만 기록
-            reference_wait_logged_[symbol_idx] = 1;
+      // 참조 바의 타임프레임이 트레이딩 바의 타임프레임보다 클 때
+      const auto moved_close_time =
+          bar_data.GetBar(symbol_idx, moved_bar_idx).close_time;
 
-            logger_->Log(
-                WARN_L,
-                format(
-                    "[{} {}] 참조 바 데이터가 아직 시작되지 않아 해당 심볼의 "
-                    "트레이딩을 진행할 수 없습니다. (참조 바가 시작되는 기준 "
-                    "Close Time: [{}])",
-                    symbol_names_[symbol_idx], timeframe,
-                    UtcTimestampToUtcDatetime(moved_close_time)),
-                __FILE__, __LINE__, false);
-          }
+      // ※ 1. 하나의 참조 바라도 데이터가 아직 시작되지 않았으면 트레이딩 불가
+      if (moved_close_time > current_close_time_) {
+        /* 참조 바 데이터가 사용 불가능하면 트레이딩은 불가능하지만,
+           트레이딩 바 인덱스는 맞추어 흘러가야 Open Time, Close Time이 동기화
+           되므로 인덱스 증가
+           ※ 원래 트레이딩 바 인덱스는 활성화된 심볼에서만 증가함 */
+        if (!reference_wait_logged_[symbol_idx]) {
+          // 같은 경고가 바마다 반복되지 않도록 심볼마다 한 번만 기록
+          reference_wait_logged_[symbol_idx] = 1;
 
-          bar_->IncreaseBarIndex(TRADING, "", symbol_idx);
-          can_use_reference = false;
-          break;
+          logger_->Log(
+              WARN_L,
+              format("[{} {}] 참조 바 데이터가 아직 시작되지 않아 해당 심볼의 "
+                     "트레이딩을 진행할 수 없습니다. (참조 바가 시작되는 기준 "
+                     "Close Time: [{}])",
+                     symbol_names_[symbol_idx], *reference_bar_info.timeframe,
+                     UtcTimestampToUtcDatetime(moved_close_time)),
+              __FILE__, __LINE__, false);
         }
 
-        // ※ 2. 하나의 참조 바라도 마지막 참조 바 인덱스 시각부터 참조 바
-        //       타임프레임만큼 시간이 지나면 더 이상 참조 바 사용이
-        //       불가해지므로 해당 심볼의 트레이딩 종료 (원래 참조 바
-        //       타임프레임만큼 시간이 지나면 인덱스가 업데이트 되어야하므로
-        //       그때부터 사용 불가해지는 것)
-        if (moved_bar_idx == bar_data->GetNumBars(symbol_idx) - 1 &&
-            current_close_time_ ==
-                moved_close_time + reference_bar_time_diff_[timeframe]) {
-          ExecuteTradingEnd(symbol_idx, "참조");
-          can_use_reference = false;
-          break;
-        }
+        bar_->IncreaseBarIndex(TRADING, "", symbol_idx);
+        can_use_reference = false;
+        break;
+      }
+
+      // ※ 2. 하나의 참조 바라도 마지막 참조 바 인덱스 시각부터 참조 바
+      //       타임프레임만큼 시간이 지나면 더 이상 참조 바 사용이
+      //       불가해지므로 해당 심볼의 트레이딩 종료 (원래 참조 바
+      //       타임프레임만큼 시간이 지나면 인덱스가 업데이트 되어야하므로
+      //       그때부터 사용 불가해지는 것)
+      if (moved_bar_idx == bar_data.GetNumBars(symbol_idx) - 1 &&
+          current_close_time_ ==
+              moved_close_time + reference_bar_info.time_diff) {
+        // 확인한 참조 바를 현재 바로 설정한 뒤 트레이딩 종료 처리
+        bar_->SetCurrentBarDataType(REFERENCE, *reference_bar_info.timeframe);
+        ExecuteTradingEnd(symbol_idx, "참조");
+        can_use_reference = false;
+        break;
       }
     }
 
@@ -1598,6 +1620,7 @@ void Engine::UpdateTradingStatus() {
     // =========================================================================
     if (use_bar_magnifier_) {
       bar_->SetCurrentBarDataType(MAGNIFIER, "");
+      last_reference_timeframe = nullptr;
 
       bar_->ProcessBarIndex(MAGNIFIER, "", symbol_idx, current_open_time_ - 1);
       const auto moved_bar_idx = bar_->GetCurrentBarIndex();
@@ -1636,6 +1659,12 @@ void Engine::UpdateTradingStatus() {
 
     // 조건에 걸리지 않은 심볼은 트레이딩 진행
     activated_symbol_indices_.push_back(symbol_idx);
+  }
+
+  // 마지막 심볼이 참조 바 확인에서 끝났다면,
+  // 바 핸들러의 현재 바를 마지막으로 확인한 참조 바로 설정
+  if (last_reference_timeframe != nullptr) {
+    bar_->SetCurrentBarDataType(REFERENCE, *last_reference_timeframe);
   }
 }
 
@@ -1791,149 +1820,353 @@ void Engine::CheckFundingTime() {
 
 void Engine::ProcessOhlc(const BarDataType bar_data_type,
                          const vector<int>& symbol_indices) {
+  const size_t num_symbols = symbol_indices.size();
+  if (num_symbols == 0) {
+    return;
+  }
+
+  if (ohlc_sequences_.size() < num_symbols) {
+    ohlc_sequences_.resize(num_symbols);
+  }
+
+  // 이 바에서 강제 청산이나 체결이 일어날 수 있는 심볼만 가격 확인 순서를 만듦
+  // 일어날 수 없는 심볼은 아래 확인 함수들
+  // (CheckLiquidation, CheckPendingEntries, CheckPendingExits)이
+  // 아무 일도 하지 않음이 보장되므로 확인을 생략
+  //
+  // 체결 조건은 가격에 대해 단조이므로 확인할 네 가격의 최저/최고값만 보면
+  // 되지만, 단조성은 가격이 0 이상의 유한값일 때만 보장되므로,
+  // 그렇지 않은 바는 네 가격을 모두 확인
+  // (NaN과 음수는 >= 0 비교가 거짓, 양의 무한대는 직접 비교)
+  const auto is_unsafe = [](const Bar& bar) {
+    constexpr double infinity = numeric_limits<double>::infinity();
+    return !(bar.open >= 0.0) || !(bar.high >= 0.0) || !(bar.low >= 0.0) ||
+           !(bar.close >= 0.0) || bar.open == infinity ||
+           bar.high == infinity || bar.low == infinity || bar.close == infinity;
+  };
+
+  bool any_may_fill = false;
+  for (size_t symbol_order = 0; symbol_order < num_symbols; symbol_order++) {
+    auto& sequence = ohlc_sequences_[symbol_order];
+    const int symbol_idx = symbol_indices[symbol_order];
+
+    const auto& filled_entries = order_handler_->filled_entries_[symbol_idx];
+    const auto& pending_entries = order_handler_->pending_entries_[symbol_idx];
+    const auto& pending_exits = order_handler_->pending_exits_[symbol_idx];
+
+    // 주문이 없는 심볼은 체결될 것이 없음
+    sequence.may_fill = !filled_entries.empty() || !pending_entries.empty() ||
+                        !pending_exits.empty();
+    sequence.is_built = false;
+
+    if (sequence.may_fill) {
+      const auto& market_bar = GetMarketBarForOhlc(bar_data_type, symbol_idx);
+
+      // 강제 청산 확인에 쓰는 마크 가격 바는 체결된 진입이 있을 때만 필요
+      const Bar* mark_bar = filled_entries.empty()
+                                ? nullptr
+                                : &GetMarkBarForOhlc(market_bar, symbol_idx);
+
+      if (!is_unsafe(market_bar) &&
+          (mark_bar == nullptr || !is_unsafe(*mark_bar))) [[likely]] {
+        const double market_low = min(min(market_bar.open, market_bar.high),
+                                      min(market_bar.low, market_bar.close));
+        const double market_high = max(max(market_bar.open, market_bar.high),
+                                       max(market_bar.low, market_bar.close));
+
+        sequence.may_fill = false;
+
+        // 강제 청산 확인 (마크 가격 기준, CheckLiquidation과 같은 조건)
+        // 매수 진입 → 가격이 강제 청산 가격과 같거나 밑일 때
+        // 매도 진입 → 가격이 강제 청산 가격과 같거나 위일 때
+        if (mark_bar != nullptr) {
+          const double mark_low = min(min(mark_bar->open, mark_bar->high),
+                                      min(mark_bar->low, mark_bar->close));
+          const double mark_high = max(max(mark_bar->open, mark_bar->high),
+                                       max(mark_bar->low, mark_bar->close));
+
+          for (const auto& filled_entry : filled_entries) {
+            const auto liquidation_price = filled_entry->GetLiquidationPrice();
+
+            if (const auto entry_direction = filled_entry->GetEntryDirection();
+                (entry_direction == LONG &&
+                 IsLessOrEqual(mark_low, liquidation_price)) ||
+                (entry_direction == SHORT &&
+                 IsGreaterOrEqual(mark_high, liquidation_price))) {
+              sequence.may_fill = true;
+              break;
+            }
+          }
+        }
+
+        // 진입 대기 주문 확인 (CheckPendingEntries와 같은 조건)
+        for (const auto& pending_entry : pending_entries) {
+          if (sequence.may_fill) {
+            break;
+          }
+
+          switch (pending_entry->GetEntryOrderType()) {
+            case LIMIT: {
+              const auto direction = pending_entry->GetEntryDirection();
+              const auto order_price = pending_entry->GetEntryOrderPrice();
+
+              sequence.may_fill = (direction == LONG &&
+                                   IsLessOrEqual(market_low, order_price)) ||
+                                  (direction == SHORT &&
+                                   IsGreaterOrEqual(market_high, order_price));
+              break;
+            }
+
+            case MIT: {
+              const auto touch_direction =
+                  pending_entry->GetEntryTouchDirection();
+              const auto touch_price = pending_entry->GetEntryTouchPrice();
+
+              sequence.may_fill =
+                  (touch_direction == LONG &&
+                   IsGreaterOrEqual(market_high, touch_price)) ||
+                  (touch_direction == SHORT &&
+                   IsLessOrEqual(market_low, touch_price));
+              break;
+            }
+
+            default: {
+              // 시장가(즉시 체결), LIT·트레일링(가격 확인마다 상태 변화),
+              // ORDER_NONE(오류 처리)은 정상 경로로 처리
+              sequence.may_fill = true;
+            }
+          }
+        }
+
+        // 청산 대기 주문 확인 (CheckPendingExits와 같은 조건)
+        for (const auto& pending_exit : pending_exits) {
+          if (sequence.may_fill) {
+            break;
+          }
+
+          switch (pending_exit->GetExitOrderType()) {
+            case LIMIT: {
+              const auto direction = pending_exit->GetExitDirection();
+              const auto order_price = pending_exit->GetExitOrderPrice();
+
+              sequence.may_fill = (direction == LONG &&
+                                   IsLessOrEqual(market_low, order_price)) ||
+                                  (direction == SHORT &&
+                                   IsGreaterOrEqual(market_high, order_price));
+              break;
+            }
+
+            case MIT: {
+              const auto touch_direction =
+                  pending_exit->GetExitTouchDirection();
+              const auto touch_price = pending_exit->GetExitTouchPrice();
+
+              sequence.may_fill =
+                  (touch_direction == LONG &&
+                   IsGreaterOrEqual(market_high, touch_price)) ||
+                  (touch_direction == SHORT &&
+                   IsLessOrEqual(market_low, touch_price));
+              break;
+            }
+
+            default: {
+              sequence.may_fill = true;
+            }
+          }
+        }
+      }
+    }
+
+    if (sequence.may_fill) {
+      BuildOhlcSequence(bar_data_type, symbol_idx, sequence);
+      any_may_fill = true;
+    }
+  }
+
+  // 어떤 심볼에서도 체결이 일어날 수 없으면 확인할 것이 없음
+  // (HIGH/LOW 가격 캐시는 같은 바의 CLOSE 체결에서만 읽으므로 갱신 불필요)
+  if (!any_may_fill) {
+    return;
+  }
+
   auto& should_fill_orders = order_handler_->should_fill_orders_;
 
-  // 매커니즘에 따라 확인할 순서대로 가격을 정렬한 벡터 얻기
-  const auto&& [mark_price_queue, market_price_queue] =
-      GetPriceQueue(bar_data_type, symbol_indices);
+  // 바 시작 시점의 판정이 유효한지 여부.
+  // 이 바에서 한 번이라도 체결되면 AFTER 전략이 주문을 바꿀 수 있으므로,
+  // 그 뒤의 가격은 생략 없이 모든 심볼을 확인
+  bool skip_valid = true;
 
   // 순서: 한 가격에서 가격 확인 후 다음 심볼 및 가격으로 넘어감
   // 한 심볼에서 모든 가격 체크 후 다음 가격 체크하면 논리상 시간을 한 번
   // 거슬러 올라가는 것이므로 옳지 않음
-  for (int queue_idx = 0; queue_idx < market_price_queue.size(); queue_idx++) {
-    const auto& [mark_price, mark_price_type, mark_price_symbol_idx] =
-        mark_price_queue[queue_idx];
+  for (int price_order = 0; price_order < 4; price_order++) {
+    for (size_t symbol_order = 0; symbol_order < num_symbols; symbol_order++) {
+      const auto& sequence = ohlc_sequences_[symbol_order];
 
-    const auto& [market_price, market_price_type, market_price_symbol_idx] =
-        market_price_queue[queue_idx];
+      // 이 바의 어떤 가격에서도 체결이 일어날 수 없는 심볼은 확인 생략
+      if (skip_valid && !sequence.may_fill) {
+        continue;
+      }
 
-    // 마크 가격과 시장 가격에서 하나의 큐 인덱스의 심볼 인덱스는 동일
-    bar_->SetCurrentSymbolIndex(market_price_symbol_idx);
+      const auto& [mark_price, mark_price_type, mark_price_symbol_idx] =
+          sequence.mark[price_order];
 
-    // 현재 가격 타입이 HIGH 또는 LOW일 경우 CLOSE에서 방향을 계산할 수
-    // 있게 하기 위하여 가격과 가격 타입을 캐시
-    //
-    // 강제 청산의 경우에도, 실제 체결은 시장 가격이므로 시장 가격을
-    // 기준으로 캐시하면 됨
-    if (market_price_type == HIGH || market_price_type == LOW) {
-      price_cache_[market_price_symbol_idx] = market_price;
-      price_type_cache_[market_price_symbol_idx] = market_price_type;
-    }
+      const auto& [market_price, market_price_type, market_price_symbol_idx] =
+          sequence.market[price_order];
 
-    // 체결/강제 청산 해야하는 주문 추가
-    order_handler_->CheckLiquidation(bar_data_type, mark_price_symbol_idx,
-                                     mark_price, mark_price_type);
-    order_handler_->CheckPendingEntries(market_price_symbol_idx, market_price,
+      // 마크 가격과 시장 가격에서 하나의 순서의 심볼 인덱스는 동일
+      bar_->SetCurrentSymbolIndex(market_price_symbol_idx);
+
+      // 현재 가격 타입이 HIGH 또는 LOW일 경우 CLOSE에서 방향을 계산할 수
+      // 있게 하기 위하여 가격과 가격 타입을 캐시
+      //
+      // 강제 청산의 경우에도, 실제 체결은 시장 가격이므로 시장 가격을
+      // 기준으로 캐시하면 됨
+      if (market_price_type == HIGH || market_price_type == LOW) {
+        price_cache_[market_price_symbol_idx] = market_price;
+        price_type_cache_[market_price_symbol_idx] = market_price_type;
+      }
+
+      // 체결/강제 청산 해야하는 주문 추가
+      order_handler_->CheckLiquidation(bar_data_type, mark_price_symbol_idx,
+                                       mark_price, mark_price_type);
+      order_handler_->CheckPendingEntries(market_price_symbol_idx, market_price,
+                                          market_price_type);
+      order_handler_->CheckPendingExits(market_price_symbol_idx, market_price,
                                         market_price_type);
-    order_handler_->CheckPendingExits(market_price_symbol_idx, market_price,
-                                      market_price_type);
 
-    // 체결/강제 청산 주문이 없는 경우 즉시 다음 가격 확인
-    if (should_fill_orders.empty()) {
-      continue;
+      // 체결/강제 청산 주문이 없는 경우 즉시 다음 가격 확인
+      if (should_fill_orders.empty()) {
+        continue;
+      }
+
+      // 전 가격에서 현재 가격으로 올 때의 방향과 체결 우선 순위에 따라
+      // 체결 순서대로 정렬
+      // -> 체결은 시장 가격 기준이므로 Market 변수 사용
+      SortOrders(should_fill_orders,
+                 CalculatePriceDirection(bar_data_type, market_price_symbol_idx,
+                                         market_price, market_price_type));
+
+      // 정렬된 순서에 따라 주문 체결
+      for (const auto& should_fill_order : should_fill_orders) {
+        order_handler_->FillOrder(should_fill_order, market_price_symbol_idx,
+                                  market_price_type);
+
+        // 주문 체결 후 더 이상 진입/청산이 발생하지 않을 때까지
+        // AFTER 전략 실행
+        ExecuteChainedAfterStrategies(market_price_symbol_idx);
+      }
+
+      // 다음 루프를 위해 벡터 클리어
+      should_fill_orders.clear();
+
+      // 체결 후에는 남은 가격을 생략 없이 모든 심볼에서 확인
+      if (skip_valid) {
+        skip_valid = false;
+
+        // 확인을 생략하던 심볼의 가격 순서를 만들고,
+        // 지금까지 지나온 HIGH/LOW 가격을 지나온 순서대로 캐시
+        for (size_t other_order = 0; other_order < num_symbols; other_order++) {
+          auto& other_sequence = ohlc_sequences_[other_order];
+          if (other_sequence.is_built) {
+            continue;
+          }
+
+          const int other_symbol_idx = symbol_indices[other_order];
+          BuildOhlcSequence(bar_data_type, other_symbol_idx, other_sequence);
+
+          // 현재 위치보다 앞 순서의 심볼은 현재 가격 순서까지,
+          // 뒤 순서의 심볼은 전 가격 순서까지 지나옴
+          const int last_passed_price_order =
+              other_order < symbol_order ? price_order : price_order - 1;
+
+          for (int passed = 0; passed <= last_passed_price_order; passed++) {
+            if (const auto& [passed_price, passed_type, passed_symbol_idx] =
+                    other_sequence.market[passed];
+                passed_type == HIGH || passed_type == LOW) {
+              price_cache_[passed_symbol_idx] = passed_price;
+              price_type_cache_[passed_symbol_idx] = passed_type;
+            }
+          }
+        }
+      }
     }
-
-    // 전 가격에서 현재 가격으로 올 때의 방향과 체결 우선 순위에 따라
-    // 체결 순서대로 정렬
-    // -> 체결은 시장 가격 기준이므로 Market 변수 사용
-    SortOrders(should_fill_orders,
-               CalculatePriceDirection(bar_data_type, market_price_symbol_idx,
-                                       market_price, market_price_type));
-
-    // 정렬된 순서에 따라 주문 체결
-    for (const auto& should_fill_order : should_fill_orders) {
-      order_handler_->FillOrder(should_fill_order, market_price_symbol_idx,
-                                market_price_type);
-
-      // 주문 체결 후 더 이상 진입/청산이 발생하지 않을 때까지 AFTER 전략 실행
-      ExecuteChainedAfterStrategies(market_price_symbol_idx);
-    }
-
-    // 다음 루프를 위해 벡터 클리어
-    should_fill_orders.clear();
   }
 }
 
-pair<vector<PriceData>, vector<PriceData>> Engine::GetPriceQueue(
-    const BarDataType market_bar_data_type,
-    const vector<int>& symbol_indices) const {
-  const auto num_symbols = symbol_indices.size();
+const Bar& Engine::GetMarketBarForOhlc(const BarDataType market_bar_data_type,
+                                       const int symbol_idx) const {
+  return market_bar_data_type == TRADING
+             ? trading_bar_data_->GetBar(symbol_idx,
+                                         (*trading_indices_)[symbol_idx])
+             : magnifier_bar_data_->GetBar(symbol_idx,
+                                           (*magnifier_indices_)[symbol_idx]);
+}
 
-  // 총 크기를 미리 계산하여 한 번에 할당 (심볼 개수 * OHLC 4개)
-  const size_t total_size = num_symbols * 4;
-  vector<PriceData> mark_queue(total_size);
-  vector<PriceData> market_queue(total_size);
+const Bar& Engine::GetMarkBarForOhlc(const Bar& market_bar,
+                                     const int symbol_idx) const {
+  // 마크 가격의 Open Time과 시장 가격의 Open Time이 다르다면 시장 가격을
+  // 기준으로 강제 청산을 확인
+  // (ProcessOhlc 호출 전 Close Time을 일치시키기 때문에 데이터가 존재하다면
+  // Open Time도 일치해야 함)
+  const auto& original_mark_bar = mark_price_bar_data_->GetBar(
+      symbol_idx, (*mark_price_indices_)[symbol_idx]);
 
-#pragma omp parallel for if (num_symbols > 1)
-  for (size_t symbol_order = 0; symbol_order < num_symbols; symbol_order++) {
-    // 실제 심볼 인덱스 (1,5,6 등 활성화된 심볼의 인덱스)
-    const auto symbol_idx = symbol_indices[symbol_order];
+  return original_mark_bar.open_time != market_bar.open_time
+             ? market_bar
+             : original_mark_bar;
+}
 
-    // 각 바 데이터의 현재 바를 참조
-    const auto& original_mark_bar = mark_price_bar_data_->GetBar(
-        symbol_idx, (*mark_price_indices_)[symbol_idx]);
-    const auto& market_bar =
-        market_bar_data_type == TRADING
-            ? trading_bar_data_->GetBar(symbol_idx,
-                                        (*trading_indices_)[symbol_idx])
-            : magnifier_bar_data_->GetBar(symbol_idx,
-                                          (*magnifier_indices_)[symbol_idx]);
+void Engine::BuildOhlcSequence(const BarDataType market_bar_data_type,
+                               const int symbol_idx,
+                               OhlcSequence& sequence) const {
+  // 각 바 데이터의 현재 바를 참조
+  const auto& market_bar =
+      GetMarketBarForOhlc(market_bar_data_type, symbol_idx);
+  const auto& mark_bar = GetMarkBarForOhlc(market_bar, symbol_idx);
 
-    // 마크 가격의 Open Time과 시장 가격의 Open Time이 다르다면 시장 가격을
-    // 기준으로 강제 청산을 확인
-    // (ProcessOhlc 호출 전 Close Time을 일치시키기 때문에 데이터가 존재하다면
-    // Open Time도 일치해야 함)
-    const auto& mark_bar = original_mark_bar.open_time != market_bar.open_time
-                               ? market_bar
-                               : original_mark_bar;
+  // 값 캐싱
+  const double mark_open = mark_bar.open;
+  const double mark_high = mark_bar.high;
+  const double mark_low = mark_bar.low;
+  const double mark_close = mark_bar.close;
 
-    // 값 캐싱
-    const double mark_open = mark_bar.open;
-    const double mark_high = mark_bar.high;
-    const double mark_low = mark_bar.low;
-    const double mark_close = mark_bar.close;
+  const double market_open = market_bar.open;
+  const double market_high = market_bar.high;
+  const double market_low = market_bar.low;
+  const double market_close = market_bar.close;
 
-    const double market_open = market_bar.open;
-    const double market_high = market_bar.high;
-    const double market_low = market_bar.low;
-    const double market_close = market_bar.close;
+  // 고저가 순서 결정
+  // 시가 대비 고가의 폭이 저가의 폭보다 크면: 시가 → 저가 → 고가 → 종가
+  // 시가 대비 저가의 폭이 고가의 폭보다 크면: 시가 → 고가 → 저가 → 종가
+  const bool mark_low_first =
+      IsGreaterOrEqual(mark_high - mark_open, mark_open - mark_low);
+  const bool market_low_first =
+      IsGreaterOrEqual(market_high - market_open, market_open - market_low);
 
-    // 고저가 순서 결정
-    // 시가 대비 고가의 폭이 저가의 폭보다 크면: 시가 → 저가 → 고가 → 종가
-    // 시가 대비 저가의 폭이 고가의 폭보다 크면: 시가 → 고가 → 저가 → 종가
-    const bool mark_low_first =
-        IsGreaterOrEqual(mark_high - mark_open, mark_open - mark_low);
-    const bool market_low_first =
-        IsGreaterOrEqual(market_high - market_open, market_open - market_low);
+  // Open
+  sequence.mark[0] = {mark_open, OPEN, symbol_idx};
+  sequence.market[0] = {market_open, OPEN, symbol_idx};
 
-    // Open
-    mark_queue[symbol_order] = {mark_open, OPEN, symbol_idx};
-    market_queue[symbol_order] = {market_open, OPEN, symbol_idx};
+  // High/Low1
+  sequence.mark[1] = mark_low_first ? PriceData{mark_low, LOW, symbol_idx}
+                                    : PriceData{mark_high, HIGH, symbol_idx};
+  sequence.market[1] = market_low_first
+                           ? PriceData{market_low, LOW, symbol_idx}
+                           : PriceData{market_high, HIGH, symbol_idx};
 
-    // High/Low1
-    mark_queue[num_symbols + symbol_order] =
-        mark_low_first ? PriceData{mark_low, LOW, symbol_idx}
-                       : PriceData{mark_high, HIGH, symbol_idx};
-    market_queue[num_symbols + symbol_order] =
-        market_low_first ? PriceData{market_low, LOW, symbol_idx}
-                         : PriceData{market_high, HIGH, symbol_idx};
+  // High/Low2
+  sequence.mark[2] = mark_low_first ? PriceData{mark_high, HIGH, symbol_idx}
+                                    : PriceData{mark_low, LOW, symbol_idx};
+  sequence.market[2] = market_low_first
+                           ? PriceData{market_high, HIGH, symbol_idx}
+                           : PriceData{market_low, LOW, symbol_idx};
 
-    // High/Low2
-    mark_queue[2 * num_symbols + symbol_order] =
-        mark_low_first ? PriceData{mark_high, HIGH, symbol_idx}
-                       : PriceData{mark_low, LOW, symbol_idx};
-    market_queue[2 * num_symbols + symbol_order] =
-        market_low_first ? PriceData{market_high, HIGH, symbol_idx}
-                         : PriceData{market_low, LOW, symbol_idx};
+  // Close
+  sequence.mark[3] = {mark_close, CLOSE, symbol_idx};
+  sequence.market[3] = {market_close, CLOSE, symbol_idx};
 
-    // Close
-    mark_queue[3 * num_symbols + symbol_order] = {mark_close, CLOSE,
-                                                  symbol_idx};
-    market_queue[3 * num_symbols + symbol_order] = {market_close, CLOSE,
-                                                    symbol_idx};
-  }
-
-  return {move(mark_queue), move(market_queue)};
+  sequence.is_built = true;
 }
 
 Direction Engine::CalculatePriceDirection(
