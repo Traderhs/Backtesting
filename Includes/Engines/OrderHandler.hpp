@@ -308,7 +308,7 @@ class BACKTESTING_API OrderHandler final : public BaseOrderHandler {
   // ===========================================================================
   /// 지정가 진입 대기 주문의 체결을 확인하고 해당 주문 정보를 반환하는 함수
   [[nodiscard]] static optional<FillInfo> CheckPendingLimitEntry(
-      const shared_ptr<Order>& limit_entry, double price, PriceType price_type);
+      const shared_ptr<Order>& limit_entry, double price);
 
   /// MIT 진입 대기 주문의 체결을 확인하고 해당 주문 정보를 반환하는 함수
   [[nodiscard]] static optional<FillInfo> CheckPendingMitEntry(
@@ -348,7 +348,7 @@ class BACKTESTING_API OrderHandler final : public BaseOrderHandler {
   // ===========================================================================
   /// 지정가 청산 대기 주문의 체결을 확인하고 해당 주문 정보를 반환하는 함수
   [[nodiscard]] static optional<FillInfo> CheckPendingLimitExit(
-      const shared_ptr<Order>& limit_exit, double price, PriceType price_type);
+      const shared_ptr<Order>& limit_exit, double price);
 
   /// MIT 청산 대기 주문의 체결을 확인하고 해당 주문 정보를 반환하는 함수
   [[nodiscard]] static optional<FillInfo> CheckPendingMitExit(

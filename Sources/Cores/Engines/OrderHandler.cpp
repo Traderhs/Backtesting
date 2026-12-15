@@ -1351,7 +1351,7 @@ void OrderHandler::CheckPendingExits(const int symbol_idx, const double price,
 
       case LIMIT: {
         if (const auto& order_info =
-                CheckPendingLimitExit(pending_exit, price, price_type)) {
+                CheckPendingLimitExit(pending_exit, price)) {
           should_fill_orders_.push_back(*order_info);
         }
 
@@ -1416,7 +1416,7 @@ void OrderHandler::CheckPendingEntries(const int symbol_idx, const double price,
 
       case LIMIT: {
         if (const auto& order_info =
-                CheckPendingLimitEntry(pending_entry, price, price_type)) {
+                CheckPendingLimitEntry(pending_entry, price)) {
           should_fill_orders_.push_back(*order_info);
         }
 
@@ -2108,15 +2108,13 @@ void OrderHandler::ExecuteExit(const shared_ptr<Order>& exit_order,
 }
 
 optional<FillInfo> OrderHandler::CheckPendingLimitEntry(
-    const shared_ptr<Order>& limit_entry, const double price,
-    const PriceType price_type) {
+    const shared_ptr<Order>& limit_entry, const double price) {
   // 지정가 조건 만족 시 체결 가능
   if (const auto order_price = limit_entry->GetEntryOrderPrice();
       IsLimitPriceSatisfied(limit_entry->GetEntryDirection(), price,
                             order_price)) {
-    // 시가에서 진입 조건 달성 시 체결 가격은 시가가 됨 (갭 고려)
-    return FillInfo{limit_entry, OrderSignal::ENTRY,
-                    price_type == OPEN ? price : order_price};
+    // 이미 호가창에 있는 주문이므로 갭이 있어도 체결 가격은 지정가
+    return FillInfo{limit_entry, OrderSignal::ENTRY, order_price};
   }
 
   return nullopt;
@@ -2140,7 +2138,8 @@ optional<FillInfo> OrderHandler::CheckPendingLitEntry(
     const shared_ptr<Order>& lit_entry, int& order_idx, const int symbol_idx,
     const double price, const PriceType price_type) {
   // Order Time이 설정되지 않았으면 지정가 미주문 -> 터치 확인
-  if (lit_entry->GetEntryOrderTime() == -1) {
+  const bool was_ordered = lit_entry->GetEntryOrderTime() != -1;
+  if (!was_ordered) {
     if (IsPriceTouched(lit_entry->GetEntryTouchDirection(), price,
                        lit_entry->GetEntryTouchPrice())) {
       // 터치 시 지정가 주문 접수
@@ -2157,9 +2156,11 @@ optional<FillInfo> OrderHandler::CheckPendingLitEntry(
     if (const auto order_price = lit_entry->GetEntryOrderPrice();
         IsLimitPriceSatisfied(lit_entry->GetEntryDirection(), price,
                               order_price)) {
-      // 시가에서 진입 조건 달성 시 체결 가격은 시가가 됨 (갭 고려)
-      return FillInfo{lit_entry, OrderSignal::ENTRY,
-                      price_type == OPEN ? price : order_price};
+      // 시가에서 터치와 동시에 체결되면 체결 가격은 시가가 됨 (갭 고려)
+      // 이미 주문된 지정가는 호가창에 있으므로 갭이 있어도 지정가에 체결
+      return FillInfo{
+          lit_entry, OrderSignal::ENTRY,
+          price_type == OPEN && !was_ordered ? price : order_price};
     }
   }
 
@@ -2435,15 +2436,13 @@ bool OrderHandler::OrderPendingLitEntry(const shared_ptr<Order>& lit_entry,
 }
 
 optional<FillInfo> OrderHandler::CheckPendingLimitExit(
-    const shared_ptr<Order>& limit_exit, const double price,
-    const PriceType price_type) {
+    const shared_ptr<Order>& limit_exit, const double price) {
   // 지정가 조건 만족 시 체결 가능
   if (const auto order_price = limit_exit->GetExitOrderPrice();
       IsLimitPriceSatisfied(limit_exit->GetExitDirection(), price,
                             order_price)) {
-    // 시가에서 청산 조건 달성 시 체결 가격은 시가가 됨 (갭 고려)
-    return FillInfo{limit_exit, OrderSignal::EXIT,
-                    price_type == OPEN ? price : order_price};
+    // 이미 호가창에 있는 주문이므로 갭이 있어도 체결 가격은 지정가
+    return FillInfo{limit_exit, OrderSignal::EXIT, order_price};
   }
 
   return nullopt;
@@ -2467,7 +2466,8 @@ optional<FillInfo> OrderHandler::CheckPendingLitExit(
     const shared_ptr<Order>& lit_exit, const int symbol_idx, const double price,
     const PriceType price_type) {
   // Order Time이 설정되지 않았으면 지정가 미주문 -> 터치 확인
-  if (lit_exit->GetExitOrderTime() == -1) {
+  const bool was_ordered = lit_exit->GetExitOrderTime() != -1;
+  if (!was_ordered) {
     if (IsPriceTouched(lit_exit->GetExitTouchDirection(), price,
                        lit_exit->GetExitTouchPrice())) {
       // 주문 업데이트:
@@ -2492,9 +2492,11 @@ optional<FillInfo> OrderHandler::CheckPendingLitExit(
     if (const auto order_price = lit_exit->GetExitOrderPrice();
         IsLimitPriceSatisfied(lit_exit->GetExitDirection(), price,
                               order_price)) {
-      // 시가에서 청산 조건 달성 시 체결 가격은 시가가 됨 (갭 고려)
-      return FillInfo{lit_exit, OrderSignal::EXIT,
-                      price_type == OPEN ? price : order_price};
+      // 시가에서 터치와 동시에 체결되면 체결 가격은 시가가 됨 (갭 고려)
+      // 이미 주문된 지정가는 호가창에 있으므로 갭이 있어도 지정가에 체결
+      return FillInfo{
+          lit_exit, OrderSignal::EXIT,
+          price_type == OPEN && !was_ordered ? price : order_price};
     }
   }
 
