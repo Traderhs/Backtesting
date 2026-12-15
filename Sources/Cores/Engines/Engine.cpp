@@ -1343,6 +1343,14 @@ void Engine::BacktestingMain() {
 
         for (const auto symbol_idx : activated_symbol_indices_) {
           bar_->SetCurrentSymbolIndex(symbol_idx);
+
+          // 마크 가격 바 인덱스를 현재 돋보기 바 Close Time으로 일치.
+          // 펀딩비 데이터에 마크 가격이 누락되었을 경우 시장 마크 가격을
+          // 가져와야 하기 때문에 모든 트레이딩 활성화 심볼에 대해 일치
+          BarHandler::AdvanceBarIndex(*mark_price_bar_data_,
+                                      (*mark_price_indices_)[symbol_idx],
+                                      symbol_idx, current_close_time_);
+
           const auto moved_bar_idx = BarHandler::AdvanceBarIndex(
               *magnifier_bar_data_, (*magnifier_indices_)[symbol_idx],
               symbol_idx, current_close_time_);
@@ -1370,12 +1378,6 @@ void Engine::BacktestingMain() {
                          UtcTimestampToUtcDatetime(current_open_time_),
                          magnifier_next_open_time),
                   __FILE__, __LINE__, false);
-
-              // 마크 가격 바 인덱스를 현재 돋보기 바 Close Time으로 일치.
-              // 펀딩비 데이터에 마크 가격이 누락되었을 경우 시장 마크 가격을
-              // 가져와야 하기 때문에 모든 트레이딩 활성화 심볼에 대해 일치
-              bar_->ProcessBarIndex(MARK_PRICE, "", symbol_idx,
-                                    current_close_time_);
             } else [[unlikely]] {
               // 현재 바가 마지막 바인 경우는 종료
               ExecuteTradingEnd(symbol_idx, "돋보기");
