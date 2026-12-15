@@ -1335,11 +1335,16 @@ void OrderHandler::CheckPendingExits(const int symbol_idx, const double price,
     // 주문 타입별로 조건이 만족되면 체결해야 하는 청산 주문 목록에 주문을 추가
     switch (pending_exit->GetExitOrderType()) {
       case MARKET: {
-        // 시장가 대기 주문은 ON_CLOSE 주문에서만 생기므로,
-        // 이 함수에 들어온 타이밍은 무조건 시가이기 때문에 즉시 체결 가능
-        // 체결 가격은 시장가 정의에 따라 시가로 결정
-        should_fill_orders_.push_back(
-            FillInfo{pending_exit, OrderSignal::EXIT, price});
+        // 시장가 대기 주문은 주문 시각(다음 트레이딩 바의 Open Time) 이후의
+        // 시가에서만 체결 가능
+        //
+        // ON_CLOSE 주문은 항상 조건을 만족하지만, AFTER 전략의 CloseAll은
+        // 바 진행 중에 주문하므로 다음 트레이딩 바까지 대기
+        if (price_type == OPEN && engine_->GetCurrentOpenTime() >=
+                                      pending_exit->GetExitOrderTime()) {
+          should_fill_orders_.push_back(
+              FillInfo{pending_exit, OrderSignal::EXIT, price});
+        }
 
         continue;
       }
