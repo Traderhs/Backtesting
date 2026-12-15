@@ -1472,7 +1472,11 @@ void OrderHandler::FillOrder(const FillInfo& order_info, const int symbol_idx,
 
       // 1. 먼저 다른 주문에서 원본 진입 주문을 청산했으면
       //    강제 청산의 의미가 없으므로 체결하지 않음
-      if (FindFilledEntryOrder(order->GetEntryName(), symbol_idx)) {
+      //    (AFTER 전략이 같은 이름으로 다시 진입했을 수도 있으므로
+      //     이름이 아닌 주문 자체를 비교)
+      if (const auto& target_entry_order =
+              FindFilledEntryOrder(order->GetEntryName(), symbol_idx);
+          target_entry_order && target_entry_order->first == order) {
         FillLiquidation(order, "강제 청산 (청산가)", symbol_idx, fill_price);
       }
 
