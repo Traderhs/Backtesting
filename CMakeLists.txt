@@ -1,13 +1,21 @@
 # 전역 설정
 cmake_minimum_required(VERSION 3.20)
+
+# vcpkg 툴 체인 설정
+if (NOT CMAKE_TOOLCHAIN_FILE)
+    # MSVC 환경 초기화 시 VCPKG_ROOT가 Visual Studio 내장 vcpkg 경로로 변경될 수 있으므로 PATH 우선
+    find_program(VCPKG_EXECUTABLE NAMES vcpkg PATHS "$ENV{VCPKG_ROOT}")
+    if (VCPKG_EXECUTABLE)
+        get_filename_component(VCPKG_ROOT "${VCPKG_EXECUTABLE}" DIRECTORY)
+        set(CMAKE_TOOLCHAIN_FILE "${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" CACHE FILEPATH "vcpkg toolchain file")
+    endif ()
+endif ()
+
 project(Backtesting)
 
 # C++ 표준 설정
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-# vcpkg 툴 체인 설정
-set(CMAKE_TOOLCHAIN_FILE "D:/vcpkg/scripts/buildsystems/vcpkg.cmake" CACHE STRING "vcpkg toolchain file")
 
 # 빌드 타입별 설정
 set(CMAKE_CONFIGURATION_TYPES "Debug;Release" CACHE STRING "Build types" FORCE)
@@ -24,7 +32,9 @@ set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} /Od /Zi /W4 /MDd /MP /utf-8"
 set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /O2 /Oi /Ot /GL /arch:AVX2 /fp:strict /DNDEBUG /GS- /Gy /favor:AMD64 /MD /MP /bigobj /Zc:inline /utf-8")
 
 # /LTCG: 링크 타임 코드 생성, /OPT:REF: 미사용 함수 제거, /OPT:ICF: 동일 함수 병합
+# (INCREMENTAL: 바뀐 함수만 코드를 다시 생성하여 다시 빌드할 때 링크 시간 단축)
 set(CMAKE_EXE_LINKER_FLAGS_RELEASE "${CMAKE_EXE_LINKER_FLAGS_RELEASE} /LTCG:INCREMENTAL /OPT:REF /OPT:ICF /RELEASE")
+set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "${CMAKE_SHARED_LINKER_FLAGS_RELEASE} /LTCG:INCREMENTAL /OPT:REF /OPT:ICF /RELEASE")
 
 # 빌드 결과물 경로 설정
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_BINARY_DIR}/Debug)
@@ -60,13 +70,22 @@ add_library(BacktestingCore SHARED ${SOURCES})
 
 target_compile_definitions(BacktestingCore PRIVATE BACKTESTING_EXPORTS)
 
+# 미리 컴파일된 헤더: 모든 소스가 공통으로 쓰는 무거운 표준 라이브러리와 JSON 헤더를
+# 한 번만 파싱하여 소스마다 반복되는 헤더 파싱 시간을 줄임
+target_precompile_headers(BacktestingCore PRIVATE
+        <algorithm> <any> <array> <atomic> <chrono> <cmath> <cstdint> <execution>
+        <filesystem> <format> <fstream> <functional> <future> <iostream> <locale>
+        <map> <memory> <mutex> <numeric> <optional> <ranges> <regex> <set>
+        <sstream> <string> <thread> <unordered_map> <unordered_set> <utility>
+        <vector> <nlohmann/json.hpp>)
+
 target_include_directories(BacktestingCore PRIVATE # Backtesting 타겟에 포함 디렉터리 경로 추가
         ${CMAKE_SOURCE_DIR}/Includes
         ${PRIVATE_STRATEGY_INCLUDES}
-        D:/vcpkg/installed/x64-windows/include)
+        "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 
 target_link_directories(BacktestingCore PRIVATE
-        D:/vcpkg/installed/x64-windows/lib)
+        "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib")
 
 target_link_libraries(BacktestingCore PRIVATE # Backtesting 타겟에 외부 라이브러리 링크
         arrow_shared
@@ -83,7 +102,7 @@ add_executable(Backtesting "Sources/Cores/Engines/Main.cpp")
 target_include_directories(Backtesting PRIVATE
         ${CMAKE_SOURCE_DIR}/Includes
         ${PRIVATE_STRATEGY_INCLUDES}
-        D:/vcpkg/installed/x64-windows/include)
+        "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 
 target_link_libraries(Backtesting PRIVATE
         BacktestingCore)
@@ -101,49 +120,20 @@ target_link_libraries(Backtesting PRIVATE
 #)
 
 # 개발용: Backtesting 및 BacktestingCore의 바이너리와 런타임 의존성을 복사
-set(RUNTIME_FILES "")
-foreach (_cfg IN LISTS CMAKE_CONFIGURATION_TYPES)
-    set(_d1 "${CMAKE_BINARY_DIR}/${_cfg}")
-
-    if (EXISTS "${_d1}")
-        file(GLOB _glob1 "${_d1}/*.dll" "${_d1}/*.exe" "${_d1}/*.lib" "${_d1}/*.pdb")
-        list(APPEND RUNTIME_FILES ${_glob1})
-    endif ()
-
-    set(_d2 "${CMAKE_BINARY_DIR}/${_cfg}/${_cfg}")
-    if (EXISTS "${_d2}")
-        file(GLOB _glob2 "${_d2}/*.dll" "${_d2}/*.exe" "${_d2}/*.lib" "${_d2}/*.pdb")
-        list(APPEND RUNTIME_FILES ${_glob2})
-    endif ()
-endforeach ()
-
-# 복사 명령 목록 준비
-set(_COPY_CMDS)
-foreach (_f IN LISTS RUNTIME_FILES)
-    list(APPEND _COPY_CMDS
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_f}" "${CMAKE_SOURCE_DIR}/BackBoard/Cores"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_f}" "${CMAKE_SOURCE_DIR}/Sources/Clients/Bundles/Cores"
-    )
-endforeach ()
-
 add_custom_command(TARGET BacktestingCore POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/BackBoard/Cores"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/Sources/Clients/Bundles/Cores"
-
-        # 핵심 바이너리 복사
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:BacktestingCore> "${CMAKE_SOURCE_DIR}/BackBoard/Cores/$<TARGET_FILE_NAME:BacktestingCore>"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_LINKER_FILE:BacktestingCore> "${CMAKE_SOURCE_DIR}/BackBoard/Cores/BacktestingCore.lib"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:BacktestingCore> "${CMAKE_SOURCE_DIR}/Sources/Clients/Bundles/Cores/$<TARGET_FILE_NAME:BacktestingCore>"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_LINKER_FILE:BacktestingCore> "${CMAKE_SOURCE_DIR}/Sources/Clients/Bundles/Cores/BacktestingCore.lib"
-
-        # 구성 시 수집한 런타임 파일들 복사 (.iobj, .ipdb는 제외)
-        ${_COPY_CMDS}
+        COMMAND ${CMAKE_COMMAND}
+                "-DRUNTIME_DIR=$<TARGET_FILE_DIR:BacktestingCore>"
+                "-DIMPORT_LIBRARY=$<TARGET_LINKER_FILE:BacktestingCore>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/Scripts/CopyRuntimeFiles.cmake"
+        VERBATIM
 )
 
-# Backtesting 실행 파일도 Cores 폴더로 복사
+# Backtesting 링크 및 런타임 의존성 배치 완료 후 복사
 add_custom_command(TARGET Backtesting POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/BackBoard/Cores"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/Sources/Clients/Bundles/Cores"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:Backtesting> "${CMAKE_SOURCE_DIR}/BackBoard/Cores/$<TARGET_FILE_NAME:Backtesting>"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:Backtesting> "${CMAKE_SOURCE_DIR}/Sources/Clients/Bundles/Cores/$<TARGET_FILE_NAME:Backtesting>"
+        COMMAND ${CMAKE_COMMAND}
+                "-DRUNTIME_DIR=$<TARGET_FILE_DIR:Backtesting>"
+                "-DIMPORT_LIBRARY=$<TARGET_LINKER_FILE:BacktestingCore>"
+                "-DEXECUTABLE_FILE=$<TARGET_FILE:Backtesting>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/Scripts/CopyRuntimeFiles.cmake"
+        VERBATIM
 )
