@@ -2384,20 +2384,14 @@ void Engine::ExecuteStrategy(const StrategyType strategy_type,
 }
 
 void Engine::ExecuteChainedAfterStrategies(const int symbol_idx) {
-  bool just_exited = false;
-  bool just_entered = false;
-
   // 더 이상 추가 진입/청산이 발생하지 않을 때까지 AFTER 전략 실행
-  while (((just_exited = order_handler_->IsJustExited())) ||
-         ((just_entered = order_handler_->IsJustEntered()))) {
-    // 1. 청산이 존재했다면 After Exit 전략 실행 (강제 청산 포함)
-    if (just_exited) {
+  while (order_handler_->IsJustExited() || order_handler_->IsJustEntered()) {
+    if (order_handler_->IsJustExited()) {
+      // 1. 청산이 존재했다면 After Exit 전략 실행 (강제 청산 포함)
       order_handler_->InitializeJustExited();
       ExecuteStrategy(AFTER_EXIT, symbol_idx);
-    }
-
-    // 2. 진입이 존재했다면 After Entry 전략 실행
-    if (just_entered) {
+    } else {
+      // 2. 진입이 존재했다면 After Entry 전략 실행
       order_handler_->InitializeJustEntered();
       ExecuteStrategy(AFTER_ENTRY, symbol_idx);
     }
