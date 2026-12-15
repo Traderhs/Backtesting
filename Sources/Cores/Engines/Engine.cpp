@@ -1819,6 +1819,9 @@ void Engine::CheckFundingTime() {
                                      UtcTimestampToUtcDatetime(funding_time),
                                      funding_price, symbol_idx);
 
+      // 펀딩비 정산 중 강제 청산되었다면 해당 심볼에서 바로 AFTER 전략 실행
+      ExecuteChainedAfterStrategies(symbol_idx);
+
       // 다음 펀딩 정보 업데이트
       update_next_funding_info(symbol_idx);
     }
