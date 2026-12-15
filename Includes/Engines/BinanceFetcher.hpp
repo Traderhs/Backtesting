@@ -218,7 +218,9 @@ class BACKTESTING_API BinanceFetcher final : public BaseFetcher {
    *
    * @param klines 변환할 klines 데이터를 포함하는 deque
    * @param drop_latest 변환 과정에서 최신 데이터를 포함하지 않을지를
-   *                    결정하는 플래그. true일 경우 최신 데이터 행을 제거
+   *                    결정하는 플래그. true일 경우 진행 중인 바와
+   *                    마감 후 15초가 지나지 않은 바
+   *                    (아직 값이 바뀔 수 있는 바)를 제거
    * @return 변환된 klines 데이터를 포함하는 deque
    */
   static vector<json> TransformKlines(const vector<json>& klines,

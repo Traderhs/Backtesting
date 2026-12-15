@@ -427,6 +427,15 @@ void BinanceFetcher::FetchMarkPriceKlines(
 
   RET_IF_STOP_REQUESTED()
 
+  // 마크 가격 데이터가 비어있으면 처리 중단
+  if (transformed_klines.empty()) {
+    logger_->Log(ERROR_L, "마크 가격 데이터가 비어있습니다. 처리를 중단합니다.",
+                 __FILE__, __LINE__, true);
+
+    Engine::LogSeparator(true);
+    return;
+  }
+
   // 저장
   SaveKlines(transformed_klines, save_directory,
              timeframe_filename + ".parquet", false, false);
@@ -980,7 +989,33 @@ vector<json> BinanceFetcher::TransformKlines(const vector<json>& klines,
                                              const bool drop_latest) {
   logger_->Log(INFO_L, "데이터 변환을 시작합니다.", __FILE__, __LINE__, true);
 
-  const size_t size = drop_latest ? klines.size() - 1 : klines.size();
+  // 진행 중인 바와, 마감 직후라 아직 값이 바뀔 수 있는 바는 제외
+  //
+  // 바이낸스는 마감된 바도 마감 후 몇 초 동안 종가, 저가, 거래량 등을 고치므로
+  // (1분봉 실측 약 4.5초), 마감 후 15초가 지나지 않은 바는 저장하지 않고
+  // 다음 업데이트에서 확정된 값으로 받음
+  //
+  // 업데이트는 마지막 바의 다음부터 요청하므로,
+  // 확정 전 값을 저장하면 다시 고쳐지지 않음
+  size_t size = klines.size();
+  if (drop_latest) {
+    const int64_t final_close_time =
+        chrono::duration_cast<chrono::milliseconds>(
+            chrono::system_clock::now().time_since_epoch())
+            .count() -
+        15000;
+
+    while (size > 0) {
+      const auto& last_kline = klines[size - 1];
+      if (!last_kline.is_array() || last_kline.size() <= 6 ||
+          !last_kline[6].is_number_integer() ||
+          last_kline[6].get<int64_t>() <= final_close_time) {
+        break;
+      }
+
+      size--;
+    }
+  }
   vector<json> transformed_klines(size);
 
 #pragma omp parallel for
