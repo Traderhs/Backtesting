@@ -1234,10 +1234,14 @@ void OrderHandler::CloseAll() {
   // 다음 바 시가에서 청산시키기 위하여 ON_CLOSE 전략으로 일시 설정
   engine_->SetCurrentStrategyType(ON_CLOSE);
 
+  // 같은 청산 이름의 대기 주문은 서로 취소되므로 진입마다 다른 이름 사용
+  int exit_count = 0;
   for (const auto& filled_entry :
        filled_entries_[bar_->GetCurrentSymbolIndex()]) {
+    exit_count++;
     MarketExit(
-        "전량 청산", filled_entry->GetEntryName(),
+        exit_count == 1 ? "전량 청산" : format("전량 청산 {}", exit_count),
+        filled_entry->GetEntryName(),
         filled_entry->GetEntryFilledSize() - filled_entry->GetExitFilledSize());
   }
 
