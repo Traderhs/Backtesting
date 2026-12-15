@@ -1681,6 +1681,14 @@ void OrderHandler::ExecuteFunding(const double funding_rate,
 
     // 펀딩비 지불로 할당 마진을 모두 소진하면 강제 청산
     // (그 외에는 갱신된 강제 청산 가격으로 마크 가격에서 강제 청산 검사)
+    //
+    // NOTE: 위의 지불 상한과 이 강제 청산은 의도된 근사
+    // 실제 바이낸스는 할당 마진이 음수가 되어도 포지션을 유지하고,
+    // 강제 청산 가격 도달 시에만 강제 청산 (바이낸스 상담 답변 기준)
+    //
+    // 음수 마진을 허용하면 지갑 자금도 음수가 될 수 있어
+    // 자금 검사, 청산 정산, MDD, 전략 사이징까지 수정 필요
+    // 실험상 최종 자금 차이가 1% 이내이므로 근사 유지
     if (IsLessOrEqual(adjusted_margin, 0.0)) {
       LogFormattedInfo(
           WARN_L,
