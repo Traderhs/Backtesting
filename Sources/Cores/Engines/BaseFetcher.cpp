@@ -36,6 +36,11 @@ future<json> BaseFetcher::Fetch(
   return async(launch::async, [url, params, need_signature, sort_params,
                                header_msg, api_key_env_var,
                                api_secret_env_var] {
+    // libcurl 전역 초기화는 여러 스레드에서 동시에 하면 안전하지 않으므로,
+    // 처음 한 번만 수행 (함수 내 정적 변수 초기화는 스레드 안전)
+    [[maybe_unused]] static const CURLcode global_init_result =
+        curl_global_init(CURL_GLOBAL_DEFAULT);
+
     CURL* curl = curl_easy_init();
     if (!curl) {
       throw runtime_error("CURL 초기화가 실패했습니다.");

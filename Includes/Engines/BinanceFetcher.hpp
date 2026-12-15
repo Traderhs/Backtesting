@@ -145,6 +145,9 @@ class BACKTESTING_API BinanceFetcher final : public BaseFetcher {
 
     void Acquire(double weight = 1.0);
 
+    /// 현재 사용 가능한 weight를 반환하는 함수
+    [[nodiscard]] double GetAvailableTokens();
+
    private:
     /// @param capacity 최대 누적 weight
     /// @param refill_per_sec 초당 회복량
@@ -179,6 +182,23 @@ class BACKTESTING_API BinanceFetcher final : public BaseFetcher {
   static future<vector<json>> FetchKlines(
       const string& url, const unordered_map<string, string>& params,
       bool forward);
+
+  /**
+   * 업데이트로 받을 바 개수에 맞는 요청 개수(limit)를 반환하는 함수.
+   *
+   * 바이낸스 Klines 요청 Weight는 limit에 따라 정해지므로
+   * ([1, 100): 1, [100, 500): 2, [500, 1000]: 5),
+   * 새로 받을 바(진행 중인 바 포함)가 적은 일반적인 업데이트는
+   * 99개(Weight 1)로 요청하여 Weight 절약
+   *
+   * 예상보다 바가 많으면 페이지를 이어서 요청하므로 결과는 동일
+   *
+   * @param last_open_time 저장된 마지막 바의 Open Time
+   * @param timeframe 바 데이터의 타임프레임
+   * @return 요청 개수 문자열
+   */
+  [[nodiscard]] static string GetUpdateKlinesLimit(int64_t last_open_time,
+                                                   const string& timeframe);
 
   /**
    * Binance API를 사용하여 지정된 URL과 파라미터에 대한

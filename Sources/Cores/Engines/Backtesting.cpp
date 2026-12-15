@@ -54,6 +54,8 @@
 // =============================================================================
 
 // 표준 라이브러리
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <format>
 #include <iostream>
@@ -703,92 +705,159 @@ void Backtesting::FetchOrUpdateBarData(const string& json_str) {
     const string& funding_rates_directory =
         json_config.at("fundingRatesDirectory").get<string>();
 
-    // 각 심볼 별로 요청 수행
+    // 같은 심볼이 여러 번 전달되면 한 번만 처리
+    // (같은 파일을 동시에 쓰지 않도록)
+    vector<string> unique_symbol_names;
     for (const auto& symbol_name : symbol_names) {
-      // 바 데이터 처리
-      for (const auto& bar_data_config : bar_data_configs) {
-        if (IsStopRequested()) {
-          const string& msg = operation == "download"
-                                  ? "바 데이터 다운로드가 중지되었습니다."
-                                  : "바 데이터 업데이트가 중지되었습니다.";
-          cout << msg << endl;
-          ResetCores();
+      if (ranges::find(unique_symbol_names, symbol_name) ==
+          unique_symbol_names.end()) {
+        unique_symbol_names.push_back(symbol_name);
+      }
+    }
+
+    // 업데이트는 심볼마다 파일 읽기, 압축, 쓰기가 대부분이고
+    // 요청은 몇 번뿐이므로, 여러 심볼을 동시에 처리
+    // 요청 Weight는 모든 스레드가 같은 토큰 버킷을 공유하므로 한도를 넘지 않음
+    //
+    // 다운로드는 Weight 한도가 병목이고 심볼마다 메모리를 많이 쓰므로,
+    // 순서대로 처리
+    const size_t worker_count =
+        operation == "download"
+            ? 1
+            : min<size_t>(unique_symbol_names.size(),
+                          max(1U, min(4U, thread::hardware_concurrency())));
+
+    atomic<size_t> next_symbol_idx = 0;
+    const auto run_worker = [&] {
+      while (!IsStopRequested()) {
+        const size_t symbol_idx = next_symbol_idx.fetch_add(1);
+        if (symbol_idx >= unique_symbol_names.size()) {
           return;
         }
 
-        const auto& timeframe = get<0>(bar_data_config);
-        const auto& klines_directory = get<1>(bar_data_config);
-        const auto& bar_data_type = get<2>(bar_data_config);
+        // 심볼 하나의 바 데이터와 펀딩 비율 처리
+        const auto& symbol_name = unique_symbol_names[symbol_idx];
 
         try {
-          if (bar_data_type == "마크 가격") {
-            if (operation == "download") {
-              FetchMarkPriceKlines(symbol_name, timeframe, klines_directory);
-            } else {
-              UpdateMarkPriceKlines(symbol_name, timeframe, klines_directory);
+          // 바 데이터 처리
+          for (const auto& bar_data_config : bar_data_configs) {
+            if (IsStopRequested()) {
+              return;
             }
-          } else {
-            // 트레이딩/참조/돋보기 바 데이터는 전부 연속 선물 klines
-            if (operation == "download") {
-              FetchContinuousKlines(symbol_name, timeframe, klines_directory);
-            } else {
-              UpdateContinuousKlines(symbol_name, timeframe, klines_directory);
+
+            const auto& timeframe = get<0>(bar_data_config);
+            const auto& klines_directory = get<1>(bar_data_config);
+            const auto& bar_data_type = get<2>(bar_data_config);
+
+            try {
+              if (bar_data_type == "마크 가격") {
+                if (operation == "download") {
+                  FetchMarkPriceKlines(symbol_name, timeframe,
+                                       klines_directory);
+                } else {
+                  UpdateMarkPriceKlines(symbol_name, timeframe,
+                                        klines_directory);
+                }
+              } else {
+                // 트레이딩/참조/돋보기 바 데이터는 전부 연속 선물 klines
+                if (operation == "download") {
+                  FetchContinuousKlines(symbol_name, timeframe,
+                                        klines_directory);
+                } else {
+                  UpdateContinuousKlines(symbol_name, timeframe,
+                                         klines_directory);
+                }
+              }
+            } catch (...) {
+              if (bar_data_type == "마크 가격") {
+                if (operation == "download") {
+                  logger_->Log(
+                      ERROR_L,
+                      format(
+                          "[{}] 마크 가격 캔들스틱 파일 생성이 실패했습니다.",
+                          symbol_name),
+                      __FILE__, __LINE__, true);
+                } else {
+                  logger_->Log(ERROR_L,
+                               format("[{}] 마크 가격 캔들스틱 파일 업데이트가 "
+                                      "실패했습니다.",
+                                      symbol_name),
+                               __FILE__, __LINE__, true);
+                }
+              } else {
+                if (operation == "download") {
+                  logger_->Log(ERROR_L,
+                               format("[{} {}] 연속 선물 캔들스틱 파일 생성이 "
+                                      "실패했습니다.",
+                                      symbol_name, timeframe),
+                               __FILE__, __LINE__, true);
+                } else {
+                  logger_->Log(ERROR_L,
+                               format("[{} {}] 연속 선물 캔들스틱 파일 "
+                                      "업데이트가 실패했습니다.",
+                                      symbol_name, timeframe),
+                               __FILE__, __LINE__, true);
+                }
+              }
             }
           }
-        } catch (...) {
-          if (bar_data_type == "마크 가격") {
+
+          // 펀딩 비율 처리
+          try {
             if (operation == "download") {
+              FetchFundingRates(symbol_name, funding_rates_directory);
+            } else {
+              UpdateFundingRates(symbol_name, funding_rates_directory);
+            }
+          } catch (...) {
+            if (operation == "download") {
+              logger_->Log(ERROR_L,
+                           format("[{}] 펀딩 비율 파일 생성이 실패했습니다.",
+                                  symbol_name),
+                           __FILE__, __LINE__, true);
+            } else {
               logger_->Log(
                   ERROR_L,
-                  format("[{}] 마크 가격 캔들스틱 파일 생성이 실패했습니다.",
+                  format("[{}] 펀딩 비율 파일 업데이트가 실패했습니다.",
                          symbol_name),
                   __FILE__, __LINE__, true);
-            } else {
-              logger_->Log(
-                  ERROR_L,
-                  format(
-                      "[{}] 마크 가격 캔들스틱 파일 업데이트가 실패했습니다.",
-                      symbol_name),
-                  __FILE__, __LINE__, true);
-            }
-          } else {
-            if (operation == "download") {
-              logger_->Log(
-                  ERROR_L,
-                  format("[{} {}] 연속 선물 캔들스틱 파일 생성이 실패했습니다.",
-                         symbol_name, timeframe),
-                  __FILE__, __LINE__, true);
-            } else {
-              logger_->Log(ERROR_L,
-                           format("[{} {}] 연속 선물 캔들스틱 파일 "
-                                  "업데이트가 실패했습니다.",
-                                  symbol_name, timeframe),
-                           __FILE__, __LINE__, true);
             }
           }
-        }
-      }
-
-      // 펀딩 비율 처리
-      try {
-        if (operation == "download") {
-          FetchFundingRates(symbol_name, funding_rates_directory);
-        } else {
-          UpdateFundingRates(symbol_name, funding_rates_directory);
-        }
-      } catch (...) {
-        if (operation == "download") {
-          logger_->Log(
-              ERROR_L,
-              format("[{}] 펀딩 비율 파일 생성이 실패했습니다.", symbol_name),
-              __FILE__, __LINE__, true);
-        } else {
+        } catch (const std::exception& e) {
           logger_->Log(ERROR_L,
-                       format("[{}] 펀딩 비율 파일 업데이트가 실패했습니다.",
-                              symbol_name),
+                       format("[{}] 바 데이터 처리 중 오류가 발생했습니다: {}",
+                              unique_symbol_names[symbol_idx], e.what()),
+                       __FILE__, __LINE__, true);
+        } catch (...) {
+          logger_->Log(ERROR_L,
+                       format("[{}] 바 데이터 처리 중 오류가 발생했습니다.",
+                              unique_symbol_names[symbol_idx]),
                        __FILE__, __LINE__, true);
         }
       }
+    };
+
+    if (worker_count <= 1) {
+      run_worker();
+    } else {
+      vector<thread> workers;
+      workers.reserve(worker_count);
+      for (size_t worker_idx = 0; worker_idx < worker_count; worker_idx++) {
+        workers.emplace_back(run_worker);
+      }
+
+      for (auto& worker : workers) {
+        worker.join();
+      }
+    }
+
+    if (IsStopRequested()) {
+      const string& msg = operation == "download"
+                              ? "바 데이터 다운로드가 중지되었습니다."
+                              : "바 데이터 업데이트가 중지되었습니다.";
+      cout << msg << endl;
+      ResetCores();
+      return;
     }
 
     // 엔진 코어 초기화

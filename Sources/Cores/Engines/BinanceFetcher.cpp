@@ -160,6 +160,13 @@ void BinanceFetcher::TokenBucket::Acquire(double weight) {
   tokens_ -= weight;
 }
 
+double BinanceFetcher::TokenBucket::GetAvailableTokens() {
+  unique_lock lock(mutex_);
+  refill();
+
+  return tokens_;
+}
+
 void BinanceFetcher::TokenBucket::refill() {
   const auto now = chrono::steady_clock::now();
   const chrono::duration<double> elapsed = now - last_refill_;
@@ -212,6 +219,7 @@ void BinanceFetcher::FetchContinuousKlines(
 
   RET_IF_STOP_REQUESTED()
 
+  // 요청 개수는 버킷 여유에 따라 1000개 또는 499개 (FetchKlines 참고)
   const unordered_map<string, string>& params = {{"pair", symbol},
                                                  {"contractType", "PERPETUAL"},
                                                  {"interval", timeframe},
@@ -254,9 +262,9 @@ void BinanceFetcher::FetchContinuousKlines(
   const auto& end = chrono::high_resolution_clock::now();
   logger_->Log(
       INFO_L,
-      "소요 시간: " +
-          FormatTimeDiff(
-              duration_cast<chrono::milliseconds>(end - start).count()),
+      format("[{} {}] 소요 시간: {}", symbol, timeframe_filename,
+             FormatTimeDiff(
+                 duration_cast<chrono::milliseconds>(end - start).count())),
       __FILE__, __LINE__, true);
 
   Engine::LogSeparator(true);
@@ -310,11 +318,12 @@ void BinanceFetcher::UpdateContinuousKlines(
       GetCellValue(klines_file, "Open Time", klines_file->num_rows() - 1));
   const string& start_time = to_string(end_open_time + 1);
 
-  const unordered_map<string, string>& params = {{"pair", symbol},
-                                                 {"contractType", "PERPETUAL"},
-                                                 {"interval", timeframe},
-                                                 {"startTime", start_time},
-                                                 {"limit", "1000"}};
+  const unordered_map<string, string>& params = {
+      {"pair", symbol},
+      {"contractType", "PERPETUAL"},
+      {"interval", timeframe},
+      {"startTime", start_time},
+      {"limit", GetUpdateKlinesLimit(end_open_time, timeframe)}};
 
   RET_IF_STOP_REQUESTED()
 
@@ -363,9 +372,9 @@ void BinanceFetcher::UpdateContinuousKlines(
   const auto& end = chrono::high_resolution_clock::now();
   logger_->Log(
       INFO_L,
-      "소요 시간: " +
-          FormatTimeDiff(
-              duration_cast<chrono::milliseconds>(end - start).count()),
+      format("[{} {}] 소요 시간: {}", symbol, filename_timeframe,
+             FormatTimeDiff(
+                 duration_cast<chrono::milliseconds>(end - start).count())),
       __FILE__, __LINE__, true);
 
   Engine::LogSeparator(true);
@@ -409,6 +418,7 @@ void BinanceFetcher::FetchMarkPriceKlines(
 
   RET_IF_STOP_REQUESTED()
 
+  // 요청 개수는 버킷 여유에 따라 1000개 또는 499개 (FetchKlines 참고)
   const unordered_map<string, string>& params = {{"symbol", symbol},
                                                  {"interval", timeframe},
                                                  {"startTime", "0"},
@@ -452,9 +462,9 @@ void BinanceFetcher::FetchMarkPriceKlines(
   const auto& end = chrono::high_resolution_clock::now();
   logger_->Log(
       INFO_L,
-      "소요 시간: " +
-          FormatTimeDiff(
-              duration_cast<chrono::milliseconds>(end - start).count()),
+      format("[{} {}] 소요 시간: {}", symbol, timeframe_filename,
+             FormatTimeDiff(
+                 duration_cast<chrono::milliseconds>(end - start).count())),
       __FILE__, __LINE__, true);
 
   Engine::LogSeparator(true);
@@ -508,10 +518,11 @@ void BinanceFetcher::UpdateMarkPriceKlines(
       GetCellValue(klines_file, "Open Time", klines_file->num_rows() - 1));
   const string& start_time = to_string(end_open_time + 1);
 
-  const unordered_map<string, string>& params = {{"symbol", symbol},
-                                                 {"interval", timeframe},
-                                                 {"startTime", start_time},
-                                                 {"limit", "1000"}};
+  const unordered_map<string, string>& params = {
+      {"symbol", symbol},
+      {"interval", timeframe},
+      {"startTime", start_time},
+      {"limit", GetUpdateKlinesLimit(end_open_time, timeframe)}};
 
   RET_IF_STOP_REQUESTED()
 
@@ -560,9 +571,9 @@ void BinanceFetcher::UpdateMarkPriceKlines(
   const auto& end = chrono::high_resolution_clock::now();
   logger_->Log(
       INFO_L,
-      "소요 시간: " +
-          FormatTimeDiff(
-              duration_cast<chrono::milliseconds>(end - start).count()),
+      format("[{} {}] 소요 시간: {}", symbol, filename_timeframe,
+             FormatTimeDiff(
+                 duration_cast<chrono::milliseconds>(end - start).count())),
       __FILE__, __LINE__, true);
 
   Engine::LogSeparator(true);
@@ -645,9 +656,9 @@ void BinanceFetcher::FetchFundingRates(
   const auto& end = chrono::high_resolution_clock::now();
   logger_->Log(
       INFO_L,
-      "소요 시간: " +
-          FormatTimeDiff(
-              duration_cast<chrono::milliseconds>(end - start).count()),
+      format("[{}] 소요 시간: {}", symbol,
+             FormatTimeDiff(
+                 duration_cast<chrono::milliseconds>(end - start).count())),
       __FILE__, __LINE__, true);
 
   Engine::LogSeparator(true);
@@ -768,9 +779,9 @@ void BinanceFetcher::UpdateFundingRates(
   const auto& end = chrono::high_resolution_clock::now();
   logger_->Log(
       INFO_L,
-      "소요 시간: " +
-          FormatTimeDiff(
-              duration_cast<chrono::milliseconds>(end - start).count()),
+      format("[{}] 소요 시간: {}", symbol,
+             FormatTimeDiff(
+                 duration_cast<chrono::milliseconds>(end - start).count())),
       __FILE__, __LINE__, true);
 
   Engine::LogSeparator(true);
@@ -830,6 +841,31 @@ future<vector<json>> BinanceFetcher::FetchKlines(
     deque<json> result;
     auto param = params;
 
+    // 500개 이상을 요청하면 버킷 여유에 따라 요청 개수 선택
+    // - 여유가 있으면 1000개 (Weight 5):
+    //   응답 대기 시간이 병목이므로 요청 수를 줄임
+    // - 여유가 없으면 499개 (Weight 2):
+    //   Weight 한도가 병목이므로 Weight당 가장 많은 바를 받음
+    //   (1000개 대비 같은 Weight로 25% 더 받음)
+    const auto limit_it = param.find("limit");
+    const int requested_limit =
+        limit_it == param.end() ? 500 : stoi(limit_it->second);
+    const bool adaptive_limit = requested_limit >= 500;
+
+    // 로그용 요청 대상 (심볼을 여러 개 동시에 받을 때 구분용)
+    string target;
+    if (const auto pair_it = param.find("pair"); pair_it != param.end()) {
+      target = pair_it->second;
+    } else if (const auto symbol_it = param.find("symbol");
+               symbol_it != param.end()) {
+      target = symbol_it->second;
+    }
+
+    if (const auto interval_it = param.find("interval");
+        interval_it != param.end()) {
+      target += " " + interval_it->second;
+    }
+
     while (true) {
       // 중지 요청 확인
       if (Backtesting::IsStopRequested()) {
@@ -837,7 +873,20 @@ future<vector<json>> BinanceFetcher::FetchKlines(
       }
 
       try {
-        AcquireBinanceWeight(5.0);
+        int limit = requested_limit;
+        if (adaptive_limit) {
+          limit = TokenBucket::GetBinanceLimiter().GetAvailableTokens() >= 100.0
+                      ? 1000
+                      : 499;
+          param["limit"] = to_string(limit);
+        }
+
+        // 요청 한 번의 최대 개수에 따른 바이낸스 Klines 요청 Weight
+        // [1, 100): 1, [100, 500): 2, [500, 1000]: 5, 1000 초과: 10
+        AcquireBinanceWeight(limit < 100     ? 1.0
+                             : limit < 500   ? 2.0
+                             : limit <= 1000 ? 5.0
+                                             : 10.0);
 
         // fetched_future를 미리 받아둠
         auto fetched_future = Fetch(url, param);
@@ -857,7 +906,7 @@ future<vector<json>> BinanceFetcher::FetchKlines(
         }
 
         logger_->Log(INFO_L,
-                     format("[{} - {}] 요청 완료",
+                     format("[{}] [{} - {}] 요청 완료", target,
                             UtcTimestampToUtcDatetime(
                                 fetched_data.front().at(0).get<int64_t>()),
                             UtcTimestampToUtcDatetime(
@@ -882,6 +931,17 @@ future<vector<json>> BinanceFetcher::FetchKlines(
           // 다음 endTime은 첫 startTime의 앞 시각
           param["endTime"] = to_string(result.front().at(0).get<int64_t>() - 1);
         }
+
+        // 요청한 개수보다 적게 왔고 마지막 바가 아직 진행 중인 바이면
+        // 최신 데이터까지 받은 것이므로, 빈 응답을 확인하는 추가 요청은 생략
+        // (그 외에는 빈 응답이 올 때까지 요청)
+        if (forward && static_cast<int>(fetched_data.size()) < limit &&
+            fetched_data.back().at(6).get<int64_t>() >=
+                chrono::duration_cast<chrono::milliseconds>(
+                    chrono::system_clock::now().time_since_epoch())
+                    .count()) {
+          break;
+        }
       } catch (const exception& e) {
         logger_->Log(ERROR_L, "데이터를 요청하는 중 에러가 발생했습니다.",
                      __FILE__, __LINE__, true);
@@ -893,17 +953,29 @@ future<vector<json>> BinanceFetcher::FetchKlines(
     if (!result.empty()) {
       logger_->Log(
           INFO_L,
-          format("[{} - {}] 기간의 데이터가 요청 완료 되었습니다.",
+          format("[{}] [{} - {}] 기간의 데이터가 요청 완료 되었습니다.", target,
                  UtcTimestampToUtcDatetime(result.front().at(0).get<int64_t>()),
                  UtcTimestampToUtcDatetime(result.back().at(6).get<int64_t>())),
           __FILE__, __LINE__, true);
     } else {
-      logger_->Log(INFO_L, "요청한 데이터가 비어있습니다.", __FILE__, __LINE__,
-                   true);
+      logger_->Log(INFO_L, format("[{}] 요청한 데이터가 비어있습니다.", target),
+                   __FILE__, __LINE__, true);
     }
 
     return vector(result.begin(), result.end());
   });
+}
+
+string BinanceFetcher::GetUpdateKlinesLimit(const int64_t last_open_time,
+                                            const string& timeframe) {
+  const int64_t now = chrono::duration_cast<chrono::milliseconds>(
+                          chrono::system_clock::now().time_since_epoch())
+                          .count();
+  const int64_t expected_bars =
+      max<int64_t>((now - last_open_time) / ParseTimeframe(timeframe) + 1, 1);
+
+  // 바가 많으면 다운로드와 같이 버킷 여유에 따라 1000개 또는 499개로 요청
+  return expected_bars < 100 ? "99" : "1000";
 }
 
 future<vector<json>> BinanceFetcher::FetchContinuousFundingRates(
@@ -1189,8 +1261,8 @@ int64_t BinanceFetcher::GetServerTime() {
 
     return Fetch(server_time_url_).get()["serverTime"];
   } catch (const exception& e) {
-    logger_->Log(ERROR_L, "서버 시각 요청이 실패했습니다.", __FILE__,
-                 __LINE__, true);
+    logger_->Log(ERROR_L, "서버 시각 요청이 실패했습니다.", __FILE__, __LINE__,
+                 true);
 
     throw runtime_error(e.what());
   }
