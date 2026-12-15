@@ -78,16 +78,6 @@ namespace backtesting::utils {
     const string& file_path, const vector<int>& column_indices = {});
 
 /**
- * 여러 Parquet 파일을 병렬로 읽어들이는 함수
- *
- * @param file_paths 읽을 Parquet 파일들의 경로 목록
- * @param column_indices 읽을 컬럼의 인덱스 목록
- * @return 변환된 테이블들을 포함하는 vector
- */
-[[nodiscard]] BACKTESTING_API vector<shared_ptr<arrow::Table>> ReadParquetBatch(
-    const vector<string>& file_paths, const vector<int>& column_indices);
-
-/**
  * Parquet 파일 메타데이터 캐시를 정리하는 함수
  */
 BACKTESTING_API void ClearParquetMetadataCache();

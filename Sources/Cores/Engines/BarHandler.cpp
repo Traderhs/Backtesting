@@ -1,5 +1,6 @@
 // 표준 라이브러리
 #include <algorithm>
+#include <array>
 #include <execution>
 #include <format>
 #include <memory>
@@ -7,7 +8,13 @@
 #include <ranges>
 
 // 외부 라이브러리
+#include "arrow/array/array_primitive.h"
+#include "arrow/io/file.h"
+#include "arrow/record_batch.h"
 #include "arrow/table.h"
+#include "parquet/arrow/reader.h"
+#include "parquet/file_reader.h"
+#include "parquet/properties.h"
 
 // 파일 헤더
 #include "Engines/BarHandler.hpp"
@@ -90,93 +97,276 @@ void BarHandler::AddBarData(const vector<string>& symbol_names,
                format("{} 바 데이터 추가를 시작합니다.", bar_data_type_str),
                __FILE__, __LINE__, true);
 
-  // 지정된 인덱스 순서대로 필요한 컬럼만 읽기
-  const vector<int>& original_columns = {
-      open_time_column, open_column,   high_column,      low_column,
-      close_column,     volume_column, close_time_column};
+  // 지정된 인덱스 순서의 열
+  const array columns = {open_time_column, open_column,  high_column,
+                         low_column,       close_column, volume_column,
+                         close_time_column};
 
-  // 배치로 모든 Parquet 파일을 병렬 읽기
-  const vector<shared_ptr<arrow::Table>>& bar_data_tables =
-      ReadParquetBatch(file_paths, original_columns);
+  // 마크 가격의 거래량은 엔진에서 사용하지 않으므로 읽지 않음 (0으로 채움)
+  const bool read_volume = bar_data_type != MARK_PRICE;
 
-  // 타임프레임 계산 및 검증을 병렬로 수행
-  const size_t num_symbols = symbol_names.size();
-
-  // 전처리 결과를 저장할 구조체
-  struct BarDataInfo {
+  // 심볼별 읽기 결과를 저장할 구조체
+  struct LoadedBarData {
+    BarVector bars;
     string timeframe;
     bool success = false;
     string error_message;
   };
 
-  vector<BarDataInfo> bar_data_infos(num_symbols);
+  const size_t num_symbols = symbol_names.size();
+  vector<LoadedBarData> loaded_bar_data(num_symbols);
   vector<size_t> indices(num_symbols);
   iota(indices.begin(), indices.end(), 0);
 
-  // 병렬 전처리: execution policy 사용
-  for_each(execution::par_unseq, indices.begin(), indices.end(),
-           [&](const size_t symbol_idx) {
-             try {
-               RET_IF_STOP_REQUESTED()
+  // 병렬 처리: 파일마다 바 배열로 바로 읽고 타임프레임 계산 및 검증
+  for_each(
+      execution::par, indices.begin(), indices.end(),
+      [&](const size_t symbol_idx) {
+        auto& loaded = loaded_bar_data[symbol_idx];
 
-               if (!bar_data_tables[symbol_idx]) {
-                 bar_data_infos[symbol_idx].success = false;
-                 bar_data_infos[symbol_idx].error_message = "파일 읽기 실패";
-                 return;
-               }
+        try {
+          RET_IF_STOP_REQUESTED()
 
-               // 타임프레임 계산 (컬럼 프로젝션 후 Open Time의 인덱스는 0)
-               bar_data_infos[symbol_idx].timeframe =
-                   CalculateTimeframe(bar_data_tables[symbol_idx], 0);
+          // 파일의 바 열들을 작은 배치 단위로 읽어 바 배열로 바로 변환
+          // - 파일 전체를 Arrow 테이블로 읽은 뒤 복사하지 않으므로,
+          //   로딩 중 최대 메모리는 바 배열 + 배치 하나 크기로 제한됨
+          // - 배치 버퍼가 작아 힙에서 재사용되므로,
+          //   행 그룹마다 큰 버퍼를 새로 할당하며 생기는
+          //   페이지 폴트(커널 시간)가 없음
+          // - 파일은 작은 버퍼 스트림으로 순차 읽기
+          //   (메모리 맵 페이지 폴트 방지)
+          // - 여러 파일을 병렬로 읽으므로 파일 하나는 단일 스레드로 디코딩
+          const auto& file_path = file_paths[symbol_idx];
 
-               // 타임프레임 유효성 검증
-               IsValidTimeframeBetweenBars(bar_data_infos[symbol_idx].timeframe,
-                                           bar_data_type);
+          // 파일 열기
+          const auto& file_result = arrow::io::ReadableFile::Open(file_path);
 
-               bar_data_infos[symbol_idx].success = true;
+          if (!file_result.ok()) {
+            string log_path = file_path;
+            ranges::replace(log_path, '\\', '/');
 
-             } catch (const std::exception& e) {
-               bar_data_infos[symbol_idx].success = false;
-               bar_data_infos[symbol_idx].error_message = e.what();
+            throw runtime_error(
+                format("Parquet 파일 [{}]을(를) 열 수 없습니다.", log_path));
+          }
 
-             } catch (...) {
-               bar_data_infos[symbol_idx].success = false;
-               bar_data_infos[symbol_idx].error_message =
-                   "알 수 없는 오류가 발생했습니다.";
-             }
-           });
+          // Parquet Reader 속성 (작은 버퍼로 순차 읽기)
+          parquet::ReaderProperties reader_props =
+              parquet::default_reader_properties();
+          reader_props.enable_buffered_stream();
+          reader_props.set_buffer_size(1 << 20);  // 1MB
+
+          // Arrow Reader 속성
+          // (작은 배치, 파일 단위 병렬이므로 내부 스레드 미사용)
+          constexpr int64_t batch_rows = 32768;
+          parquet::ArrowReaderProperties arrow_props;
+          arrow_props.set_use_threads(false);
+          arrow_props.set_batch_size(batch_rows);
+          arrow_props.set_pre_buffer(false);  // 파일 전체를 미리 읽어 두지 않음
+
+          unique_ptr<parquet::arrow::FileReader> reader;
+          PARQUET_THROW_NOT_OK(parquet::arrow::FileReader::Make(
+              arrow::default_memory_pool(),
+              parquet::ParquetFileReader::Open(file_result.ValueOrDie(),
+                                               reader_props),
+              arrow_props, &reader));
+
+          // 열 인덱스와 데이터 타입 검사
+          shared_ptr<arrow::Schema> schema;
+          PARQUET_THROW_NOT_OK(reader->GetSchema(&schema));
+
+          constexpr const char* column_names[7] = {
+              "Open Time", "Open",   "High",      "Low",
+              "Close",     "Volume", "Close Time"};
+
+          for (int column_order = 0; column_order < 7; column_order++) {
+            const int column = columns[column_order];
+
+            if (column < 0 || column >= schema->num_fields()) {
+              throw InvalidValue(format(
+                  "[{}] 데이터로 지정된 열 인덱스 [{}]이(가) 데이터 열 범위 "
+                  "[0 - {}]를 벗어났습니다.",
+                  column_names[column_order], column,
+                  schema->num_fields() - 1));
+            }
+
+            const bool is_time_column = column_order == 0 || column_order == 6;
+            if (const auto type_id = schema->field(column)->type()->id();
+                is_time_column ? type_id != arrow::Type::INT64
+                               : type_id != arrow::Type::DOUBLE) {
+              throw InvalidValue(format(
+                  "[{}] 데이터로 사용되는 인덱스 {}의 데이터 타입이 {}이(가) "
+                  "아닙니다. 현재 타입: {}",
+                  column_names[column_order], column,
+                  is_time_column ? "Int64_t" : "Double",
+                  schema->field(column)->type()->ToString()));
+            }
+          }
+
+          // 읽을 열 목록 (중복 제거)과 각 바 항목의 배치 내 열 위치
+          vector<int> read_columns;
+          array<int, 7> batch_positions{};
+          batch_positions.fill(-1);
+
+          for (int column_order = 0; column_order < 7; column_order++) {
+            if (column_order == 5 && !read_volume) {
+              continue;
+            }
+
+            const auto it = ranges::find(read_columns, columns[column_order]);
+            batch_positions[column_order] =
+                static_cast<int>(it - read_columns.begin());
+
+            if (it == read_columns.end()) {
+              read_columns.push_back(columns[column_order]);
+            }
+          }
+
+          vector<int> row_groups(reader->num_row_groups());
+          iota(row_groups.begin(), row_groups.end(), 0);
+
+          auto batch_reader_result =
+              reader->GetRecordBatchReader(row_groups, read_columns);
+          if (!batch_reader_result.ok()) {
+            throw runtime_error(batch_reader_result.status().ToString());
+          }
+
+          const auto batch_reader = std::move(batch_reader_result).ValueOrDie();
+
+          const int64_t total_rows =
+              reader->parquet_reader()->metadata()->num_rows();
+          BarVector bars(static_cast<size_t>(total_rows));
+
+          int64_t offset = 0;
+          while (true) {
+            shared_ptr<arrow::RecordBatch> batch;
+            if (const auto status = batch_reader->ReadNext(&batch);
+                !status.ok()) {
+              throw runtime_error(status.ToString());
+            }
+
+            if (batch == nullptr) {
+              break;
+            }
+
+            const int64_t num_rows = batch->num_rows();
+            if (offset + num_rows > total_rows) [[unlikely]] {
+              throw runtime_error(
+                  format("Parquet 파일 [{}]의 행 수가 메타데이터와 다릅니다.",
+                         file_path));
+            }
+
+            const auto int64_values = [&](const int column_order) {
+              return static_pointer_cast<arrow::Int64Array>(
+                         batch->column(batch_positions[column_order]))
+                  ->raw_values();
+            };
+
+            const auto double_values = [&](const int column_order) {
+              return static_pointer_cast<arrow::DoubleArray>(
+                         batch->column(batch_positions[column_order]))
+                  ->raw_values();
+            };
+
+            const int64_t* open_time_data = int64_values(0);
+            const double* open_data = double_values(1);
+            const double* high_data = double_values(2);
+            const double* low_data = double_values(3);
+            const double* close_data = double_values(4);
+            const double* volume_data =
+                read_volume ? double_values(5) : nullptr;
+            const int64_t* close_time_data = int64_values(6);
+
+            Bar* target = bars.data() + offset;
+
+            if (volume_data != nullptr) {
+              for (int64_t row = 0; row < num_rows; row++) {
+                target[row] = {open_time_data[row], open_data[row],
+                               high_data[row],      low_data[row],
+                               close_data[row],     volume_data[row],
+                               close_time_data[row]};
+              }
+            } else {
+              for (int64_t row = 0; row < num_rows; row++) {
+                target[row] = {open_time_data[row], open_data[row],
+                               high_data[row],      low_data[row],
+                               close_data[row],     0.0,
+                               close_time_data[row]};
+              }
+            }
+
+            offset += num_rows;
+          }
+
+          if (offset != total_rows) [[unlikely]] {
+            throw runtime_error(format(
+                "Parquet 파일 [{}]에서 읽은 행 수가 메타데이터와 다릅니다.",
+                file_path));
+          }
+
+          loaded.bars = std::move(bars);
+
+          if (loaded.bars.empty()) {
+            throw runtime_error("바 데이터가 비어있습니다.");
+          }
+
+          // 타임프레임 계산
+          loaded.timeframe = CalculateTimeframe(loaded.bars);
+
+          // 타임프레임 유효성 검증
+          IsValidTimeframeBetweenBars(loaded.timeframe, bar_data_type);
+
+          loaded.success = true;
+        } catch (const std::exception& e) {
+          loaded.success = false;
+          loaded.error_message = e.what();
+        } catch (...) {
+          loaded.success = false;
+          loaded.error_message = "알 수 없는 오류가 발생했습니다.";
+        }
+      });
 
   // 순차적으로 데이터 추가
   for (size_t symbol_idx = 0; symbol_idx < num_symbols; symbol_idx++) {
     BRK_IF_STOP_REQUESTED()
 
-    if (!bar_data_infos[symbol_idx].success) {
+    auto& loaded = loaded_bar_data[symbol_idx];
+    if (!loaded.success) {
       throw runtime_error(format("[{}] {}", symbol_names[symbol_idx],
-                                 bar_data_infos[symbol_idx].error_message));
+                                 loaded.error_message.empty()
+                                     ? "파일 읽기 실패"
+                                     : loaded.error_message));
     }
 
     const auto& symbol_name = symbol_names[symbol_idx];
     const auto& file_path = file_paths[symbol_idx];
-    const auto& bar_data = bar_data_tables[symbol_idx];  // 배치 읽기 결과 사용
-    const auto& bar_data_timeframe = bar_data_infos[symbol_idx].timeframe;
+    const auto& bar_data_timeframe = loaded.timeframe;
 
-    // 데이터 추가 (새 인덱스 사용)
-    // 컬럼 프로젝션 사용 후 인덱스가 0부터 재배치됨
+    // 로그용 데이터 기간 (바 배열 이동 전 저장)
+    const int64_t first_open_time = loaded.bars.front().open_time;
+    const int64_t last_close_time = loaded.bars.back().close_time;
+
     switch (bar_data_type) {
       case TRADING: {
-        trading_bar_data_->SetBarData(symbol_name, bar_data_timeframe,
-                                      file_path, bar_data, 0, 1, 2, 3, 4, 5, 6);
-
+        // 트레이딩 바와 같은 타임프레임의 참조 바는 같은 데이터이므로
+        // 복사하지 않고 트레이딩 바 데이터를 공유 (인덱스는 따로 진행)
         if (const auto& timeframe_it =
                 reference_bar_data_.find(bar_data_timeframe);
             timeframe_it == reference_bar_data_.end()) {
-          reference_bar_data_[bar_data_timeframe] =
-              make_shared<BarData>("참조");
+          reference_bar_data_[bar_data_timeframe] = trading_bar_data_;
         }
 
-        reference_bar_data_[bar_data_timeframe]->SetBarData(
-            symbol_name, bar_data_timeframe, file_path, bar_data, 0, 1, 2, 3, 4,
-            5, 6);
+        if (const auto& reference_bar_data =
+                reference_bar_data_[bar_data_timeframe];
+            reference_bar_data == trading_bar_data_) {
+          trading_bar_data_->SetBarData(symbol_name, bar_data_timeframe,
+                                        file_path, std::move(loaded.bars));
+        } else {
+          // 같은 타임프레임의 참조 바가 먼저 따로 추가된 경우는 복사
+          trading_bar_data_->SetBarData(symbol_name, bar_data_timeframe,
+                                        file_path, BarVector(loaded.bars));
+          reference_bar_data->SetBarData(symbol_name, bar_data_timeframe,
+                                         file_path, std::move(loaded.bars));
+        }
 
         trading_index_.push_back(0);
         reference_index_[bar_data_timeframe].push_back(0);
@@ -185,8 +375,7 @@ void BarHandler::AddBarData(const vector<string>& symbol_names,
 
       case MAGNIFIER: {
         magnifier_bar_data_->SetBarData(symbol_name, bar_data_timeframe,
-                                        file_path, bar_data, 0, 1, 2, 3, 4, 5,
-                                        6);
+                                        file_path, std::move(loaded.bars));
 
         magnifier_index_.push_back(0);
         break;
@@ -198,11 +387,33 @@ void BarHandler::AddBarData(const vector<string>& symbol_names,
             timeframe_it == reference_bar_data_.end()) {
           reference_bar_data_[bar_data_timeframe] =
               make_shared<BarData>("참조");
+        } else if (timeframe_it->second == trading_bar_data_) {
+          // 트레이딩 바와 공유하던 참조 바에 추가하는 경우는,
+          // 트레이딩 바 데이터가 바뀌지 않도록 공유를 풀고 별도 복사본에 추가
+          const auto copied_bar_data = make_shared<BarData>("참조");
+          for (int copied_symbol_idx = 0;
+               copied_symbol_idx < trading_bar_data_->GetNumSymbols();
+               copied_symbol_idx++) {
+            const auto num_bars =
+                trading_bar_data_->GetNumBars(copied_symbol_idx);
+            BarVector copied_bars(num_bars);
+            for (size_t bar_idx = 0; bar_idx < num_bars; bar_idx++) {
+              copied_bars[bar_idx] =
+                  trading_bar_data_->GetBar(copied_symbol_idx, bar_idx);
+            }
+
+            copied_bar_data->SetBarData(
+                trading_bar_data_->GetSafeSymbolName(copied_symbol_idx),
+                bar_data_timeframe,
+                trading_bar_data_->GetBarDataPath(copied_symbol_idx),
+                std::move(copied_bars));
+          }
+
+          timeframe_it->second = copied_bar_data;
         }
 
         reference_bar_data_[bar_data_timeframe]->SetBarData(
-            symbol_name, bar_data_timeframe, file_path, bar_data, 0, 1, 2, 3, 4,
-            5, 6);
+            symbol_name, bar_data_timeframe, file_path, std::move(loaded.bars));
 
         reference_index_[bar_data_timeframe].push_back(0);
         break;
@@ -210,22 +421,22 @@ void BarHandler::AddBarData(const vector<string>& symbol_names,
 
       case MARK_PRICE: {
         mark_price_bar_data_->SetBarData(symbol_name, bar_data_timeframe,
-                                         file_path, bar_data, 0, 1, 2, 3, 4, 5,
-                                         6);
+                                         file_path, std::move(loaded.bars));
 
         mark_price_index_.push_back(0);
         break;
       }
     }
 
+    // 이동 후 남은 바 배열 메모리 해제
+    loaded.bars = BarVector();
+
     logger_->Log(
         INFO_L,
         format("[{} - {}] 기간의 [{} {}]이(가) {} 바 데이터로 추가되었습니다.",
-               UtcTimestampToUtcDatetime(
-                   any_cast<int64_t>(GetCellValue(bar_data, 0, 0))),
-               UtcTimestampToUtcDatetime(any_cast<int64_t>(
-                   GetCellValue(bar_data, 6, bar_data->num_rows() - 1))),
-               symbol_name, bar_data_timeframe, bar_data_type_str),
+               UtcTimestampToUtcDatetime(first_open_time),
+               UtcTimestampToUtcDatetime(last_close_time), symbol_name,
+               bar_data_timeframe, bar_data_type_str),
         __FILE__, __LINE__, true);
   }
 }
@@ -389,29 +600,20 @@ void BarHandler::ResetBarHandler() {
   }
 }
 
-string BarHandler::CalculateTimeframe(const shared_ptr<arrow::Table>& bar_data,
-                                      const int open_time_column) {
-  const auto num_bars = bar_data->num_rows();
+string BarHandler::CalculateTimeframe(const BarVector& bars) {
+  const auto num_bars = static_cast<int64_t>(bars.size());
 
   // 앞뒤 10개 데이터를 비교해서 타임프레임을 구함
   vector<int64_t> time_diffs;
 
   // 앞 10개 차이 계산
-  for (auto i = 1; i <= 10 && i < num_bars; i++) {
-    const auto fst_open_time = any_cast<int64_t>(
-        GetCellValue(bar_data, open_time_column, static_cast<int64_t>(i - 1)));
-    const auto snd_open_time = any_cast<int64_t>(
-        GetCellValue(bar_data, open_time_column, static_cast<int64_t>(i)));
-    time_diffs.push_back(snd_open_time - fst_open_time);
+  for (int64_t i = 1; i <= 10 && i < num_bars; i++) {
+    time_diffs.push_back(bars[i].open_time - bars[i - 1].open_time);
   }
 
   // 뒤 10개 차이 계산
-  for (auto i = num_bars - 1; i >= num_bars - 10 && i > 0; i--) {
-    const auto fst_open_time = any_cast<int64_t>(
-        GetCellValue(bar_data, open_time_column, static_cast<int64_t>(i - 1)));
-    const auto snd_open_time = any_cast<int64_t>(
-        GetCellValue(bar_data, open_time_column, static_cast<int64_t>(i)));
-    time_diffs.push_back(snd_open_time - fst_open_time);
+  for (int64_t i = num_bars - 1; i >= num_bars - 10 && i > 0; i--) {
+    time_diffs.push_back(bars[i].open_time - bars[i - 1].open_time);
   }
 
   // 최빈값 계산

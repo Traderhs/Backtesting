@@ -4,6 +4,7 @@
 #include <mutex>
 
 // 내부 헤더
+#include "Engines/BarData.hpp"
 #include "Engines/BaseBarHandler.hpp"
 #include "Engines/Export.hpp"
 
@@ -123,18 +124,16 @@ class BACKTESTING_API BarHandler final : public BaseBarHandler {
   void ResetBarHandler();
 
   /**
-   * 주어진 데이터에서 Open Time과 다음 Open Time의 시간 차이를 계산하여
+   * 주어진 바 배열에서 Open Time과 다음 Open Time의 시간 차이를 계산하여
    * 타임프레임을 문자열로 반환하는 함수.
    *
    * 데이터 누락 시 부정확한 값이 계산될 수 있으므로 앞에서 10개, 뒤에서 10개의
    * 데이터를 비교 후 최빈값으로 반환.
    *
-   * @param bar_data 바 데이터가 포함된 `Table` 객체를 가리키는 shared_ptr
-   * @param open_time_column Open Time이 포함된 열의 인덱스
+   * @param bars 시계열 순서의 바 배열
    * @return 타임프레임 문자열
    */
-  [[nodiscard]] static string CalculateTimeframe(
-      const shared_ptr<arrow::Table>& bar_data, int open_time_column);
+  [[nodiscard]] static string CalculateTimeframe(const BarVector& bars);
 
   /// 바 데이터 타입간 타임프레임이 유효한지 검증하는 함수
   void IsValidTimeframeBetweenBars(const string& timeframe,

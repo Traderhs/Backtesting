@@ -1,16 +1,13 @@
 ﻿// 표준 라이브러리
 #include <algorithm>
 #include <any>
-#include <atomic>
 #include <chrono>
 #include <cstdlib>
-#include <execution>
 #include <filesystem>
 #include <format>
 #include <future>
 #include <iomanip>
 #include <iostream>
-#include <mutex>
 #include <numeric>
 #include <thread>
 #include <unordered_set>
@@ -174,54 +171,6 @@ shared_ptr<arrow::Table> ReadParquet(const string& file_path,
   }
 
   return table;
-}
-
-vector<shared_ptr<arrow::Table>> ReadParquetBatch(
-    const vector<string>& file_paths, const vector<int>& column_indices) {
-  if (file_paths.empty()) {
-    return {};
-  }
-
-  const size_t num_files = file_paths.size();
-  vector<shared_ptr<arrow::Table>> results(num_files);
-
-  // 인덱스 벡터 생성
-  vector<size_t> indices(num_files);
-  iota(indices.begin(), indices.end(), 0);
-
-  // 완전 병렬 처리 - 컬럼 프로젝션 적용
-  exception_ptr first_exception = nullptr;
-  mutex exc_mutex;
-  atomic stop_flag{false};
-
-  for_each(execution::par_unseq, indices.begin(), indices.end(),
-           [&](const size_t idx) {
-             // 이미 예외가 발생했으면 즉시 종료
-             if (stop_flag.load(memory_order_acquire)) {
-               return;
-             }
-
-             try {
-               results[idx] = ReadParquet(file_paths[idx], column_indices);
-             } catch (...) {
-               // 첫 번째 예외만 저장하고 즉시 stop_flag를 세워 다른 작업을 종료
-               lock_guard lock(exc_mutex);
-
-               if (!first_exception) {
-                 first_exception = current_exception();
-                 stop_flag.store(true, memory_order_release);
-               }
-
-               results[idx] = nullptr;
-             }
-           });
-
-  // 병렬 루프에서 예외가 발생했으면 즉시 상위로 전파
-  if (first_exception) {
-    rethrow_exception(first_exception);
-  }
-
-  return results;
 }
 
 any GetCellValue(const shared_ptr<arrow::Table>& table,
