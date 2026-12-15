@@ -2,11 +2,15 @@
 
 // 표준 라이브러리
 #include <any>
+#include <bit>
+#include <cmath>
+#include <cstdint>
 #include <future>
 #include <locale>
 #include <memory>
 #include <regex>
 #include <string>
+#include <type_traits>
 
 // 외부 라이브러리
 #include <nlohmann/json_fwd.hpp>
@@ -195,6 +199,26 @@ BACKTESTING_API string ToFixedString(double value, int precision);
 /// 환경 변수 값을 가져오는 함수
 [[nodiscard]] BACKTESTING_API string GetEnvVariable(const string& env_var);
 
+/// 값이 NaN인지 반환하는 함수.
+///
+/// MSVC의 std::isnan은 인라인되지 않고 CRT 함수를 호출하므로,
+/// 비교 함수처럼 매우 자주 호출되는 곳에서는 비트 검사로 판정
+/// (결과는 std::isnan과 동일)
+template <typename T>
+[[nodiscard]] __forceinline bool IsNan(const T value) noexcept {
+  if constexpr (is_same_v<T, double>) {
+    return (bit_cast<uint64_t>(value) & 0x7FFFFFFFFFFFFFFFULL) >
+           0x7FF0000000000000ULL;
+  } else if constexpr (is_same_v<T, float>) {
+    return (bit_cast<uint32_t>(value) & 0x7FFFFFFFU) > 0x7F800000U;
+  } else if constexpr (is_floating_point_v<T>) {
+    return std::isnan(value);
+  } else {
+    // 정수형은 NaN이 없음
+    return false;
+  }
+}
+
 /// 부동 소수점 같은 값 비교를 위한 함수.
 /// 왼쪽 값이 오른쪽 값과 같으면 true를 반환함.
 template <typename T, typename U>
@@ -205,7 +229,7 @@ template <typename T, typename U>
   const auto cb = static_cast<CommonType>(b);
 
   // NaN 체크
-  if (std::isnan(ca) | std::isnan(cb)) [[unlikely]] {
+  if (IsNan(ca) | IsNan(cb)) [[unlikely]] {
     return false;
   }
 
@@ -240,7 +264,7 @@ template <typename T, typename U>
   const auto cb = static_cast<CommonType>(b);
 
   // NaN 체크
-  if (std::isnan(ca) | std::isnan(cb)) [[unlikely]] {
+  if (IsNan(ca) | IsNan(cb)) [[unlikely]] {
     return true;
   }
 
@@ -275,7 +299,7 @@ template <typename T, typename U>
   const auto cb = static_cast<CommonType>(b);
 
   // NaN 체크
-  if (std::isnan(ca) | std::isnan(cb)) [[unlikely]] {
+  if (IsNan(ca) | IsNan(cb)) [[unlikely]] {
     return false;
   }
 
@@ -312,7 +336,7 @@ template <typename T, typename U>
   const auto cb = static_cast<CommonType>(b);
 
   // NaN 체크
-  if (std::isnan(ca) | std::isnan(cb)) [[unlikely]] {
+  if (IsNan(ca) | IsNan(cb)) [[unlikely]] {
     return false;
   }
 
@@ -349,7 +373,7 @@ template <typename T, typename U>
   const auto cb = static_cast<CommonType>(b);
 
   // NaN 체크
-  if (std::isnan(ca) | std::isnan(cb)) [[unlikely]] {
+  if (IsNan(ca) | IsNan(cb)) [[unlikely]] {
     return false;
   }
 
@@ -386,7 +410,7 @@ template <typename T, typename U>
   const auto cb = static_cast<CommonType>(b);
 
   // NaN 체크
-  if (std::isnan(ca) | std::isnan(cb)) [[unlikely]] {
+  if (IsNan(ca) | IsNan(cb)) [[unlikely]] {
     return false;
   }
 

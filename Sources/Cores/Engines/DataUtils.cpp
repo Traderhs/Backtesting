@@ -519,6 +519,25 @@ string FormatDollar(const double price, const bool use_rounding) {
     adjusted_price = 0.0;
   }
 
+  // 빠른 경로: 반올림 모드의 유한값은 ostringstream 없이 같은 문자열 생성
+  if (use_rounding && isfinite(adjusted_price)) [[likely]] {
+    int precision = 2;  // 기본 2자리
+
+    if (adjusted_price != 0.0) {
+      // 2자리로 반올림했을 때 0이 되는지 빠르게 확인
+      if (const double abs_price = fabs(adjusted_price); abs_price < 0.01) {
+        // 로그를 이용한 빠른 정밀도 계산
+        const double log_val = -log10(abs_price);
+        precision = min(10, static_cast<int>(ceil(log_val)) + 1);
+      }
+    }
+
+    // 자릿수가 항상 2 이상이므로 showpoint 없이도 같은 문자열
+    return adjusted_price < 0.0
+               ? "-$" + ToFixedString(-adjusted_price, precision)
+               : "$" + ToFixedString(adjusted_price, precision);
+  }
+
   ostringstream oss;
   oss.imbue(global_locale);
 
@@ -627,6 +646,46 @@ string FormatPercentage(double percentage, const bool use_rounding) {
 }
 
 string ToFixedString(const double value, const int precision) {
+  // 빠른 경로: 유한값은 ostringstream 없이 같은 문자열 생성
+  // sprintf_s 결과의 정수부에 천 단위 쉼표를 넣으면
+  // global_locale(en_US)을 적용한 ostream 출력과 동일
+  // (MSVC num_put도 같은 방식으로 구분자를 넣음)
+  if (isfinite(value) && precision >= 0 && precision <= 100) [[likely]] {
+    char number[512];
+
+    if (const int len =
+            sprintf_s(number, sizeof(number), "%.*f", precision, value);
+        len > 0) [[likely]] {
+      string result;
+      result.reserve(32);
+
+      int int_start = 0;
+      if (number[0] == '-') {
+        result.push_back('-');
+        int_start = 1;
+      }
+
+      int int_end = int_start;
+      while (int_end < len && number[int_end] >= '0' &&
+             number[int_end] <= '9') {
+        int_end++;
+      }
+
+      const int int_len = int_end - int_start;
+      for (int digit_idx = 0; digit_idx < int_len; digit_idx++) {
+        result.push_back(number[int_start + digit_idx]);
+
+        if (const int remaining = int_len - digit_idx - 1;
+            remaining > 0 && remaining % 3 == 0) {
+          result.push_back(',');
+        }
+      }
+
+      result.append(number + int_end, len - int_end);
+      return result;
+    }
+  }
+
   ostringstream oss;
   oss.imbue(global_locale);
   oss << fixed << setprecision(precision) << value;

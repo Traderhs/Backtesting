@@ -112,6 +112,52 @@ string UtcTimestampToUtcDatetime(const int64_t timestamp_ms) {
     return "";
   }
 
+  // 빠른 경로: 1970~2999년은 달력 계산으로 "%Y-%m-%d %H:%M:%S"를 직접 생성
+  // (gmtime_s + put_time과 같은 결과)
+  if (const int64_t total_seconds = timestamp_ms / 1000;
+      total_seconds < 32503680000LL) [[likely]] {
+    const int64_t days = total_seconds / 86400;
+    const int64_t seconds_of_day = total_seconds % 86400;
+
+    // 1970-01-01 기준 일수 → 연/월/일 (H. Hinnant civil_from_days)
+    const int64_t z = days + 719468;
+    const int64_t era = z / 146097;
+    const int64_t doe = z - era * 146097;
+    const int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const int64_t mp = (5 * doy + 2) / 153;
+    const int64_t day = doy - (153 * mp + 2) / 5 + 1;
+    const int64_t month = mp < 10 ? mp + 3 : mp - 9;
+    const int64_t year = yoe + era * 400 + (month <= 2 ? 1 : 0);
+
+    const int64_t hour = seconds_of_day / 3600;
+    const int64_t minute = seconds_of_day % 3600 / 60;
+    const int64_t second = seconds_of_day % 60;
+
+    char buffer[19];
+    buffer[0] = static_cast<char>('0' + year / 1000 % 10);
+    buffer[1] = static_cast<char>('0' + year / 100 % 10);
+    buffer[2] = static_cast<char>('0' + year / 10 % 10);
+    buffer[3] = static_cast<char>('0' + year % 10);
+    buffer[4] = '-';
+    buffer[5] = static_cast<char>('0' + month / 10);
+    buffer[6] = static_cast<char>('0' + month % 10);
+    buffer[7] = '-';
+    buffer[8] = static_cast<char>('0' + day / 10);
+    buffer[9] = static_cast<char>('0' + day % 10);
+    buffer[10] = ' ';
+    buffer[11] = static_cast<char>('0' + hour / 10);
+    buffer[12] = static_cast<char>('0' + hour % 10);
+    buffer[13] = ':';
+    buffer[14] = static_cast<char>('0' + minute / 10);
+    buffer[15] = static_cast<char>('0' + minute % 10);
+    buffer[16] = ':';
+    buffer[17] = static_cast<char>('0' + second / 10);
+    buffer[18] = static_cast<char>('0' + second % 10);
+
+    return {buffer, sizeof(buffer)};
+  }
+
   // timestamp ms를 time_t로 변환
   const auto timestamp_s = seconds(timestamp_ms / 1000);
   const system_clock::time_point tp(timestamp_s);
