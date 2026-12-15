@@ -288,7 +288,8 @@ class BACKTESTING_API BaseOrderHandler {
   [[nodiscard]] __forceinline optional<string> IsValidNotionalValue(
       const double order_price, const double position_size,
       const int symbol_idx) const {
-    if (check_min_notional_value_) {
+    // 리버스 청산은 포지션 감소 전용 주문이므로 최소 명목 가치 검사 제외
+    if (check_min_notional_value_ && !is_reverse_exit_) {
       // 명목 가치가 해당 심볼의 최소 명목 가치보다 작으면 오류
       const auto notional = order_price * position_size;
       if (const auto min_notional =
