@@ -85,6 +85,9 @@ class BACKTESTING_API Analyzer {
   /// 거래 내역에 거래를 추가하는 함수
   void AddTrade(Trade& new_trade, int exit_count);
 
+  /// 전체 거래 내역을 반환하는 함수
+  [[nodiscard]] const vector<Trade>& GetTradeList() const;
+
   /// 마지막 거래 내역을 반환하는 함수
   [[nodiscard]] Trade GetLastTrade() const;
 

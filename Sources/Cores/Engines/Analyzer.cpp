@@ -131,6 +131,8 @@ void Analyzer::AddTrade(Trade& new_trade, const int exit_count) {
   }
 }
 
+const vector<Trade>& Analyzer::GetTradeList() const { return trade_list_; }
+
 Trade Analyzer::GetLastTrade() const { return trade_list_.back(); }
 
 string Analyzer::GetMainDirectory() const { return main_directory_; }
@@ -138,7 +140,7 @@ string Analyzer::GetMainDirectory() const { return main_directory_; }
 // =============================================================================
 void Analyzer::CreateDirectories() {
   try {
-    // 현재 시각이 이번 백테스팅의 메인 폴더
+    // 현재 시각이 이번 백테스팅의 메인 폴더 이름
     string main_directory = GetCurrentLocalDatetime();
 
     // 시각 구분 문자 제거 및 공백 언더 스코어화
