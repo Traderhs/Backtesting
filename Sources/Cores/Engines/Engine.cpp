@@ -2053,22 +2053,63 @@ void Engine::ProcessOhlc(const BarDataType bar_data_type,
       // 전 가격에서 현재 가격으로 올 때의 방향과 체결 우선 순위에 따라
       // 체결 순서대로 정렬
       // -> 체결은 시장 가격 기준이므로 Market 변수 사용
-      SortOrders(should_fill_orders,
-                 CalculatePriceDirection(bar_data_type, market_price_symbol_idx,
-                                         market_price, market_price_type));
+      const auto price_direction =
+          CalculatePriceDirection(bar_data_type, market_price_symbol_idx,
+                                  market_price, market_price_type);
+      SortOrders(should_fill_orders, price_direction);
 
       // 정렬된 순서에 따라 주문 체결
-      for (const auto& should_fill_order : should_fill_orders) {
+      // (AFTER 전략의 새 주문이 추가될 수 있으므로 앞에서부터 하나씩 꺼냄)
+      while (!should_fill_orders.empty()) {
+        const auto should_fill_order = should_fill_orders.front();
+        should_fill_orders.erase(should_fill_orders.begin());
+
         order_handler_->FillOrder(should_fill_order, market_price_symbol_idx,
                                   market_price_type);
 
         // 주문 체결 후 더 이상 진입/청산이 발생하지 않을 때까지
         // AFTER 전략 실행
         ExecuteChainedAfterStrategies(market_price_symbol_idx);
-      }
 
-      // 다음 루프를 위해 벡터 클리어
-      should_fill_orders.clear();
+        // 체결 가격부터 현재 가격까지 남은 경로가 없으면 다음 주문 체결
+        const double fill_price = should_fill_order.fill_price;
+        if (IsEqual(fill_price, market_price)) {
+          continue;
+        }
+
+        // AFTER 전략의 새 주문이 남은 경로에서 체결되는지 확인
+        // (기존 주문은 이미 체결 목록에 있으므로 중복은 제외)
+        const size_t num_remaining = should_fill_orders.size();
+        order_handler_->CheckPendingEntries(market_price_symbol_idx,
+                                            market_price, market_price_type);
+        order_handler_->CheckPendingExits(market_price_symbol_idx, market_price,
+                                          market_price_type);
+
+        for (size_t order_idx = should_fill_orders.size();
+             order_idx-- > num_remaining;) {
+          const auto remaining_end = should_fill_orders.begin() + num_remaining;
+          auto& [order, order_signal, new_fill_price] =
+              should_fill_orders[order_idx];
+
+          if (ranges::find(should_fill_orders.begin(), remaining_end, order,
+                           &FillInfo::order) != remaining_end) {
+            should_fill_orders.erase(should_fill_orders.begin() + order_idx);
+            continue;
+          }
+
+          // 새 주문의 체결 가격은 남은 경로를 벗어날 수 없음
+          // (시가는 갭이므로 중간 가격 없이 시가에서 체결)
+          new_fill_price = market_price_type == OPEN
+                               ? market_price
+                               : clamp(new_fill_price,
+                                       min(fill_price, market_price),
+                                       max(fill_price, market_price));
+        }
+
+        if (should_fill_orders.size() > num_remaining) {
+          SortOrders(should_fill_orders, price_direction);
+        }
+      }
 
       // 체결 후에는 남은 가격을 생략 없이 모든 심볼에서 확인
       if (skip_valid) {
