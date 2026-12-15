@@ -1911,17 +1911,6 @@ void OrderHandler::ExecuteExit(const shared_ptr<Order>& exit_order,
   // 청산 횟수 추가
   exit_order->AddExitCount();
 
-  // 지갑 자금에서 청산 수수료 차감
-  const auto exit_fee = exit_order->GetExitFee();
-  engine_->DecreaseWalletBalance(exit_fee);
-
-  // 수수료 차감 로그
-  LogFormattedInfo(INFO_L,
-                   format("{} [{}] 청산 수수료 [{}] 차감", order_type_str,
-                          exit_name, FormatDollar(exit_fee, true)),
-                   __FILE__, __LINE__);
-  engine_->LogBalance();
-
   // 원본 진입 찾기 (존재하면 분할 청산, 미존재하면 전량 청산)
   if (const auto& result = FindFilledEntryOrder(entry_name, symbol_idx)) {
     const auto& entry_order = result->first;
@@ -2048,6 +2037,22 @@ void OrderHandler::ExecuteExit(const shared_ptr<Order>& exit_order,
              FormatDollar(calculated_pnl, true),
              FormatDollar(realized_pnl, true)),
       __FILE__, __LINE__);
+  engine_->LogBalance();
+
+  // 지갑 자금에서 청산 수수료 차감
+  //
+  // 반드시 실현 손익을 정산한 뒤에 차감
+  // 사용 가능 자금이 없는 상태에서 펀딩비로 할당 마진까지 모두 소진하면
+  // 지갑 자금이 $0이므로, 수수료를 먼저 차감하면 수익 중인 포지션인데도
+  // 지갑 자금 부족 예외로 백테스팅이 중단됨
+  const auto exit_fee = exit_order->GetExitFee();
+  engine_->DecreaseWalletBalance(exit_fee);
+
+  // 수수료 차감 로그
+  LogFormattedInfo(INFO_L,
+                   format("{} [{}] 청산 수수료 [{}] 차감", order_type_str,
+                          exit_name, FormatDollar(exit_fee, true)),
+                   __FILE__, __LINE__);
   engine_->LogBalance();
 
   // 강제 청산이고 파산 포지션이 아니라면 강제 청산 수수료 부과.
