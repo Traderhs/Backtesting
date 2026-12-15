@@ -1166,10 +1166,15 @@ void Engine::InitializeSymbolInfo() {
         const auto& funding_rate = funding_rates[idx];
         const auto& mark_price = funding_rate.at("markPrice").get<string>();
 
+        // 펀딩 시각은 정시보다 수십 ms 늦게 기록되기도 하므로 분 단위로 내림
+        // (그대로 사용하면 정시에 시작하는 바가 아닌 다음 바에서 정산됨)
+        const auto funding_time =
+            funding_rate.at("fundingTime").get<int64_t>();
+
         // 마크 가격이 빈 문자열로도 존재하기 때문에 조건 분기
         funding_rates_vector[idx] = {
             funding_rate.at("fundingRate").get<double>(),
-            funding_rate.at("fundingTime").get<int64_t>(),
+            funding_time - funding_time % 60000,
             mark_price.empty() ? NAN : stod(mark_price)};
       }
 
