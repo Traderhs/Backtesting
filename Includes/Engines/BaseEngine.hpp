@@ -1,8 +1,13 @@
 #pragma once
 
 // 표준 라이브러리
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // 외부 라이브러리
@@ -188,6 +193,31 @@ class BACKTESTING_API BaseEngine {
 
   /// BaseEngine을 초기화하는 함수
   void ResetBaseEngine();
+
+ private:
+  /// Json 파일 캐시 항목의 파일 정보
+  struct JsonFileStamp {
+    uintmax_t size;                         /// 파일 크기
+    filesystem::file_time_type write_time;  /// 파일 수정 시각
+    bool lent;  /// 엔진이 값을 가져가 사용 중인지 여부
+  };
+
+  /// 같은 서버 세션에서 같은 Json 파일을 실행마다 다시 파싱하지 않도록
+  /// 파싱 결과를 보관하는 캐시 (경로 → 파일 정보, 값)
+  ///
+  /// 경로, 파일 크기, 수정 시각이 모두 같을 때만 재사용하며,
+  /// 실행 중에는 엔진이 값을 가져가고(복사 없이 이동)
+  /// 엔진 초기화 시 돌려받음
+  static mutex json_file_cache_mutex_;
+  static unordered_map<string, pair<JsonFileStamp, json>> json_file_cache_;
+
+  /// 캐시된 Json 파일 값이 있으면 꺼내고,
+  /// 없으면 파일을 파싱하여 반환하는 함수
+  [[nodiscard]] static json TakeJsonFile(const string& file_path,
+                                         ifstream& file);
+
+  /// 엔진이 사용을 마친 Json 파일 값을 캐시에 돌려주는 함수
+  static void ReturnJsonFile(const string& file_path, json&& value);
 };
 
 }  // namespace backtesting::engine

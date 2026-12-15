@@ -1,5 +1,11 @@
 // 표준 라이브러리
+#include <filesystem>
 #include <format>
+#include <fstream>
+#include <mutex>
+#include <system_error>
+#include <unordered_map>
+#include <utility>
 
 // 외부 라이브러리
 #include "nlohmann/json.hpp"
@@ -51,9 +57,12 @@ BACKTESTING_API json BaseEngine::exchange_info_;
 BACKTESTING_API string BaseEngine::exchange_info_path_;
 BACKTESTING_API json BaseEngine::leverage_bracket_;
 BACKTESTING_API string BaseEngine::leverage_bracket_path_;
+BACKTESTING_API mutex BaseEngine::json_file_cache_mutex_;
+BACKTESTING_API unordered_map<string, pair<BaseEngine::JsonFileStamp, json>>
+    BaseEngine::json_file_cache_;
 
 void BaseEngine::AddExchangeInfo(const string& exchange_info_path) {
-  ifstream file(exchange_info_path);
+  ifstream file(exchange_info_path, ios::binary);
 
   if (!filesystem::exists(exchange_info_path)) {
     throw runtime_error(format("거래소 정보 파일 [{}]이(가) 존재하지 않습니다.",
@@ -71,7 +80,7 @@ void BaseEngine::AddExchangeInfo(const string& exchange_info_path) {
   }
 
   try {
-    exchange_info_ = json::parse(file);
+    exchange_info_ = TakeJsonFile(exchange_info_path, file);
     exchange_info_path_ = exchange_info_path;
   } catch (const json::parse_error& e) {
     // JSON 파싱 오류 처리
@@ -91,7 +100,7 @@ void BaseEngine::AddExchangeInfo(const string& exchange_info_path) {
 }
 
 void BaseEngine::AddLeverageBracket(const string& leverage_bracket_path) {
-  ifstream file(leverage_bracket_path);
+  ifstream file(leverage_bracket_path, ios::binary);
 
   if (!filesystem::exists(leverage_bracket_path)) {
     throw runtime_error(
@@ -110,7 +119,7 @@ void BaseEngine::AddLeverageBracket(const string& leverage_bracket_path) {
   }
 
   try {
-    leverage_bracket_ = json::parse(file);
+    leverage_bracket_ = TakeJsonFile(leverage_bracket_path, file);
     leverage_bracket_path_ = leverage_bracket_path;
   } catch (const json::parse_error& e) {
     // JSON 파싱 오류 처리
@@ -140,7 +149,7 @@ void BaseEngine::AddFundingRates(const vector<string>& symbol_names,
     const auto& funding_rate_path =
         format("{}/{}.json", funding_rates_directory, symbol_name);
 
-    ifstream file(funding_rate_path);
+    ifstream file(funding_rate_path, ios::binary);
 
     if (!filesystem::exists(funding_rate_path)) {
       throw runtime_error(format("펀딩 비율 파일 [{}]이(가) 존재하지 않습니다.",
@@ -158,7 +167,7 @@ void BaseEngine::AddFundingRates(const vector<string>& symbol_names,
     }
 
     try {
-      funding_rates_.push_back(json::parse(file));
+      funding_rates_.push_back(TakeJsonFile(funding_rate_path, file));
       funding_rates_paths_.push_back(funding_rate_path);
     } catch (const json::parse_error& e) {
       // JSON 파싱 오류 처리
@@ -308,6 +317,21 @@ void BaseEngine::ResetBaseEngine() {
   magnifier_bar_time_diff_ = 0;
   reference_bar_time_diff_.clear();
 
+  // 파싱한 Json은 다음 실행에서 재사용할 수 있도록 캐시에 돌려줌
+  if (!exchange_info_path_.empty()) {
+    ReturnJsonFile(exchange_info_path_, std::move(exchange_info_));
+  }
+
+  if (!leverage_bracket_path_.empty()) {
+    ReturnJsonFile(leverage_bracket_path_, std::move(leverage_bracket_));
+  }
+
+  for (size_t idx = 0;
+       idx < funding_rates_.size() && idx < funding_rates_paths_.size();
+       idx++) {
+    ReturnJsonFile(funding_rates_paths_[idx], std::move(funding_rates_[idx]));
+  }
+
   exchange_info_.clear();
   exchange_info_path_.clear();
   leverage_bracket_.clear();
@@ -326,6 +350,57 @@ void BaseEngine::ResetBaseEngine() {
   max_wallet_balance_ = NAN;
   drawdown_ = 0;
   max_drawdown_ = 0;
+}
+
+json BaseEngine::TakeJsonFile(const string& file_path, ifstream& file) {
+  // 캐시 항목과 비교할 파일 크기와 수정 시각
+  error_code error;
+  const auto size = filesystem::file_size(file_path, error);
+  const auto write_time = filesystem::last_write_time(file_path, error);
+
+  {
+    lock_guard lock(json_file_cache_mutex_);
+    if (const auto it = json_file_cache_.find(file_path);
+        it != json_file_cache_.end()) {
+      if (auto& [stamp, value] = it->second;
+          !stamp.lent && stamp.size == size && stamp.write_time == write_time) {
+        stamp.lent = true;
+        return std::move(value);
+      }
+    }
+  }
+
+  // 파일의 남은 내용을 한 번에 읽어 파싱
+  // (Json 파서가 스트림에서 한 글자씩 읽는 것보다 문자열에서 읽는 것이 빠름)
+  const auto begin = file.tellg();
+  file.seekg(0, ios::end);
+  const auto end = file.tellg();
+  file.seekg(begin);
+
+  string content;
+  if (begin >= 0 && end > begin) {
+    content.resize(static_cast<size_t>(end - begin));
+    file.read(content.data(), static_cast<streamsize>(content.size()));
+    content.resize(static_cast<size_t>(file.gcount()));
+  }
+
+  json value = json::parse(content);
+
+  lock_guard lock(json_file_cache_mutex_);
+  json_file_cache_[file_path] = {JsonFileStamp{size, write_time, true}, json()};
+  return value;
+}
+
+void BaseEngine::ReturnJsonFile(const string& file_path, json&& value) {
+  lock_guard lock(json_file_cache_mutex_);
+  if (const auto it = json_file_cache_.find(file_path);
+      it != json_file_cache_.end()) {
+    if (auto& [stamp, cached_value] = it->second;
+        stamp.lent && !value.is_null()) {
+      cached_value = std::move(value);
+      stamp.lent = false;
+    }
+  }
 }
 
 }  // namespace backtesting::engine
