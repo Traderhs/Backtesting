@@ -996,36 +996,6 @@ app.get('/api/strategies', async (req, res) => {
 // =====================================================================================================================
 // API: 전략 빌드
 // =====================================================================================================================
-// 재귀적으로 가장 최신의 수정 시각을 찾는 함수
-const getLatestMtimeRecursive = async (targetDir, pattern) => {
-    let maxTime = 0;
-    try {
-        const entries = await fsPromises.readdir(targetDir, {withFileTypes: true});
-
-        for (const entry of entries) {
-            const fullPath = path.join(targetDir, entry.name);
-
-            if (entry.isDirectory()) {
-                const subMax = await getLatestMtimeRecursive(fullPath, pattern);
-
-                if (subMax > maxTime) {
-                    maxTime = subMax;
-                }
-            } else if (entry.isFile() && pattern.test(entry.name)) {
-                const s = await fsPromises.stat(fullPath);
-
-                if (s.mtimeMs > maxTime) {
-                    maxTime = s.mtimeMs;
-                }
-            }
-        }
-    } catch (e) {
-        // 무시
-    }
-
-    return maxTime;
-};
-
 app.post('/api/strategy/build', express.json(), async (req, res) => {
     try {
         const {strategySourcePath, strategyHeaderPath, indicatorHeaderDirs, indicatorSourceDirs} = req.body;
@@ -1062,253 +1032,8 @@ app.post('/api/strategy/build', express.json(), async (req, res) => {
         const buildDir = path.join(projectDir, 'Builds', 'Strategies', strategyName);
         const dllPath = path.join(buildDir, `${strategyName}.dll`);
 
-        // 증분 빌드 확인
-        // 헤더/라이브러리 변경 시 전체 컴파일, 소스만 변경 시 해당 소스만 컴파일
-        let fullRebuildRequired = false;
-        try {
-            let isUpToDate = true;
-
-            // 1. DLL 존재 여부 확인
-            let dllStats;
-            try {
-                dllStats = await fsPromises.stat(dllPath);
-            } catch (e) {
-                isUpToDate = false;
-                fullRebuildRequired = true; // DLL 없으면 전체 리빌드
-            }
-
-            if (isUpToDate) {
-                const dllMtime = dllStats.mtimeMs;
-
-                // (1) 라이브러리 체크 -> 변경 시 Full Rebuild
-                if (staticDir) {
-                    const libPath = path.join(staticDir, 'Cores', 'BacktestingCore.lib');
-                    try {
-                        const s = await fsPromises.stat(libPath);
-
-                        if (s.mtimeMs > dllMtime) {
-                            isUpToDate = false;
-                            fullRebuildRequired = true;
-                        }
-                    } catch (e) {
-                    }
-                }
-
-                // (2) 전략 헤더 체크 -> 변경 시 Full Rebuild (CPP 파일들이 해당 헤더를 포함할 수 있으므로 안전성을 위함)
-                if (isUpToDate && strategyHeaderPath) {
-                    try {
-                        const s = await fsPromises.stat(strategyHeaderPath);
-
-                        if (s.mtimeMs > dllMtime) {
-                            isUpToDate = false;
-                            fullRebuildRequired = true;
-                        }
-                    } catch (e) {
-                    }
-                }
-
-                // (3) 지표 헤더들 체크 -> 변경 시 Full Rebuild
-                if (isUpToDate && Array.isArray(indicatorHeaderDirs)) {
-                    for (const dir of indicatorHeaderDirs) {
-                        if (!dir || typeof dir !== 'string') {
-                            continue;
-                        }
-
-                        const absDir = path.isAbsolute(dir) ? dir : path.join(projectDir, dir);
-
-                        const latestTime = await getLatestMtimeRecursive(absDir, /\.(hpp|h)$/i);
-                        if (latestTime > dllMtime) {
-                            isUpToDate = false;
-                            fullRebuildRequired = true;
-
-                            break;
-                        }
-                    }
-                }
-
-                // (4) 소스 코드들 체크 -> 변경되어도 Full Rebuild 아님 (개별 컴파일 가능)
-                if (isUpToDate) {
-                    // 4-1. 전략 소스 파일 체크
-                    try {
-                        const ss = await fsPromises.stat(strategySourcePath);
-
-                        if (ss.mtimeMs > dllMtime) {
-                            isUpToDate = false;
-                        }
-                    } catch (e) {
-                    }
-
-                    // 4-2. 지표 소스 파일 체크
-                    if (isUpToDate && Array.isArray(indicatorSourceDirs)) {
-                        for (const dir of indicatorSourceDirs) {
-                            if (!dir || typeof dir !== 'string') {
-                                continue;
-                            }
-
-                            const absDir = path.isAbsolute(dir) ? dir : path.join(projectDir, dir);
-
-                            const latestTime = await getLatestMtimeRecursive(absDir, /\.(cpp|cxx|c)$/i);
-                            if (latestTime > dllMtime) {
-                                isUpToDate = false;
-
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (isUpToDate) {
-                broadcastLog('INFO', `변경된 소스 코드가 없어 빌드를 건너뜁니다.`);
-                return res.json({
-                    success: true, dll: dllPath, stdout: "Build skipped (Up-to-date)", stderr: ""
-                });
-            }
-        } catch (e) {
-            broadcastLog('WARN', `빌드 확인 중 오류가 발생했습니다. ${e.message}`);
-        }
-
         // 빌드 디렉터리 생성
         await fsPromises.mkdir(buildDir, {recursive: true});
-
-        // vcvarsall.bat 경로를 환경 변수 또는 자동 탐색으로 찾기
-        let vcvarsPath = process.env.VCVARSALL_PATH;
-
-        if (vcvarsPath) {
-            // 경로 존재 확인
-            try {
-                await fsPromises.access(vcvarsPath, fs.constants.F_OK);
-            } catch (e) {
-                vcvarsPath = null;
-            }
-        }
-
-        // vcvarsPath가 없으면 vswhere로 자동 탐색
-        if (!vcvarsPath) {
-            // vswhere 경로를 환경 변수에서 우선 읽기
-            let vswherePath = process.env.VSWHERE_PATH;
-
-            if (!vswherePath) {
-                // 환경 변수에 없으면 기본 경로 시도
-                const defaultVswherePath = path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
-
-                try {
-                    await fsPromises.access(defaultVswherePath, fs.constants.F_OK);
-                    vswherePath = defaultVswherePath;
-                } catch (e) {
-                    broadcastLog('ERROR', `vswhere.exe를 찾을 수 없습니다. 환경 변수 VSWHERE_PATH를 설정해 주세요.`);
-                }
-            }
-
-            if (vswherePath) {
-                try {
-                    // 우선 기본 명령으로 시도, 실패하거나 stdout이 비어있으면 prerelease 플래그로 재시도
-                    const tryCmds = [`"${vswherePath}" -latest -property installationPath`, `"${vswherePath}" -latest -prerelease -property installationPath`];
-
-                    let vsInstallPath = '';
-                    let lastStderr = '';
-
-                    for (const cmd of tryCmds) {
-                        try {
-                            const result = await new Promise((resolve, reject) => {
-                                exec(cmd, {timeout: 5000}, (err, stdout, stderr) => {
-                                    if (err) {
-                                        reject({err, stderr});
-                                    } else resolve({
-                                        stdout: (stdout || '').trim(), stderr: stderr || ''
-                                    });
-                                });
-                            });
-
-                            if (result.stderr) {
-                                lastStderr = result.stderr;
-                            }
-
-                            if (result.stdout) {
-                                vsInstallPath = result.stdout;
-                                break;
-                            }
-                        } catch (ex) {
-                            if (ex && ex.stderr) lastStderr = ex.stderr;
-                        }
-                    }
-
-                    if (vsInstallPath) {
-                        vcvarsPath = path.join(vsInstallPath, 'VC', 'Auxiliary', 'Build', 'vcvarsall.bat');
-
-                        // vcvarsall.bat 존재 확인
-                        try {
-                            await fsPromises.access(vcvarsPath, fs.constants.F_OK);
-                        } catch (e) {
-                            broadcastLog('ERROR', "Visual Studio 설치 경로에 vcvarsall.bat이 존재하지 않습니다.");
-                            vcvarsPath = null;
-                        }
-                    }
-                } catch (e) {
-                    // 무시
-                }
-            }
-        }
-
-        if (!vcvarsPath) {
-            const errorMsg = 'vcvarsall.bat을 찾을 수 없습니다. 다음 중 하나를 수행하세요:\n' + '1. 환경 변수 VCVARSALL_PATH에 vcvarsall.bat 전체 경로 설정\n' + '2. 환경 변수 VSWHERE_PATH에 vswhere.exe 전체 경로 설정\n' + '3. Visual Studio가 기본 경로에 설치되어 있는지 확인';
-
-            broadcastLog('ERROR', errorMsg);
-            broadcastLog('ERROR', `[${strategyName}] 전략의 빌드가 실패했습니다.`);
-
-            return res.json({
-                success: false, error: errorMsg
-            });
-        }
-
-        // -------------------------------------------------------------------------------------------------------------
-        // MSVC 환경 변수 캐싱
-        // -------------------------------------------------------------------------------------------------------------
-        let buildEnv = process.env;
-        let useCachedEnv = false;
-
-        try {
-            if (!cachedMsvcEnv) {
-                // 아직 캐시가 없으면 vcvarsall.bat 실행해서 가져옴
-                broadcastLog('INFO', '빌드 속도 향상을 위해 MSVC 환경 변수 캐싱을 시작합니다.');
-
-                const getEnvCmd = `"${vcvarsPath}" x64 > nul && set`;
-
-                const envStdout = await new Promise((resolve, reject) => {
-                    exec(getEnvCmd, {maxBuffer: 1024 * 1024 * 10, encoding: 'utf8'}, (err, stdout) => {
-                        if (err) {
-                            reject(err);
-                        } else {
-                            resolve(stdout);
-                        }
-                    });
-                });
-
-                const newEnv = {...process.env};
-                envStdout.split(/[\r\n]+/).forEach(line => {
-                    const idx = line.indexOf('=');
-
-                    if (idx > 0) {
-                        const key = line.substring(0, idx).trim();
-                        const val = line.substring(idx + 1).trim();
-
-                        // 빈 키나 이상한 값 제외
-                        if (key && val) {
-                            newEnv[key] = val;
-                        }
-                    }
-                });
-
-                cachedMsvcEnv = newEnv;
-            }
-
-            if (cachedMsvcEnv) {
-                buildEnv = cachedMsvcEnv;
-                useCachedEnv = true;
-            }
-        } catch (e) {
-            broadcastLog('WARN', `MSVC 환경 변수 캐싱이 실패했습니다. ${e.message}`);
-        }
 
         // 클래스명 추출: headerPath가 제공된 경우 직접 사용, 없으면 실패
         let className = null;
@@ -1526,8 +1251,15 @@ extern "C" {
         }
 
         // =============================================================================================================
-        // 부분 컴파일 및 링크 준비
+        // 증분 빌드 판단
         // =============================================================================================================
+        // - 엔진 헤더는 미리 컴파일된 헤더(PCH)로 한 번만 파싱하여 모든 소스가 공유
+        // - 컴파일러가 소스마다 기록한 실제 포함 헤더 목록(/sourceDependencies)으로
+        //   바뀐 헤더를 포함하는 소스만 다시 컴파일
+        // - BacktestingCore.lib만 바뀌면 다시 컴파일하지 않고 링크만 수행
+        // - /GL과 LTCG는 링크마다 전체 코드 생성을 다시 하게 만들어 사용하지 않음
+        //   (/fp:strict에서 백테스팅 결과는 같음)
+
         // 절대 경로 기준 중복 소스 제거
         const uniqueSourceSet = new Set();
         const uniqueSources = [];
@@ -1547,67 +1279,342 @@ extern "C" {
             }
         }
 
-        // 1. 컴파일이 필요한 파일 선별
-        const filesToCompile = [];
-        const allObjFiles = [];
+        // 컴파일/링크 공통 플래그
+        // (주의: 컴파일 시 /LD나 /link 옵션은 사용하지 않음 -> 링크 단계에서 수행)
+        const commonFlags = `/O2 /Oi /Ot /arch:AVX2 /fp:strict /DNDEBUG /GS- /Gy /favor:AMD64 /MD /EHsc /std:c++20 /utf-8 /DSTRATEGY_BUILD /DINDICATOR_BUILD /nologo /MP /bigobj /Zc:inline`;
 
-        for (const src of uniqueSources) {
-            const fileName = path.basename(src, path.extname(src));
-            const objPath = path.join(buildDir, fileName + ".obj");
+        // 미리 컴파일된 헤더 파일들 (빌드 폴더에 생성하고 Include 경로에 추가)
+        const pchName = 'BackBoardPch';
+        const pchHeaderPath = path.join(buildDir, `${pchName}.hpp`);
+        const pchSourcePath = path.join(buildDir, `${pchName}.cpp`);
+        const pchPath = path.join(buildDir, `${pchName}.pch`);
+        const pchObjPath = path.join(buildDir, `${pchName}.obj`);
+        const buildIncludeFlags = `${includeFlags} /I"${buildDir}"`;
 
-            allObjFiles.push(`"${objPath}"`); // 링크를 위해 전체 리스트 저장
+        // 내용이 바뀐 경우에만 파일 쓰기 (수정 시각을 유지해야 다시 빌드하지 않음)
+        const writeFileIfChanged = async (filePath, content) => {
+            try {
+                if (await fsPromises.readFile(filePath, 'utf8') === content) {
+                    return;
+                }
+            } catch (e) {
+            }
 
-            // 재컴파일 조건 체크
-            let needsCompile = false;
+            await fsPromises.writeFile(filePath, content, 'utf8');
+        };
 
-            if (fullRebuildRequired) {
-                needsCompile = true;
-            } else {
-                try {
-                    const srcStat = await fsPromises.stat(src);
-                    const objStat = await fsPromises.stat(objPath);
+        await writeFileIfChanged(pchHeaderPath, `// BackBoard 전략 빌드용 미리 컴파일된 헤더 (자동 생성)
+#pragma once
 
-                    // 소스가 OBJ보다 최신이면 재컴파일
-                    if (srcStat.mtimeMs > objStat.mtimeMs) {
-                        needsCompile = true;
-                    }
-                } catch (e) {
-                    // OBJ가 없으면 재컴파일
-                    needsCompile = true;
+#include "Engines/Strategy.hpp"
+#include "Engines/Indicator.hpp"
+`);
+        await writeFileIfChanged(pchSourcePath, `#include "${pchName}.hpp"\n`);
+
+        // 소스마다 포함 헤더 목록을 기록하는 폴더
+        const dependencyDir = path.join(buildDir, 'Dependencies');
+        await fsPromises.mkdir(dependencyDir, {recursive: true});
+
+        // 빌드 설정이 바뀌었으면 전체 다시 빌드
+        const buildStatePath = path.join(buildDir, 'BuildState.json');
+        const buildSignature = JSON.stringify({version: 2, flags: commonFlags, includeFlags: buildIncludeFlags});
+
+        let previousBuildState = null;
+        try {
+            previousBuildState = JSON.parse(await fsPromises.readFile(buildStatePath, 'utf8'));
+        } catch (e) {
+        }
+
+        const fullRebuildRequired = !previousBuildState || previousBuildState.signature !== buildSignature;
+
+        // 파일 수정 시각 (없으면 null, 같은 빌드 안에서는 캐시)
+        const mtimeCache = new Map();
+        const getMtime = async (filePath) => {
+            if (mtimeCache.has(filePath)) {
+                return mtimeCache.get(filePath);
+            }
+
+            let mtime = null;
+            try {
+                mtime = (await fsPromises.stat(filePath)).mtimeMs;
+            } catch (e) {
+            }
+
+            mtimeCache.set(filePath, mtime);
+            return mtime;
+        };
+
+        // 소스가 마지막 컴파일 때 포함한 헤더 중 targetMtime보다 최신인 헤더가 있는지 확인
+        // (Visual Studio와 Windows SDK 헤더는 바뀌지 않으므로 제외)
+        const isDependencyChanged = async (sourcePath, targetMtime) => {
+            let includes;
+            try {
+                const dependencyPath = path.join(dependencyDir, `${path.basename(sourcePath)}.json`);
+                includes = JSON.parse(await fsPromises.readFile(dependencyPath, 'utf8'))?.Data?.Includes;
+            } catch (e) {
+                return true;
+            }
+
+            if (!Array.isArray(includes)) {
+                return true;
+            }
+
+            for (const include of includes) {
+                const lowerInclude = include.toLowerCase();
+                if (lowerInclude.includes('\\microsoft visual studio\\') || lowerInclude.includes('\\windows kits\\')) {
+                    continue;
+                }
+
+                const includeMtime = await getMtime(include);
+                if (includeMtime === null || includeMtime > targetMtime) {
+                    return true;
                 }
             }
 
+            return false;
+        };
+
+        // 1. 미리 컴파일된 헤더: 없거나 포함한 엔진 헤더가 바뀌면 다시 만들고 모든 소스 다시 컴파일
+        let pchNeedsBuild = fullRebuildRequired;
+        if (!pchNeedsBuild) {
+            const pchMtime = await getMtime(pchPath);
+
+            pchNeedsBuild = pchMtime === null || (await getMtime(pchObjPath)) === null ||
+                (await getMtime(pchHeaderPath)) > pchMtime || await isDependencyChanged(pchSourcePath, pchMtime);
+        }
+
+        // 2. 소스: OBJ가 없거나, 소스 또는 포함 헤더가 OBJ보다 최신이면 다시 컴파일
+        let filesToCompile = [];
+        const allObjFiles = [];
+
+        for (const src of uniqueSources) {
+            const objPath = path.join(buildDir, path.basename(src, path.extname(src)) + ".obj");
+            allObjFiles.push(objPath);
+
+            let needsCompile = pchNeedsBuild;
+            if (!needsCompile) {
+                const objMtime = await getMtime(objPath);
+                const srcMtime = await getMtime(src);
+
+                needsCompile = objMtime === null || srcMtime === null || srcMtime > objMtime ||
+                    await isDependencyChanged(src, objMtime);
+            }
+
             if (needsCompile) {
-                filesToCompile.push(`"${src}"`);
+                filesToCompile.push(src);
             }
         }
 
-        // 컴파일/링크 공통 플래그
-        // (주의: 컴파일 시 /LD나 /link 옵션은 사용하지 않음 -> 링크 단계에서 수행)
-        const commonFlags = `/O2 /Oi /Ot /GL /arch:AVX2 /fp:strict /DNDEBUG /GS- /Gy /favor:AMD64 /MD /EHsc /std:c++20 /utf-8 /DSTRATEGY_BUILD /DINDICATOR_BUILD /nologo /MP /bigobj /Zc:inline`;
+        allObjFiles.push(pchObjPath);
 
-        let compileCmd = "";
+        // 3. 링크: 다시 컴파일한 소스가 있거나, DLL이 없거나, 라이브러리 또는 OBJ가 DLL보다 최신이면 링크
+        let needsLink = pchNeedsBuild || filesToCompile.length > 0;
+        if (!needsLink) {
+            const dllMtime = await getMtime(dllPath);
+
+            if (dllMtime === null || ((await getMtime(libPath)) ?? 0) > dllMtime) {
+                needsLink = true;
+            } else {
+                for (const objPath of allObjFiles) {
+                    const objMtime = await getMtime(objPath);
+
+                    if (objMtime === null || objMtime > dllMtime) {
+                        needsLink = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!needsLink) {
+            broadcastLog('INFO', `변경된 소스 코드가 없어 빌드를 건너뜁니다.`);
+            return res.json({
+                success: true, dll: dllPath, stdout: "Build skipped (Up-to-date)", stderr: ""
+            });
+        }
+
+        // vcvarsall.bat 경로를 환경 변수 또는 자동 탐색으로 찾기
+        let vcvarsPath = process.env.VCVARSALL_PATH;
+
+        if (vcvarsPath) {
+            // 경로 존재 확인
+            try {
+                await fsPromises.access(vcvarsPath, fs.constants.F_OK);
+            } catch (e) {
+                vcvarsPath = null;
+            }
+        }
+
+        // vcvarsPath가 없으면 vswhere로 자동 탐색
+        if (!vcvarsPath) {
+            // vswhere 경로를 환경 변수에서 우선 읽기
+            let vswherePath = process.env.VSWHERE_PATH;
+
+            if (!vswherePath) {
+                // 환경 변수에 없으면 기본 경로 시도
+                const defaultVswherePath = path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+
+                try {
+                    await fsPromises.access(defaultVswherePath, fs.constants.F_OK);
+                    vswherePath = defaultVswherePath;
+                } catch (e) {
+                    broadcastLog('ERROR', `vswhere.exe를 찾을 수 없습니다. 환경 변수 VSWHERE_PATH를 설정해 주세요.`);
+                }
+            }
+
+            if (vswherePath) {
+                try {
+                    // 우선 기본 명령으로 시도, 실패하거나 stdout이 비어있으면 prerelease 플래그로 재시도
+                    const tryCmds = [`"${vswherePath}" -latest -property installationPath`, `"${vswherePath}" -latest -prerelease -property installationPath`];
+
+                    let vsInstallPath = '';
+                    let lastStderr = '';
+
+                    for (const cmd of tryCmds) {
+                        try {
+                            const result = await new Promise((resolve, reject) => {
+                                exec(cmd, {timeout: 5000}, (err, stdout, stderr) => {
+                                    if (err) {
+                                        reject({err, stderr});
+                                    } else resolve({
+                                        stdout: (stdout || '').trim(), stderr: stderr || ''
+                                    });
+                                });
+                            });
+
+                            if (result.stderr) {
+                                lastStderr = result.stderr;
+                            }
+
+                            if (result.stdout) {
+                                vsInstallPath = result.stdout;
+                                break;
+                            }
+                        } catch (ex) {
+                            if (ex && ex.stderr) lastStderr = ex.stderr;
+                        }
+                    }
+
+                    if (vsInstallPath) {
+                        vcvarsPath = path.join(vsInstallPath, 'VC', 'Auxiliary', 'Build', 'vcvarsall.bat');
+
+                        // vcvarsall.bat 존재 확인
+                        try {
+                            await fsPromises.access(vcvarsPath, fs.constants.F_OK);
+                        } catch (e) {
+                            broadcastLog('ERROR', "Visual Studio 설치 경로에 vcvarsall.bat이 존재하지 않습니다.");
+                            vcvarsPath = null;
+                        }
+                    }
+                } catch (e) {
+                    // 무시
+                }
+            }
+        }
+
+        if (!vcvarsPath) {
+            const errorMsg = 'vcvarsall.bat을 찾을 수 없습니다. 다음 중 하나를 수행하세요:\n' + '1. 환경 변수 VCVARSALL_PATH에 vcvarsall.bat 전체 경로 설정\n' + '2. 환경 변수 VSWHERE_PATH에 vswhere.exe 전체 경로 설정\n' + '3. Visual Studio가 기본 경로에 설치되어 있는지 확인';
+
+            broadcastLog('ERROR', errorMsg);
+            broadcastLog('ERROR', `[${strategyName}] 전략의 빌드가 실패했습니다.`);
+
+            return res.json({
+                success: false, error: errorMsg
+            });
+        }
+
+        // -------------------------------------------------------------------------------------------------------------
+        // MSVC 환경 변수 캐싱
+        // -------------------------------------------------------------------------------------------------------------
+        let buildEnv = process.env;
+        let useCachedEnv = false;
+
+        try {
+            if (!cachedMsvcEnv) {
+                // 아직 캐시가 없으면 vcvarsall.bat 실행해서 가져옴
+                broadcastLog('INFO', '빌드 속도 향상을 위해 MSVC 환경 변수 캐싱을 시작합니다.');
+
+                const getEnvCmd = `"${vcvarsPath}" x64 > nul && set`;
+
+                const envStdout = await new Promise((resolve, reject) => {
+                    exec(getEnvCmd, {maxBuffer: 1024 * 1024 * 10, encoding: 'utf8'}, (err, stdout) => {
+                        if (err) {
+                            reject(err);
+                        } else {
+                            resolve(stdout);
+                        }
+                    });
+                });
+
+                const newEnv = {...process.env};
+                envStdout.split(/[\r\n]+/).forEach(line => {
+                    const idx = line.indexOf('=');
+
+                    if (idx > 0) {
+                        const key = line.substring(0, idx).trim();
+                        const val = line.substring(idx + 1).trim();
+
+                        // 빈 키나 이상한 값 제외
+                        if (key && val) {
+                            newEnv[key] = val;
+                        }
+                    }
+                });
+
+                cachedMsvcEnv = newEnv;
+            }
+
+            if (cachedMsvcEnv) {
+                buildEnv = cachedMsvcEnv;
+                useCachedEnv = true;
+            }
+        } catch (e) {
+            broadcastLog('WARN', `MSVC 환경 변수 캐싱이 실패했습니다. ${e.message}`);
+        }
+
+        // 컴파일러 버전이 바뀌면 기존 PCH와 OBJ를 쓸 수 없으므로 전체 다시 빌드
+        const compilerVersion = buildEnv.VCToolsVersion || '';
+        if (!pchNeedsBuild && previousBuildState && previousBuildState.compilerVersion !== compilerVersion) {
+            pchNeedsBuild = true;
+            filesToCompile = [...uniqueSources];
+        }
 
         // vcvarsPrefix: 캐시된 환경을 쓴다면 빈 문자열, 아니면 call vcvars...
         const vcvarsPrefix = useCachedEnv ? "" : `call "${vcvarsPath}" x64 && `;
+        const dependencyFlag = `/sourceDependencies "${dependencyDir}"`;
+        const buildSteps = [];
+
+        // 명령줄 길이 제한(8,191자)을 넘지 않도록 인자는 응답 파일로 전달
+        // (한글 경로도 읽을 수 있도록 BOM이 있는 UTF-16으로 저장)
+        const writeResponseFile = async (fileName, args) => {
+            const responsePath = path.join(buildDir, fileName);
+            await fsPromises.writeFile(responsePath, Buffer.from('\ufeff' + args, 'utf16le'));
+
+            return responsePath;
+        };
+
+        // 1. 미리 컴파일된 헤더 생성 (필요한 경우에만)
+        if (pchNeedsBuild) {
+            broadcastLog('INFO', `미리 컴파일된 헤더를 생성합니다.`);
+
+            const responsePath = await writeResponseFile('Pch.rsp', `/c ${commonFlags} ${buildIncludeFlags} /Yc"${pchName}.hpp" /Fp"${pchPath}" /Fo"${pchObjPath}" ${dependencyFlag} "${pchSourcePath}"`);
+            buildSteps.push(`cl @"${responsePath}"`);
+        }
 
         // 2. 컴파일 명령 (필요한 경우에만)
         if (filesToCompile.length > 0) {
             broadcastLog('INFO', `${filesToCompile.length}개 파일의 컴파일을 시작합니다.`);
 
             const safeBuildDir = buildDir.replace(/\\/g, '/') + '/';
-
-            // 캐시가 있으면 vcvarsPath 호출 부분 생략 가능
-            compileCmd += `${vcvarsPrefix}cl /c ${commonFlags} ${includeFlags} /Fo"${safeBuildDir}" ${filesToCompile.join(" ")}`;
-            compileCmd += " && "; // 다음 명령(링크)으로 연결
-        } else if (!useCachedEnv) {
-            // 컴파일은 안하지만 vcvars를 불러야 하는 경우 (링크 위해)
-            // 근데 vcvarsPrefix가 "call ... && " 형태이므로
-            compileCmd += vcvarsPrefix;
+            const responsePath = await writeResponseFile('Compile.rsp', `/c ${commonFlags} /Yu"${pchName}.hpp" /FI"${pchName}.hpp" /Fp"${pchPath}" ${buildIncludeFlags} ${dependencyFlag} /Fo"${safeBuildDir}" ${filesToCompile.map(f => `"${f}"`).join(" ")}`);
+            buildSteps.push(`cl @"${responsePath}"`);
         }
 
         // 3. 모든 OBJ 파일 링크 명령
-        compileCmd += `link /nologo /DLL /LTCG:INCREMENTAL /OPT:REF /OPT:ICF /OUT:"${dllPath}" /LIBPATH:"${libDir}" BacktestingCore.lib ${allObjFiles.join(" ")}`;
+        const linkResponsePath = await writeResponseFile('Link.rsp', `/nologo /DLL /OPT:REF /OPT:ICF /OUT:"${dllPath}" /LIBPATH:"${libDir}" BacktestingCore.lib ${allObjFiles.map(f => `"${f}"`).join(" ")}`);
+        buildSteps.push(`link @"${linkResponsePath}"`);
+
+        const compileCmd = vcvarsPrefix + buildSteps.join(" && ");
 
         // 빌드 실행
         const buildResult = await new Promise((resolve) => {
@@ -1663,6 +1670,9 @@ extern "C" {
                 success: false, error: 'DLL 파일이 생성되지 않았습니다', stdout: buildResult.stdout, stderr: buildResult.stderr
             });
         }
+
+        // 다음 빌드의 설정 비교를 위해 이번 빌드 설정 저장
+        await fsPromises.writeFile(buildStatePath, JSON.stringify({signature: buildSignature, compilerVersion}), 'utf8');
 
         broadcastLog('INFO', `[${strategyName}] 전략의 빌드가 완료되었습니다.`);
 
