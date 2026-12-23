@@ -398,7 +398,7 @@ class BACKTESTING_API OrderHandler final : public BaseOrderHandler {
   /// 청산 주문 크기와 이미 체결된 청산 크기의 합이 진입 체결 크기를 넘지 않도록
   /// 조정하여 반환하는 함수
   [[nodiscard]] static double GetAdjustedExitSize(
-      double exit_size, const shared_ptr<Order>& entry_order);
+      double exit_size, const shared_ptr<Order>& entry_order, int symbol_idx);
 
   /// 분석기에 청산된 거래를 추가하는 함수
   void AddTrade(const shared_ptr<Order>& exit_order, double realized_pnl,

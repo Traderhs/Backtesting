@@ -650,7 +650,7 @@ bool OrderHandler::MarketExit(const string& exit_name,
   // 시장가에서 주문 가격은 항상 바 데이터 가격이므로 틱 사이즈로 조정 불필요
 
   // 총 청산 주문 수량이 진입 체결 수량보다 크지 않게 조정
-  order_size = GetAdjustedExitSize(order_size, entry_order);
+  order_size = GetAdjustedExitSize(order_size, entry_order, symbol_idx);
 
   // 청산 주문 생성
   const auto market_exit = make_shared<Order>(*entry_order);
@@ -784,7 +784,7 @@ bool OrderHandler::LimitExit(const string& exit_name, const string& target_name,
       RoundToStep(order_price, symbol_info_[symbol_idx].GetPriceStep());
 
   // 총 청산 주문 수량이 진입 체결 수량보다 크지 않게 조정
-  order_size = GetAdjustedExitSize(order_size, entry_order);
+  order_size = GetAdjustedExitSize(order_size, entry_order, symbol_idx);
 
   // 청산 주문 생성
   const auto limit_exit = make_shared<Order>(*entry_order);
@@ -876,7 +876,7 @@ bool OrderHandler::MitExit(const string& exit_name, const string& target_name,
       RoundToStep(touch_price, symbol_info_[symbol_idx].GetPriceStep());
 
   // 총 청산 주문 수량이 진입 체결 수량보다 크지 않게 조정
-  order_size = GetAdjustedExitSize(order_size, entry_order);
+  order_size = GetAdjustedExitSize(order_size, entry_order, symbol_idx);
 
   // 청산 주문 생성
   const auto mit_exit = make_shared<Order>(*entry_order);
@@ -969,7 +969,7 @@ bool OrderHandler::LitExit(const string& exit_name, const string& target_name,
   order_price = RoundToStep(order_price, tick_size);
 
   // 총 청산 주문 수량이 진입 체결 수량보다 크지 않게 조정
-  order_size = GetAdjustedExitSize(order_size, entry_order);
+  order_size = GetAdjustedExitSize(order_size, entry_order, symbol_idx);
 
   // 청산 주문 생성
   const auto lit_exit = make_shared<Order>(*entry_order);
@@ -1067,7 +1067,7 @@ bool OrderHandler::TrailingExit(const string& exit_name,
       RoundToStep(touch_price, symbol_info_[symbol_idx].GetPriceStep());
 
   // 총 청산 주문 수량이 진입 체결 수량보다 크지 않게 조정
-  order_size = GetAdjustedExitSize(order_size, entry_order);
+  order_size = GetAdjustedExitSize(order_size, entry_order, symbol_idx);
 
   // 청산 주문 생성
   const auto trailing_exit = make_shared<Order>(*entry_order);
@@ -2698,7 +2698,7 @@ void OrderHandler::FillPendingExitOrder(
 
   // 총 청산 체결 수량이 진입 체결 수량보다 크지 않게 조정
   const double exit_filled_size =
-      GetAdjustedExitSize(exit->GetExitOrderSize(), entry_order);
+      GetAdjustedExitSize(exit->GetExitOrderSize(), entry_order, symbol_idx);
 
   // 주문 업데이트
   if (order_type == MIT || order_type == TRAILING) {
@@ -2793,15 +2793,19 @@ bool OrderHandler::ExistsPendingOrder(const shared_ptr<Order>& pending_order,
 }
 
 double OrderHandler::GetAdjustedExitSize(const double exit_size,
-                                         const shared_ptr<Order>& entry_order) {
+                                         const shared_ptr<Order>& entry_order,
+                                         const int symbol_idx) {
   const auto entry_filled_size = entry_order->GetEntryFilledSize();
   const auto exit_filled_size = entry_order->GetExitFilledSize();
 
-  // 청산 수량 + 분할 청산한 수량이 진입 수량보다 많다면
+  // 청산 수량 + 분할 청산한 수량이 진입 수량 이상이라면
   if (const auto total_exit_size = exit_size + exit_filled_size;
-      IsGreater(total_exit_size, entry_filled_size)) {
+      IsGreaterOrEqual(total_exit_size, entry_filled_size)) {
     // 청산 가능한 최대값으로 조정하여 반환
-    return entry_filled_size - exit_filled_size;
+    // (분할 청산 후의 잔량은 부동 소수점 오차로 수량 단위와 어긋날 수 있으므로
+    // 반올림)
+    return RoundToStep(entry_filled_size - exit_filled_size,
+                       symbol_info_[symbol_idx].GetQtyStep());
   }
 
   return exit_size;
