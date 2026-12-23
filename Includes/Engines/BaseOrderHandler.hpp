@@ -285,11 +285,12 @@ class BACKTESTING_API BaseOrderHandler {
 
   // 명목 가치(가격 * 포지션 크기)가 최소 기준을 통과하여
   // 유효한 값인지 확인하는 함수
+  // (청산은 포지션 감소 전용 주문으로 최소 명목 가치 제한이 없으므로
+  // 진입 주문에서만 확인)
   [[nodiscard]] __forceinline optional<string> IsValidNotionalValue(
       const double order_price, const double position_size,
       const int symbol_idx) const {
-    // 리버스 청산은 포지션 감소 전용 주문이므로 최소 명목 가치 검사 제외
-    if (check_min_notional_value_ && !is_reverse_exit_) {
+    if (check_min_notional_value_) {
       // 명목 가치가 해당 심볼의 최소 명목 가치보다 작으면 오류
       const auto notional = order_price * position_size;
       if (const auto min_notional =

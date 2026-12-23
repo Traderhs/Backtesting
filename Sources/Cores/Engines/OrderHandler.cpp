@@ -666,8 +666,6 @@ bool OrderHandler::MarketExit(const string& exit_name,
   // 유효성 검사
   RET_FALSE_IF_INVALID(IsValidExitName(exit_name))
   RET_FALSE_IF_INVALID(IsValidPositionSize(order_size, MARKET, symbol_idx))
-  RET_FALSE_IF_INVALID(
-      IsValidNotionalValue(order_price, order_size, symbol_idx))
 
   // 해당 주문과 같은 이름의 대기 주문이 있으면 취소 (주문 수정)
   Cancel(exit_name, CancelType::EXIT, "주문 수정");
@@ -801,8 +799,6 @@ bool OrderHandler::LimitExit(const string& exit_name, const string& target_name,
   RET_FALSE_IF_INVALID(IsValidLimitOrderPrice(
       order_price, base_price, limit_exit->GetExitDirection(), symbol_idx))
   RET_FALSE_IF_INVALID(IsValidPositionSize(order_size, LIMIT, symbol_idx))
-  RET_FALSE_IF_INVALID(
-      IsValidNotionalValue(order_price, order_size, symbol_idx))
 
   // 해당 주문과 같은 이름의 대기 주문이 있으면 취소 (주문 수정)
   Cancel(exit_name, CancelType::EXIT, "주문 수정");
@@ -892,8 +888,6 @@ bool OrderHandler::MitExit(const string& exit_name, const string& target_name,
   RET_FALSE_IF_INVALID(IsValidExitName(exit_name))
   RET_FALSE_IF_INVALID(IsValidPrice(touch_price, symbol_idx))
   RET_FALSE_IF_INVALID(IsValidPositionSize(order_size, MIT, symbol_idx))
-  RET_FALSE_IF_INVALID(
-      IsValidNotionalValue(touch_price, order_size, symbol_idx))
 
   // 해당 주문과 같은 이름의 대기 주문이 있으면 취소 (주문 수정)
   Cancel(exit_name, CancelType::EXIT, "주문 수정");
@@ -989,8 +983,6 @@ bool OrderHandler::LitExit(const string& exit_name, const string& target_name,
   RET_FALSE_IF_INVALID(IsValidLimitOrderPrice(
       order_price, touch_price, lit_exit->GetExitDirection(), symbol_idx))
   RET_FALSE_IF_INVALID(IsValidPositionSize(order_size, LIT, symbol_idx))
-  RET_FALSE_IF_INVALID(
-      IsValidNotionalValue(order_price, order_size, symbol_idx))
 
   // 해당 주문과 같은 이름의 대기 주문이 있으면 취소 (주문 수정)
   Cancel(exit_name, CancelType::EXIT, "주문 수정");
@@ -1091,18 +1083,6 @@ bool OrderHandler::TrailingExit(const string& exit_name,
   RET_FALSE_IF_INVALID(IsValidTrailingTouchPrice(touch_price, symbol_idx))
   RET_FALSE_IF_INVALID(IsValidTrailPoint(trail_point, symbol_idx))
   RET_FALSE_IF_INVALID(IsValidPositionSize(order_size, TRAILING, symbol_idx))
-
-  double start_price;
-  if (IsEqual(touch_price, 0.0)) {
-    start_price = base_price;
-  } else {
-    start_price = touch_price;
-  }
-
-  RET_FALSE_IF_INVALID(IsValidNotionalValue(  // 가장 불리한 청산가로 검사
-      trailing_exit->GetExitDirection() == LONG ? start_price + trail_point
-                                                : start_price - trail_point,
-      order_size, symbol_idx))
 
   // 해당 주문과 같은 이름의 대기 주문이 있으면 취소 (주문 수정)
   Cancel(exit_name, CancelType::EXIT, "주문 수정");
