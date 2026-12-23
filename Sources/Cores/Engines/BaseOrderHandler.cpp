@@ -575,7 +575,9 @@ optional<string> BaseOrderHandler::IsValidPositionSize(
   }
 
   // 수량 제한 확인
-  if (!is_reverse_exit_) {
+  // (리버스 청산과 트레이딩 종료 후 전량 청산은 거부되면
+  // 포지션을 정리할 방법이 없으므로 제외)
+  if (!is_reverse_exit_ && !engine_->IsTradingEnded(symbol_idx)) {
     switch (order_type) {
       case MARKET:
         [[fallthrough]];
