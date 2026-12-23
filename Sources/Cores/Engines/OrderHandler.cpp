@@ -1824,6 +1824,10 @@ bool OrderHandler::FillMarketEntry(const shared_ptr<Order>& market_entry,
   ExitOppositeFilledEntries(entry_direction, market_entry->GetEntryOrderPrice(),
                             symbol_idx);
 
+  // 해당 진입 이름으로 체결된 주문이 없는지 확인
+  // (AFTER 전략의 시장가 진입은 FillPendingMarketEntry를 거치지 않으므로 필요)
+  RET_FALSE_IF_INVALID(IsValidEntryName(entry_name, symbol_idx))
+
   // 레버리지 설정
   // 사용자가 AdjustLeverage를 호출하지 못 하게 한 이유는,
   // 반대 방향 주문을 확실하게 청산하고 목표하는 레버리지로 확실하게 진입할 수
