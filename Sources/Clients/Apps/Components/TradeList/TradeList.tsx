@@ -20,6 +20,7 @@ import "./TradeList.css";
 
 interface TradeListProps {
     config: any;
+    picked?: { no: number } | null;     // 다른 화면에서 고르고 넘어온 거래 번호
 }
 
 // 카드 치수 (CSS 와 같음)
@@ -259,7 +260,7 @@ const Card = memo(({no, top, height, html, cls, onPick}: CardProps) => (
     <div className={cls} style={{top, height}} onClick={() => onPick(no)} dangerouslySetInnerHTML={{__html: html}}/>
 ));
 
-export default function TradeList({config}: TradeListProps) {
+export default function TradeList({config, picked}: TradeListProps) {
     const {filteredTrades, allTrades, recalculateBalance, hasBankruptcy} = useTradeData()
 
     // 데이터 준비 (예전과 같음): 자금 재계산 중 파산이면 맨 끝에 파산 행
@@ -632,6 +633,36 @@ export default function TradeList({config}: TradeListProps) {
     useEffect(() => {
         setSelected(null);
     }, [filteredTrades, recalculateBalance]);
+
+    // 다른 화면에서 고르고 넘어온 거래: 칸 너비를 재서 배치가 정해지면 화면 가운데로 옮기고 고름
+    const arrivedRef = useRef<{ no: number } | null>(null);
+    const arriveNoRef = useRef<number | null>(null);
+    useLayoutEffect(() => {
+        const sc = scrollRef.current;
+        if (!picked || arrivedRef.current === picked || !layout || !sc || sc.clientHeight === 0) {
+            return;
+        }
+        arrivedRef.current = picked;
+        const from = trades.findIndex(t => Number(t["거래 번호"]) === picked.no);
+        if (from < 0) {
+            return;
+        }
+        let to = from;
+        while (!geo.last[to]) {
+            to++;
+        }
+        const height = geo.tops[to] + geo.heights[to] - geo.tops[from];
+        const list = sc.firstElementChild as HTMLElement;
+        sc.scrollTop = list.offsetTop - sc.offsetTop + geo.tops[from] - Math.max(0, (sc.clientHeight - height) / 2);
+        arriveNoRef.current = picked.no;
+    }, [picked, layout, geo, trades, visibleTick]);
+    // (위의 선택 해제보다 뒤에 돌아야 함: 필터가 바뀐 채 처음 넘어와도 선택이 남게)
+    useEffect(() => {
+        if (arriveNoRef.current !== null) {
+            setSelected(arriveNoRef.current);
+            arriveNoRef.current = null;
+        }
+    }, [picked, layout, geo, trades, visibleTick]);
 
     useEffect(() => {
         if (selected === null) {

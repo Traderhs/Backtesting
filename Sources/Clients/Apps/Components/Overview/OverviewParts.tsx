@@ -1,4 +1,5 @@
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {ChartTip, type CtipRow} from '@/Components/Common/ChartTip';
 import {textProbe} from '@/Components/Common/TextProbe';
 import {useLogo} from '@/Contexts/LogoContext';
 import {firstEntryDate, groupByTradeNumber, holdSecondsOf, parseDate, safeNumber} from '@/Components/Performance/Utils';
@@ -78,29 +79,35 @@ export const fmtDateTime = (d: Date | null) => (d ? `${fmtDate(d)} ${pad(d.getHo
 /* 거래 목록에서 뽑는 보조 통계                                         */
 /* ------------------------------------------------------------------ */
 
+// 흐름 그래프의 점: 값과 그때의 시각 (청산 시각, 맨 앞은 첫 진입)
+export interface FlowPoint {
+    v: number;
+    at: Date | null;
+}
+
 export interface OverviewExtras {
     strategy: string;
-    years: { year: number; ret: number; partial: boolean }[];
-    drawdown: number[];          // 거래 순서대로 드로우다운(%) · 표시용으로 줄인 것
-    equity: number[];            // 거래 순서대로 자금 · 표시용으로 줄인 것
+    years: { year: number; ret: number; partial: boolean; net: number; end: number; last: boolean }[];  // net: 그해 순손익, end: 끝날 때 자금
+    drawdown: FlowPoint[];       // 거래 순서대로 드로우다운(%) · 표시용으로 줄인 것
+    equity: FlowPoint[];         // 거래 순서대로 자금 · 표시용으로 줄인 것
     longestDown: { start: Date; end: Date } | null; // 최장 하락 구간 (하락 시작 ~ 저점, 성과 지표와 같은 정의)
     downCount: number;           // 하락 구간 수
     holdWin: number;             // 수익 거래 평균 보유 시간 (초)
     holdLoss: number;            // 손실 거래 평균 보유 시간 (초)
     mddTrough: Date | null;      // 최대 낙폭 저점
     mddRecovery: Date | null;    // 저점 이후 회복 시점 (없으면 null)
-    months: number[];            // 월별 진입 횟수
+    months: { year: number; month: number; n: number }[];   // 월별 진입 횟수
     symbols: { name: string; count: number; wins: number; net: number }[];
     recent: any[];               // 최근 거래 (최신 먼저)
 }
 
 // 배열을 n개 이하로 고르게 골라 줄임 (자금 흐름용)
-const pickEven = (arr: number[], n: number) => {
+const pickEven = <T, >(arr: T[], n: number) => {
     if (arr.length <= n) {
         return arr;
     }
 
-    const out: number[] = [];
+    const out: T[] = [];
     for (let i = 0; i < n; i++) {
         out.push(arr[Math.round(i * (arr.length - 1) / (n - 1))]);
     }
@@ -162,17 +169,19 @@ const longestDownside = (actual: any[]) => {
 };
 
 // 배열을 n개 이하로 줄임 (구간마다 최댓값을 남겨 봉우리 보존)
-const downsample = (arr: number[], n: number) => {
+const downsample = (arr: FlowPoint[], n: number) => {
     if (arr.length <= n) {
         return arr;
     }
 
-    const out: number[] = [];
+    const out: FlowPoint[] = [];
     const step = arr.length / n;
     for (let i = 0; i < n; i++) {
-        let m = 0;
-        for (let j = Math.floor(i * step); j < Math.floor((i + 1) * step); j++) {
-            m = Math.max(m, arr[j]);
+        let m = arr[Math.floor(i * step)];
+        for (let j = Math.floor(i * step) + 1; j < Math.floor((i + 1) * step); j++) {
+            if (arr[j].v > m.v) {
+                m = arr[j];
+            }
         }
         out.push(m);
     }
@@ -199,13 +208,20 @@ export const computeExtras = (trades: any[]): OverviewExtras | null => {
     const pushYear = (y: number) => {
         const partial = (first && y === first.getFullYear() && (first.getMonth() > 0 || first.getDate() > 1))
             || (last && y === last.getFullYear() && (last.getMonth() < 11 || last.getDate() < 31));
-        years.push({year: y, ret: prevBal > 0 ? (curBal / prevBal - 1) * 100 : 0, partial: !!partial});
+        years.push({
+            year: y,
+            ret: prevBal > 0 ? (curBal / prevBal - 1) * 100 : 0,
+            partial: !!partial,
+            net: curBal - prevBal,
+            end: curBal,
+            last: y === last?.getFullYear(),
+        });
         prevBal = curBal;
     };
 
     // 드로우다운 흐름 · 최대 낙폭 저점 · 회복
-    const dd: number[] = [];
-    const eq: number[] = [initial];
+    const dd: FlowPoint[] = [];
+    const eq: FlowPoint[] = [{v: initial, at: first}];
     let maxDd = 0;
     let troughIdx = -1;
 
@@ -236,8 +252,8 @@ export const computeExtras = (trades: any[]): OverviewExtras | null => {
         }
 
         const d = safeNumber(t["드로우다운"]);
-        dd.push(d);
-        eq.push(bal);
+        dd.push({v: d, at: exit});
+        eq.push({v: bal, at: exit});
         if (d > maxDd) {
             maxDd = d;
             troughIdx = i;
@@ -296,12 +312,12 @@ export const computeExtras = (trades: any[]): OverviewExtras | null => {
 
     // 월별: 처음 ~ 마지막 달까지 빈 달 포함
     const keys = [...monthMap.keys()];
-    const months: number[] = [];
+    const months: OverviewExtras['months'] = [];
     if (keys.length) {
         const lo = Math.min(...keys);
         const hi = Math.max(...keys);
         for (let k = lo; k <= hi; k++) {
-            months.push(monthMap.get(k) || 0);
+            months.push({year: Math.floor(k / 12), month: k % 12 + 1, n: monthMap.get(k) || 0});
         }
     }
 
@@ -467,17 +483,65 @@ export function SymbolLogo({symbol}: { symbol: string }) {
         : <span className="ov-logo ph" aria-hidden="true"/>;
 }
 
+/* ---------- 올리면 값이 뜨는 작은 그래프 (성과 지표의 그래프와 같은 모양 · 툴팁) ---------- */
+
+export interface VizTip {
+    title: string;
+    rows: CtipRow[];
+}
+
+// 마우스가 올라간 항목 번호와 자리
+const useHover = () => {
+    const [hover, setHover] = useState<{ i: number; x: number; y: number } | null>(null);
+
+    return {
+        hover,
+        over: (i: number) => (e: React.MouseEvent) => setHover({i, x: e.clientX, y: e.clientY}),
+        out: () => setHover(null),
+    };
+};
+
+// 흐름 그래프 칸: 마우스에서 가장 가까운 점(막대는 그 칸)을 골라 세로선 · 점과 툴팁을 띄움
+function Spark({n, bars, tone: t, yAt, tipAt, children}: {
+    n: number;
+    bars?: boolean;
+    tone?: string;
+    yAt?: (i: number) => number;    // 점의 세로 자리 %
+    tipAt: (i: number) => VizTip;
+    children: (on: number) => React.ReactNode;
+}) {
+    const {hover, over, out} = useHover();
+    const on = hover && hover.i < n ? hover.i : -1;
+    const left = `${(on / Math.max(n - 1, 1)) * 100}%`;
+
+    const onMove = (e: React.MouseEvent<HTMLElement>) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        const p = Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1);
+        over(bars ? Math.min(Math.floor(p * n), n - 1) : Math.round(p * (n - 1)))(e);
+    };
+
+    return (
+        <div className="ov-spark" aria-hidden="true" onMouseMove={onMove} onMouseLeave={out}>
+            {children(on)}
+            {on >= 0 && !bars && <i className="ov-spark-x" style={{left}}/>}
+            {on >= 0 && yAt && <i className={`ov-spark-at ${t}`} style={{left, top: `${yAt(on)}%`}}/>}
+            {hover && on >= 0 && <ChartTip x={hover.x} y={hover.y} {...tipAt(on)}/>}
+        </div>
+    );
+}
+
 // 드로우다운 흐름 (위 0% → 아래 최대 낙폭)
-export function DrawdownSpark({values}: { values: number[] }) {
+export function DrawdownSpark({values}: { values: FlowPoint[] }) {
     const path = useMemo(() => {
         if (values.length < 2) {
             return null;
         }
 
-        const max = Math.max(...values, 0.0001);
+        const max = Math.max(...values.map(p => p.v), 0.0001);
         const n = values.length - 1;
-        const pts = values.map((v, i) => `${(i / n) * 100},${(v / max) * 100}`);
-        return {line: `M${pts.join(' L')}`, area: `M0,0 L${pts.join(' L')} L100,0 Z`, low: values.indexOf(max) / n * 100};
+        const y = (v: number) => (v / max) * 100;
+        const pts = values.map((p, i) => `${(i / n) * 100},${y(p.v)}`);
+        return {line: `M${pts.join(' L')}`, area: `M0,0 L${pts.join(' L')} L100,0 Z`, low: values.findIndex(p => p.v === max) / n * 100, y};
     }, [values]);
 
     if (!path) {
@@ -485,25 +549,33 @@ export function DrawdownSpark({values}: { values: number[] }) {
     }
 
     return (
-        <div className="ov-spark" aria-hidden="true">
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-                <linearGradient id="ov-fill-dn" x2="0" y2="1">
-                    <stop offset="0" stopColor="#f5506a" stopOpacity="0.04"/>
-                    <stop offset="1" stopColor="#f5506a" stopOpacity="0.26"/>
-                </linearGradient>
-                <path d={path.area} fill="url(#ov-fill-dn)"/>
-                <path d={path.line} className="ov-spark-line dn" vectorEffect="non-scaling-stroke"/>
-            </svg>
-            {/* 최대 낙폭 저점 */}
-            {path.low >= 0 && <i className="ov-spark-dot dn" style={{left: `${path.low}%`, top: '100%'}}/>}
-        </div>
+        <Spark n={values.length} tone="dn" yAt={i => path.y(values[i].v)} tipAt={i => ({
+            title: fmtDate(values[i].at),
+            rows: [{label: '드로우다운', value: fmtPct(values[i].v), tone: values[i].v > 0 ? 'dn' : 'up'}],
+        })}>
+            {() => (
+                <>
+                    <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                        <linearGradient id="ov-fill-dn" x2="0" y2="1">
+                            <stop offset="0" stopColor="#f5506a" stopOpacity="0.04"/>
+                            <stop offset="1" stopColor="#f5506a" stopOpacity="0.26"/>
+                        </linearGradient>
+                        <path d={path.area} fill="url(#ov-fill-dn)"/>
+                        <path d={path.line} className="ov-spark-line dn" vectorEffect="non-scaling-stroke"/>
+                    </svg>
+                    {/* 최대 낙폭 저점 */}
+                    {path.low >= 0 && <i className="ov-spark-dot dn" style={{left: `${path.low}%`, top: '100%'}}/>}
+                </>
+            )}
+        </Spark>
     );
 }
 
 // 자금 흐름 (시작 대비 100배 넘게 변하면 로그 눈금으로 모양을 살림)
-export function EquitySpark({values, base}: { values: number[]; base: number }) {
+export function EquitySpark({values, base}: { values: FlowPoint[]; base: number }) {
     const path = useMemo(() => {
-        const v = values.filter(x => x > 0);
+        const shown = values.filter(p => p.v > 0);
+        const v = shown.map(p => p.v);
         if (v.length < 2) {
             return null;
         }
@@ -520,38 +592,79 @@ export function EquitySpark({values, base}: { values: number[]; base: number }) 
         const pts = v.map((x, i) => `${(i / n) * 100},${y(x)}`);
         const baseY = base > 0 ? Math.min(Math.max(y(base), 0), 100) : 100;
 
-        return {line: `M${pts.join(' L')}`, area: `M0,100 L${pts.join(' L')} L100,100 Z`, baseY, lastY: y(v[n])};
+        return {line: `M${pts.join(' L')}`, area: `M0,100 L${pts.join(' L')} L100,100 Z`, baseY, lastY: y(v[n]), shown, y};
     }, [values, base]);
 
     if (!path) {
         return null;
     }
 
+    const {shown, y} = path;
+
     return (
-        <div className="ov-spark" aria-hidden="true">
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-                <linearGradient id="ov-fill-eq" x2="0" y2="1">
-                    <stop offset="0" stopColor="#e9b84e" stopOpacity="0.28"/>
-                    <stop offset="1" stopColor="#e9b84e" stopOpacity="0.02"/>
-                </linearGradient>
-                <path d={path.area} fill="url(#ov-fill-eq)"/>
-                <line x1="0" x2="100" y1={path.baseY} y2={path.baseY} className="ov-spark-base" vectorEffect="non-scaling-stroke"/>
-                <path d={path.line} className="ov-spark-line eq" vectorEffect="non-scaling-stroke"/>
-            </svg>
-            {/* 지금 자금 */}
-            <i className="ov-spark-dot eq" style={{left: '100%', top: `${path.lastY}%`}}/>
+        <Spark n={shown.length} tone="eq" yAt={i => y(shown[i].v)} tipAt={i => {
+            const ret = base > 0 ? (shown[i].v / base - 1) * 100 : 0;
+            return {
+                title: fmtDate(shown[i].at),
+                rows: [
+                    {label: '자금', value: fmtMoney(shown[i].v)},
+                    {label: '초기 대비', value: fmtPct(ret, true), tone: tone(ret)},
+                ],
+            };
+        }}>
+            {() => (
+                <>
+                    <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                        <linearGradient id="ov-fill-eq" x2="0" y2="1">
+                            <stop offset="0" stopColor="#e9b84e" stopOpacity="0.28"/>
+                            <stop offset="1" stopColor="#e9b84e" stopOpacity="0.02"/>
+                        </linearGradient>
+                        <path d={path.area} fill="url(#ov-fill-eq)"/>
+                        <line x1="0" x2="100" y1={path.baseY} y2={path.baseY} className="ov-spark-base" vectorEffect="non-scaling-stroke"/>
+                        <path d={path.line} className="ov-spark-line eq" vectorEffect="non-scaling-stroke"/>
+                    </svg>
+                    {/* 지금 자금 */}
+                    <i className="ov-spark-dot eq" style={{left: '100%', top: `${path.lastY}%`}}/>
+                </>
+            )}
+        </Spark>
+    );
+}
+
+// 연도별 수익률 칸: 올리면 성과 지표 월별 수익률의 '연간' 칸과 같은 테두리 · 툴팁
+export function YearCells({years}: { years: OverviewExtras['years'] }) {
+    const {hover, over, out} = useHover();
+    const y = hover ? years[hover.i] : undefined;
+
+    return (
+        <div className="ov-years" onMouseLeave={out}>
+            {years.map((v, i) => (
+                <div key={v.year} onMouseMove={over(i)}>
+                    <i className="num" data-nocopy=""><span>{v.year}{v.partial ? '*' : ''}</span></i>
+                    <b className={`num ${tone(v.ret)}`} data-full={fmtPct(v.ret, true)}><span>{fmtPctShort(v.ret)}</span></b>
+                </div>
+            ))}
+            {hover && y && (
+                <ChartTip x={hover.x} y={hover.y} title={`${y.year}년`} rows={[
+                    {label: '수익률', value: fmtPct(y.ret, true), tone: tone(y.ret)},
+                    {label: '순손익', value: fmtMoney(y.net, true), tone: tone(y.net)},
+                    {label: y.last && y.partial ? '최종 자금' : '연말 자금', value: fmtMoney(y.end)},
+                ]}/>
+            )}
         </div>
     );
 }
 
 // 두 값 비교 막대 (긴 쪽 기준 길이, 이름 · 값 한 줄 + 막대)
-export function CompareBars({rows}: { rows: { k: string; v: string; n: number; t: string }[] }) {
+export function CompareBars({rows}: { rows: { k: string; v: string; n: number; t: string; tip: CtipRow[] }[] }) {
     const max = Math.max(...rows.map(r => r.n), 0.0001);
+    const {hover, over, out} = useHover();
 
     return (
-        <div className="ov-cmp">
-            {rows.map(r => (
-                <div key={r.k} className="ov-cmp-row">
+        <div className="ov-cmp" onMouseLeave={out}>
+            {hover && <ChartTip x={hover.x} y={hover.y} title={rows[hover.i].k} rows={rows[hover.i].tip}/>}
+            {rows.map((r, i) => (
+                <div key={r.k} className="ov-cmp-row" onMouseMove={over(i)}>
                     <span className="ov-cmp-k">{r.k}</span>
                     <div className="ov-meter" aria-hidden="true">
                         <i className={r.t} style={{width: `${Math.max(r.n / max * 100, 2)}%`}}/>
@@ -564,55 +677,81 @@ export function CompareBars({rows}: { rows: { k: string; v: string; n: number; t
 }
 
 // 월별 진입 횟수 막대
-export function MonthBars({values}: { values: number[] }) {
+export function MonthBars({values}: { values: OverviewExtras['months'] }) {
     if (!values.length) {
         return null;
     }
 
-    const max = Math.max(...values, 1);
+    const max = Math.max(...values.map(v => v.n), 1);
     const w = 100 / values.length;
 
     return (
-        <div className="ov-spark" aria-hidden="true">
-            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-                {/* 높은 막대일수록 끝이 밝음 */}
-                <linearGradient id="ov-fill-bar" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="100">
-                    <stop offset="0" stopColor="#e9b84e" stopOpacity="0.95"/>
-                    <stop offset="1" stopColor="#e9b84e" stopOpacity="0.38"/>
-                </linearGradient>
-                {values.map((v, i) => {
-                    const h = Math.max((v / max) * 100, v > 0 ? 4 : 0);
-                    return <rect key={i} x={i * w + w * 0.15} y={100 - h} width={w * 0.7} height={h} fill="url(#ov-fill-bar)"/>;
-                })}
-            </svg>
-        </div>
+        <Spark n={values.length} bars tipAt={i => ({
+            title: `${values[i].year}년 ${values[i].month}월`,
+            rows: [{label: '진입', value: `${values[i].n.toLocaleString('en-US')}회`}],
+        })}>
+            {on => (
+                <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                    {/* 높은 막대일수록 끝이 밝음 */}
+                    <linearGradient id="ov-fill-bar" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="100">
+                        <stop offset="0" stopColor="#e9b84e" stopOpacity="0.95"/>
+                        <stop offset="1" stopColor="#e9b84e" stopOpacity="0.38"/>
+                    </linearGradient>
+                    {on >= 0 && <rect className="ov-spark-col" x={on * w} y={0} width={w} height={100}/>}
+                    {values.map((v, i) => {
+                        const h = Math.max((v.n / max) * 100, v.n > 0 ? 4 : 0);
+                        return <rect key={i} x={i * w + w * 0.15} y={100 - h} width={w * 0.7} height={h}
+                                     fill={i === on ? 'var(--bb-gold2)' : 'url(#ov-fill-bar)'}/>;
+                    })}
+                </svg>
+            )}
+        </Spark>
     );
 }
 
-// 두 값 비율 막대 (승/패, 수익/손실)
-export function SplitBar({a, b}: { a: number; b: number }) {
+// 두 값 비율 막대 (승/패, 수익/손실). tips 를 주면 올린 쪽의 툴팁
+export function SplitBar({a, b, tips}: { a: number; b: number; tips?: [VizTip, VizTip] }) {
     const total = a + b;
     const pa = total > 0 ? (a / total) * 100 : 50;
+    const {hover, over, out} = useHover();
 
     return (
-        <div className="ov-split" aria-hidden="true">
-            <i className="up" style={{flexBasis: `${pa}%`}}/>
-            <i className="dn" style={{flexBasis: `${100 - pa}%`}}/>
+        <div className={`ov-split${tips ? ' live' : ''}`} aria-hidden="true" onMouseLeave={tips && out}>
+            <i className={hover?.i === 1 ? 'up off' : 'up'} style={{flexBasis: `${pa}%`}} onMouseMove={tips && over(0)}/>
+            <i className={hover?.i === 0 ? 'dn off' : 'dn'} style={{flexBasis: `${100 - pa}%`}} onMouseMove={tips && over(1)}/>
+            {tips && hover && <ChartTip x={hover.x} y={hover.y} {...tips[hover.i]}/>}
         </div>
     );
 }
 
-// 샤프 지수 눈금 (0 ~ 3+)
+// 샤프 지수 단계 (통용되는 기준, 큰 쪽부터)
+const SHARPE_STEPS: { from: number; range: string; name: string; color: string }[] = [
+    {from: 3, range: '3 이상', name: '탁월', color: 'var(--bb-up)'},
+    {from: 2, range: '2 ~ 3', name: '우수', color: '#8cc270'},
+    {from: 1, range: '1 ~ 2', name: '양호', color: 'var(--bb-gold)'},
+    {from: -Infinity, range: '1 미만', name: '미흡', color: 'var(--bb-dn)'},
+];
+
+/**
+ * 샤프 지수 계기판 (0 ~ 3+): 잔눈금이 지금 값까지 켜짐
+ * - 올리면 단계표가 뜨고 지금 단계만 밝게
+ */
 export function SharpeGauge({value}: { value: number }) {
-    const x = isFinite(value) ? Math.min(Math.max(value, 0), 3) / 3 * 100 : 0;
+    const ok = isFinite(value);
+    const x = ok ? Math.min(Math.max(value, 0), 3) / 3 * 100 : 0;
+    const {hover, over, out} = useHover();
+    const now = SHARPE_STEPS.find(s => value >= s.from);
 
     return (
-        <div className="ov-gauge" aria-hidden="true">
-            <div className="ov-gauge-track">
-                <i className="z1"/>
-                <i className="z2"/>
-                <i className="z3"/>
-                <b style={{left: `${x}%`}}/>
+        <div className={`ov-gauge${hover ? ' on' : ''}`} aria-hidden="true" onMouseMove={ok ? over(0) : undefined} onMouseLeave={out}>
+            {hover && (
+                <ChartTip x={hover.x} y={hover.y} title="샤프 지수" sub={`${value < 0 ? MINUS : ''}${fmtNum(value)}`}
+                          rows={SHARPE_STEPS.map(s => ({label: s.range, value: s.name, color: s.color, on: s === now}))}/>
+            )}
+            <div className="ov-gauge-dial" style={{'--x': `${x}%`} as React.CSSProperties}>
+                <i/>
+                <i className="lit"/>
+                {ok && <b style={{background: now?.color}}/>}
             </div>
             <div className="ov-gauge-ticks">
                 <span>0</span><span>1</span><span>2</span><span>3+</span>

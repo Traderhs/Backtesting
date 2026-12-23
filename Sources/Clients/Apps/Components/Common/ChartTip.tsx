@@ -10,6 +10,7 @@ export interface CtipRow {
     tone?: string;      // 'up' | 'dn'
     color?: string;     // 선 색 표시
     sep?: boolean;      // 이 줄 위에 구분선
+    on?: boolean;       // 여러 줄 중 지금 값에 해당하는 줄
 }
 
 /**
@@ -36,6 +37,7 @@ export function ChartTip({x, y, area, within, title, sub, rows}: {
         }
     });
 
+    const steps = rows.some(r => r.on);
     const box = (
         <div ref={ref} className={`bb-ctip${area ? '' : ' fixed'}`} style={{left: -9999, top: -9999}}>
             <div className="bb-ctip-h"><b>{title}</b>{sub && <span>{sub}</span>}</div>
@@ -43,7 +45,7 @@ export function ChartTip({x, y, area, within, title, sub, rows}: {
                 {rows.map((r, i) => (
                     <React.Fragment key={i}>
                         {r.sep && <div className="bb-ctip-sep"/>}
-                        <div className="bb-ctip-r">
+                        <div className={`bb-ctip-r${r.on ? ' on' : steps ? ' off' : ''}`}>
                             <span>{r.color && <i style={{background: r.color}}/>}{r.label}</span>
                             <strong className={r.tone || undefined}>{r.value}</strong>
                         </div>

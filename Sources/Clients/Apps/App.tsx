@@ -8,6 +8,7 @@ import {ResultsProvider, useResults} from '@/Contexts/ResultsContext';
 import Sidebar from "@/Components/Sidebar/Sidebar";
 import TitleBar from "@/Components/Window/TitleBar";
 import FilterPanel from "@/Components/Shell/FilterPanel";
+import type {SymbolConfig} from '@/Components/Shell/ScreenTabs';
 import {FILTER_TABS, tradeCount} from "@/Components/Shell/nav";
 import {fadeOut, TAB_MS} from '@/Components/Shell/fadeOut';
 import {TradeDataScope, useTradeData, useTradeFilterPanel} from "@/Components/TradeFilter";
@@ -39,6 +40,9 @@ const Log = lazy(() => import("@/Components/Log/Log"));
 const StarField = lazy(() => import("@/Components/StarField").then(module => ({
     default: module.StarField
 })));
+
+// 설정을 받기 전 심볼 목록 (매번 새 배열이면 오버뷰가 다시 그려짐)
+const NO_SYMBOLS: SymbolConfig[] = [];
 
 // 별 배경은 기본으로 끔 (숫자 가독성). localStorage 'backboard.starfield' = 'on' 이면 켬
 const isStarFieldOn = () => {
@@ -92,6 +96,7 @@ function AppContent() {
     } | null>(null);
     const [isChartLoading, setIsChartLoading] = useState(false);
     const [config, setConfig] = useState<any>(null);
+    const [pickedTrade, setPickedTrade] = useState<{ no: number } | null>(null);   // 오버뷰에서 고르고 넘어온 거래
     const [configResult, setConfigResult] = useState<string | null>(null);
 
     // StrategyEditor가 내부 준비 되었는지 여부
@@ -122,6 +127,7 @@ function AppContent() {
             priceStep?: number;
             pricePrecision?: number;
             plotType?: string;
+            tradeNo?: number;
         }
     ) => {
         // 같은 탭을 클릭했고, 설정 변경이 없는 경우 무시
@@ -228,6 +234,11 @@ function AppContent() {
                 // 차트 로딩 상태 활성화 및 새 설정 적용
                 setIsChartLoading(true);
                 setChartConfig(newChartConfig);
+            }
+
+            // 거래 내역: 고를 거래 (같은 거래를 다시 눌러도 그 자리로 가게 매번 새 값)
+            if (tabName === "TradeList" && configParam?.tradeNo !== undefined) {
+                setPickedTrade({no: configParam.tradeNo});
             }
 
             // 성과 분석(Plot) 관련 설정 업데이트
@@ -579,7 +590,7 @@ function AppContent() {
                         {visitedTabs["Overview"] && (
                             <TradeDataScope deferred={tab !== "Overview"}>
                                 <Suspense fallback={<LoadingSpinner/>}>
-                                    <Overview/>
+                                    <Overview symbols={config?.["심볼"] ?? NO_SYMBOLS}/>
                                 </Suspense>
                             </TradeDataScope>
                         )}
@@ -661,7 +672,7 @@ function AppContent() {
                         {visitedTabs["TradeList"] && (
                             <TradeDataScope deferred={tab !== "TradeList"}>
                                 <Suspense fallback={<LoadingSpinner/>}>
-                                    <TradeList config={config || {}}/>
+                                    <TradeList config={config || {}} picked={pickedTrade}/>
                                 </Suspense>
                             </TradeDataScope>
                         )}

@@ -279,6 +279,11 @@
     background: var(--bb-fill);
 }
 
+/* 올린 칸 (성과 지표 월별 수익률 칸과 같음) */
+.ov-years > div:hover {
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 34%);
+}
+
 .ov-years i {
     height: 13px;
     color: var(--bb-t3);
@@ -297,6 +302,47 @@
 .ov-spark {
     position: relative;
     height: 40px;
+}
+
+/* 그래프 위아래로 조금 벗어나도 반응 */
+.ov-spark::before {
+    position: absolute;
+    content: "";
+    inset: -12px 0 -8px;
+}
+
+/* 올린 자리: 세로선(성과 지표 드로우다운과 같음) · 점 */
+.ov-spark-x,
+.ov-spark-at {
+    position: absolute;
+    pointer-events: none;
+}
+
+.ov-spark-x {
+    top: -6px;
+    bottom: -4px;
+    width: 1px;
+    background: rgb(255 255 255 / 28%);
+}
+
+.ov-spark-at {
+    width: 7px;
+    height: 7px;
+    margin: -3.5px 0 0 -3px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px var(--bb-card);
+}
+
+.ov-spark-at.eq {
+    background: var(--bb-gold2);
+}
+
+.ov-spark-at.dn {
+    background: #ff8496;
+}
+
+.ov-spark-col {
+    fill: rgb(255 255 255 / 7%);
 }
 
 .ov-spark > svg {
@@ -355,14 +401,25 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    isolation: isolate;
 }
 
 .ov-cmp-row {
+    position: relative;
     display: grid;
     align-items: center;
     gap: 10px;
     grid-template-columns: auto minmax(24px, 1fr) auto;
     height: 14px;
+}
+
+/* 올린 줄의 바탕 (아래위로 4px씩 넓혀 줄 사이에서도 반응) */
+.ov-cmp-row::before {
+    position: absolute;
+    z-index: -1;
+    border-radius: 6px;
+    content: "";
+    inset: -4px -8px;
 }
 
 .ov-cmp-k {
@@ -408,9 +465,22 @@
 }
 
 .ov-split > i {
+    position: relative;
     min-width: 2px;
     border-radius: 3px;
-    transition: flex-basis 600ms var(--bb-glide);
+    transition: flex-basis 600ms var(--bb-glide), opacity var(--bb-hover-out) ease;
+}
+
+/* 얇은 막대라 위아래로 넓혀 반응 */
+.ov-split.live > i::before {
+    position: absolute;
+    content: "";
+    inset: -10px 0;
+}
+
+/* 올린 쪽은 그대로, 다른 쪽은 물러남 */
+.ov-split > i.off {
+    opacity: 0.4;
 }
 
 /* 맞닿는 쪽이 밝음 */
@@ -422,38 +492,40 @@
     background: linear-gradient(90deg, var(--bb-dn), rgb(245 80 106 / 62%));
 }
 
-.ov-gauge-track {
+/* 잔눈금 계기판: 어두운 눈금 위에 같은 눈금을 값까지만 켬 (빨강 → 금색 → 초록) */
+.ov-gauge-dial {
     position: relative;
-    display: flex;
-    gap: 2px;
-    height: 6px;
+    height: 16px;
 }
 
-.ov-gauge-track > i {
-    flex: 1;
-    border-radius: 3px;
+.ov-gauge-dial > i {
+    position: absolute;
+    background: rgb(255 255 255 / 11%);
+    inset: 0;
+    mask: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px 5px);
 }
 
-.ov-gauge-track > i.z1 {
-    background: rgb(245 80 106 / 45%);
+.ov-gauge-dial > i.lit {
+    background: linear-gradient(90deg, var(--bb-dn), #ef8a62 20%, var(--bb-gold) 45%, #8cc270 72%, var(--bb-up));
+    opacity: 0.8;
+    transition: clip-path 600ms var(--bb-glide), opacity var(--bb-hover-out) ease;
+    clip-path: inset(0 calc(100% - var(--x)) 0 0);
 }
 
-.ov-gauge-track > i.z2 {
-    background: rgb(233 184 78 / 45%);
+.ov-gauge.on .ov-gauge-dial > i.lit {
+    opacity: 1;
+    transition-duration: 600ms, var(--bb-hover-in);
 }
 
-.ov-gauge-track > i.z3 {
-    background: rgb(47 203 140 / 45%);
-}
-
-.ov-gauge-track > b {
+/* 지금 값 바늘 */
+.ov-gauge-dial > b {
     position: absolute;
     top: -4px;
-    width: 4px;
-    height: 14px;
-    margin-left: -2px;
+    left: var(--x);
+    width: 3px;
+    height: 24px;
+    margin-left: -1px;
     border-radius: 2px;
-    background: var(--bb-t1);
     box-shadow: 0 0 0 2px var(--bb-card);
     transition: left 600ms var(--bb-glide);
 }
@@ -637,6 +709,7 @@
     padding: 0 16px 6px;
     overflow-y: auto;
     list-style: none;
+    isolation: isolate;
 }
 
 .ov-list > li {
@@ -653,6 +726,39 @@
 
 .ov-list > li:first-child {
     box-shadow: none;
+}
+
+/* 누르면 그 거래 · 심볼 화면으로 가는 줄 (올린 바탕은 성과 지표의 표 줄과 같음) */
+.ov-go {
+    position: relative;
+    cursor: pointer;
+    outline: none;
+}
+
+.ov-go::before {
+    position: absolute;
+    z-index: -1;
+    border-radius: 6px;
+    content: "";
+    inset: 1px -8px 0;
+}
+
+.ov-go:hover::before {
+    background: var(--bb-row-hover);
+}
+
+.ov-go:active::before {
+    background-image: var(--bb-press-row);
+}
+
+.ov-go:focus-visible::before {
+    outline: 2px solid var(--bb-focus);
+    outline-offset: -2px;
+}
+
+/* 설명이 있는 이름 (성과 지표와 같음) */
+.ov-root .has-tip {
+    cursor: help;
 }
 
 .ov-logo {
@@ -744,12 +850,16 @@
     flex-basis: 0 !important;
 }
 
-.ov-root[data-wait] .ov-gauge-track > b {
-    left: 0 !important;
+.ov-root[data-wait] .ov-gauge-dial > b {
+    left: 0;
+}
+
+.ov-root[data-wait] .ov-gauge-dial > i.lit {
+    clip-path: inset(0 100% 0 0);
 }
 
 @media (prefers-reduced-motion: reduce) {
-    :is(.ov-spark > svg, .ov-spark-dot, .ov-meter > i, .ov-sym-bar > i, .ov-split > i, .ov-gauge-track > b, .ov-equity-chart canvas, .pa-lw-chart canvas) {
+    :is(.ov-spark > svg, .ov-spark-dot, .ov-meter > i, .ov-sym-bar > i, .ov-split > i, .ov-gauge-dial > :is(b, i), .ov-equity-chart canvas, .pa-lw-chart canvas) {
         transition: none !important;
     }
 }
@@ -836,6 +946,19 @@
     color: var(--bb-t3);
     font-size: 11px;
     text-box: trim-both cap alphabetic;
+}
+
+/* 보유 시간: 올린 줄은 옅은 바탕, 막대는 끝까지 진하게 */
+.ov-cmp-row:hover::before {
+    background: var(--bb-row-hover);
+}
+
+.ov-cmp-row:hover .ov-meter > i.up {
+    background: var(--bb-up);
+}
+
+.ov-cmp-row:hover .ov-meter > i.dn {
+    background: var(--bb-dn);
 }
 
 /* ---------- 넓이별 배치 ---------- */

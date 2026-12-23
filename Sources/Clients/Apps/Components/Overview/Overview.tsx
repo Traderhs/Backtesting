@@ -6,6 +6,9 @@ import {smoothWheel} from '@/Components/Common/SmoothScroll';
 import EquityCurve from '@/Components/Plot/EquityCurve';
 import {calculatePerformanceMetrics} from '@/Components/Performance/Report';
 import LoadingSpinner from '@/Components/Common/LoadingSpinner';
+import {tip, type TipData} from '@/Components/Common/Tooltip';
+import {DRAWDOWN_TIPS, EDGE_TIPS, EFFICIENCY_TIPS, GROWTH_TIPS, HOLD_TIPS, PNL_TIPS, TRADE_TIPS} from '@/Components/Performance/PerformanceTips';
+import {type SymbolConfig, symbolChartConfig} from '@/Components/Shell/ScreenTabs';
 import {
     CompareBars,
     computeExtras,
@@ -18,13 +21,13 @@ import {
     fmtMoney,
     fmtNum,
     fmtPct,
-    fmtPctShort,
     MonthBars,
     pct,
     SharpeGauge,
     SplitBar,
     SymbolLogo,
-    tone
+    tone,
+    YearCells
 } from './OverviewParts';
 import {parseDate, safeNumber} from '@/Components/Performance/Utils';
 import {parseHoldingTime} from '@/Components/TradeFilter/ParseHoldingTime';
@@ -43,10 +46,35 @@ const openTab = (tab: string, config?: any) => {
     window.dispatchEvent(new CustomEvent('backboard.selectTab', {detail: {tab, config}}));
 };
 
+// 누르면 다른 화면으로 가는 줄 (키보드 Enter · 스페이스 포함). 글자를 끌어 고른 직후의 클릭은 무시
+const goRow = (go: () => void) => ({
+    role: 'button',
+    tabIndex: 0,
+    onClick: () => {
+        if (!window.getSelection()?.toString()) {
+            go();
+        }
+    },
+    onKeyDown: (e: React.KeyboardEvent) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            go();
+        }
+    },
+});
+
 /* ---------- 핵심 지표 ---------- */
 
-function Kpi({title, sub, value, compact, valueTone, children, foot}: {
+// 이름 설명 툴팁 (성과 지표와 같은 문구)
+const nameTip = (name: string, data?: TipData) => (data ? {
+    className: 'has-tip',
+    'data-tip': tip({t: name, ...data}),
+    'data-tip-align': 'start',
+} : {});
+
+function Kpi({title, tips, sub, value, compact, valueTone, children, foot}: {
     title: string;
+    tips?: TipData;
     sub?: React.ReactNode;
     value: string;
     compact?: string;
@@ -57,7 +85,7 @@ function Kpi({title, sub, value, compact, valueTone, children, foot}: {
     return (
         <section className="ov-card ov-kpi">
             <header className="ov-kpi-h">
-                <h3>{title}</h3>
+                <h3 {...nameTip(title, tips)}>{title}</h3>
                 {sub && <span>{sub}</span>}
             </header>
             <FitValue roll className={`ov-kpi-v num${valueTone ? ` ${valueTone}` : ''}`} full={value} compact={compact}/>
@@ -69,8 +97,8 @@ function Kpi({title, sub, value, compact, valueTone, children, foot}: {
 
 // 아래쪽 '이름 값' 한 쌍
 // full: 줄여 보인 값의 전체 값 (다르면 툴팁)
-const Pair = ({k, v, t, full}: { k: string; v: React.ReactNode; t?: string; full?: string }) => (
-    <span className="ov-pair"><i>{k}</i><b className={`num${t ? ` ${t}` : ''}`} data-full={full}
+const Pair = ({k, v, t, full, tips}: { k: string; v: React.ReactNode; t?: string; full?: string; tips?: TipData }) => (
+    <span className="ov-pair"><i {...nameTip(k, tips)}>{k}</i><b className={`num${t ? ` ${t}` : ''}`} data-full={full}
                                            data-tip={full !== undefined && full !== v ? full : undefined}>{v}</b></span>
 );
 
@@ -80,6 +108,9 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
     const netPct = pct(pl.totalProfitLossPercent);
     const profit = typeof pl.totalProfit === 'number' ? pl.totalProfit : 0;
     const loss = typeof pl.totalLoss === 'number' ? pl.totalLoss : 0;
+    const {avgProfit: ap, avgLoss: al} = m.avgProfitLossMetrics;
+    const avgProfit = typeof ap === 'number' ? ap : 0;
+    const avgLoss = typeof al === 'number' ? al : 0;
 
     const cagr = pct(m.agrMetrics.cagr);
     const mdd = pct(m.riskRewardMetrics.mdd);
@@ -106,6 +137,27 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
     }) : '-');
     const signed = (v: number, d = 2) => (isFinite(v) ? `${v < 0 ? '−' : ''}${num(Math.abs(v), d)}` : '-');
 
+    // 막대에 올렸을 때 툴팁
+    const countTip = (title: string, n: number, t: string) => ({
+        title,
+        rows: [
+            {label: '거래 수', value: `${n.toLocaleString('en-US')}회`},
+            {label: '비율', value: fmtPct(wins + losses > 0 ? n / (wins + losses) * 100 : 0), tone: t},
+        ],
+    });
+    const avgTip = (title: string, avg: number, sum: number, n: number, t: string) => ({
+        title,
+        rows: [
+            {label: '평균', value: fmtMoney(avg, true), tone: t},
+            {label: '합계', value: fmtMoney(sum, true), tone: t},
+            {label: '거래 수', value: `${n.toLocaleString('en-US')}회`},
+        ],
+    });
+    const holdTip = (avg: string, max: string) => [
+        {label: '평균 보유', value: avg || '-'},
+        {label: '최장 보유', value: max || '-'},
+    ];
+
     // 배치 (넓을 때 4칸 × 2줄)
     //   순손익   CAGR       승률     진입 횟수
     //   MDD     샤프 지수   손익비    보유 시간
@@ -113,7 +165,7 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
         <div className="ov-kpis">
             {/* 순손익 */}
             <Kpi
-                title="순손익"
+                title="순손익" tips={PNL_TIPS['순손익 합계']}
                 sub={isFinite(netPct) ? <span className={`num ${tone(net)}`}>{fmtPct(netPct, true)}</span> : undefined}
                 value={fmtMoney(net, true)} compact={fmtMoney(Math.round(net), true, 0)}
                 valueTone={tone(net)}
@@ -127,38 +179,33 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
 
             {/* CAGR · 연도별 수익률 */}
             <Kpi
-                title="CAGR" sub="연평균 성장률"
+                title="CAGR" sub="연평균 성장률" tips={GROWTH_TIPS['연간 · CAGR']}
                 value={fmtPct(cagr)}
                 compact={isFinite(cagr) ? `${Math.round(cagr).toLocaleString('en-US')}%` : undefined}
                 valueTone={tone(cagr)}
-                foot={<><Pair k="CMGR" v={fmtPct(pct(m.agrMetrics.cmgr))}/>{years.some(y => y.partial) &&
+                foot={<><Pair k="CMGR" v={fmtPct(pct(m.agrMetrics.cmgr))} tips={GROWTH_TIPS['월간 · CMGR']}/>{years.some(y => y.partial) &&
                     <span className="ov-note">* 일부 연도</span>}</>}
             >
-                <div className="ov-years">
-                    {years.map(y => (
-                        <div key={y.year} data-tip={`${y.year}년 ${fmtPct(y.ret, true)}`}>
-                            <i className="num" data-nocopy=""><span>{y.year}{y.partial ? '*' : ''}</span></i>
-                            <b className={`num ${tone(y.ret)}`}
-                               data-full={fmtPct(y.ret, true)}><span>{fmtPctShort(y.ret)}</span></b>
-                        </div>
-                    ))}
-                </div>
+                <YearCells years={years}/>
             </Kpi>
 
             {/* 승률 */}
             <Kpi
-                title="승률" sub={`진입 ${isFinite(count) ? count.toLocaleString('en-US') : '-'}회`}
+                title="승률" tips={EDGE_TIPS['승률']} sub={`진입 ${isFinite(count) ? count.toLocaleString('en-US') : '-'}회`}
                 value={fmtPct(win)} compact={isFinite(win) ? `${Math.round(win)}%` : undefined}
                 foot={<><Pair k="수익" v={wins.toLocaleString('en-US')} t="up"/><Pair k="손실"
                                                                                     v={losses.toLocaleString('en-US')}
                                                                                     t="dn"/></>}
             >
-                <SplitBar a={wins} b={losses}/>
+                <SplitBar a={wins} b={losses} tips={[
+                    countTip('수익 거래', wins, 'up'),
+                    countTip('손실 거래', losses, 'dn'),
+                ]}/>
             </Kpi>
 
             {/* 진입 횟수 */}
             <Kpi
-                title="진입 횟수" sub="월별 분포"
+                title="진입 횟수" sub="월별 분포" tips={TRADE_TIPS['진입 횟수']}
                 value={isFinite(count) ? `${count.toLocaleString('en-US')}회` : '-'}
                 foot={<>
                     <Pair k="월 평균" v={perCount(m.tradeCountMetrics.monthlyTradeCount)}/>
@@ -170,7 +217,7 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
 
             {/* MDD */}
             <Kpi
-                title="MDD" sub="최대 낙폭"
+                title="MDD" sub="최대 낙폭" tips={DRAWDOWN_TIPS['MDD']}
                 value={isFinite(mdd) ? fmtPct(mdd) : '-'}
                 compact={isFinite(mdd) ? `${Math.round(mdd)}%` : undefined}
                 valueTone={!isFinite(mdd) ? '' : mdd > 0 ? 'dn' : 'up'}
@@ -184,12 +231,12 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
 
             {/* 샤프 지수 */}
             <Kpi
-                title="샤프 지수" sub={`무위험 이자율 ${m.riskAdjustedReturnMetrics.riskFreeRate}`}
+                title="샤프 지수" tips={EFFICIENCY_TIPS['샤프 지수']} sub={`무위험 이자율 ${m.riskAdjustedReturnMetrics.riskFreeRate}`}
                 value={signed(sharpe)}
                 compact={isFinite(sharpe) ? Math.round(sharpe).toLocaleString('en-US') : undefined}
                 foot={<>
-                    <Pair k="소르티노" v={signed(pct(m.riskAdjustedReturnMetrics.sortinoRatio))}/>
-                    <Pair k="칼마" v={signed(pct(m.riskAdjustedReturnMetrics.calmarRatio))}/>
+                    <Pair k="소르티노" v={signed(pct(m.riskAdjustedReturnMetrics.sortinoRatio))} tips={EFFICIENCY_TIPS['소르티노 지수']}/>
+                    <Pair k="칼마" v={signed(pct(m.riskAdjustedReturnMetrics.calmarRatio))} tips={EFFICIENCY_TIPS['칼마 지수']}/>
                 </>}
             >
                 <SharpeGauge value={sharpe}/>
@@ -197,26 +244,29 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
 
             {/* 손익비 */}
             <Kpi
-                title="손익비" sub="평균 순수익 ÷ 평균 순손실"
+                title="손익비" sub="평균 순수익 ÷ 평균 순손실" tips={EDGE_TIPS['손익비']}
                 value={pf === Infinity ? '∞' : num(pf)}
                 compact={isFinite(pf) ? Math.round(pf).toLocaleString('en-US') : undefined}
-                foot={<><Pair k="순수익" v={fmtCompact(profit)} full={fmtMoney(profit)} t="up"/><Pair k="순손실"
-                                                                                                   v={fmtCompact(loss)}
-                                                                                                   full={fmtMoney(loss)}
-                                                                                                   t="dn"/></>}
+                foot={<>
+                    <Pair k="평균 순수익" v={fmtCompact(avgProfit)} full={fmtMoney(avgProfit)} t="up"/>
+                    <Pair k="평균 순손실" v={fmtCompact(avgLoss)} full={fmtMoney(avgLoss)} t="dn"/>
+                </>}
             >
-                <SplitBar a={profit} b={Math.abs(loss)}/>
+                <SplitBar a={avgProfit} b={Math.abs(avgLoss)} tips={[
+                    avgTip('순수익', avgProfit, profit, wins, 'up'),
+                    avgTip('순손실', avgLoss, loss, losses, 'dn'),
+                ]}/>
             </Kpi>
 
             {/* 보유 시간 */}
             <Kpi
-                title="보유 시간" sub="거래당 평균"
+                title="보유 시간" sub="거래당 평균" tips={HOLD_TIPS['평균 보유 시간']}
                 value={ht.avgHoldingTime || '-'}
                 foot={<Pair k="최장 보유" v={longestHold(ht.maxProfitHoldingTime, ht.maxLossHoldingTime)}/>}
             >
                 <CompareBars rows={[
-                    {k: '수익 거래', v: ht.profitAvgHoldingTime || '-', n: x?.holdWin ?? 0, t: 'up'},
-                    {k: '손실 거래', v: ht.lossAvgHoldingTime || '-', n: x?.holdLoss ?? 0, t: 'dn'}
+                    {k: '수익 거래', v: ht.profitAvgHoldingTime || '-', n: x?.holdWin ?? 0, t: 'up', tip: holdTip(ht.profitAvgHoldingTime, ht.maxProfitHoldingTime)},
+                    {k: '손실 거래', v: ht.lossAvgHoldingTime || '-', n: x?.holdLoss ?? 0, t: 'dn', tip: holdTip(ht.lossAvgHoldingTime, ht.maxLossHoldingTime)}
                 ]}/>
             </Kpi>
         </div>
@@ -291,7 +341,7 @@ function LinkBtn({children, onClick}: { children: string; onClick: () => void })
     );
 }
 
-function SymbolCard({x}: { x: NonNullable<ReturnType<typeof computeExtras>> }) {
+function SymbolCard({x, symbols}: { x: NonNullable<ReturnType<typeof computeExtras>>; symbols: SymbolConfig[] }) {
     const max = Math.max(...x.symbols.map(s => Math.abs(s.net)), 1);
 
     return (
@@ -305,7 +355,12 @@ function SymbolCard({x}: { x: NonNullable<ReturnType<typeof computeExtras>> }) {
             </header>
             <ul className="ov-list">
                 {x.symbols.map(s => (
-                    <li key={s.name} className="ov-sym">
+                    <li key={s.name} className="ov-sym ov-go" data-tip="거래 차트에서 보기" {...goRow(() => {
+                        const sym = symbols.find(v => v["심볼 이름"] === s.name);
+                        if (sym) {
+                            openTab('Chart', symbolChartConfig(sym));
+                        }
+                    })}>
                         <SymbolLogo symbol={s.name}/>
                         <div className="ov-sym-n">
                             <b><span><SymbolName symbol={s.name}/></span></b>
@@ -340,7 +395,8 @@ function RecentCard({x}: { x: NonNullable<ReturnType<typeof computeExtras>> }) {
                     const long = String(t["진입 방향"]) === '매수';
 
                     return (
-                        <li key={`${t["거래 번호"]}-${i}`} className="ov-trade">
+                        <li key={`${t["거래 번호"]}-${i}`} className="ov-trade ov-go" data-tip="거래 내역에서 보기"
+                            {...goRow(() => openTab('TradeList', {tradeNo: safeNumber(t["거래 번호"])}))}>
                             <SymbolLogo symbol={String(t["심볼 이름"])}/>
                             <div className="ov-trade-n">
                                 <div className="ov-trade-t">
@@ -548,10 +604,10 @@ const FilteredEquityCurveWrapper = React.memo(({showMaxBalance, showDrawdown, lo
 /* ---------- 오버뷰 ---------- */
 
 interface OverviewProps {
-    onAnimationStateChange?: (isAnimating: boolean) => void;
+    symbols: SymbolConfig[];     // 백테스팅 설정의 심볼 목록 (심볼 줄을 누르면 그 심볼 거래 차트로)
 }
 
-const Overview = React.memo(({}: OverviewProps) => {
+const Overview = React.memo(({symbols}: OverviewProps) => {
     const {filteredTrades, loading} = useTradeData();
 
     const [metricsData, setMetricsData] = useState<ReturnType<typeof calculatePerformanceMetrics> | null>(null);
@@ -718,7 +774,7 @@ const Overview = React.memo(({}: OverviewProps) => {
 
                 {extras && (
                     <div className="ov-lists">
-                        <SymbolCard x={extras}/>
+                        <SymbolCard x={extras} symbols={symbols}/>
                         <RecentCard x={extras}/>
                     </div>
                 )}

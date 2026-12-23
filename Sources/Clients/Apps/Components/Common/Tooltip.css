@@ -211,3 +211,16 @@
     margin: 8px 0 2px;
     background: var(--bb-line);
 }
+
+/* 단계표: 지금 값에 해당하는 줄만 밝게 */
+.bb-ctip-r.off > * {
+    opacity: 0.45;
+}
+
+.bb-ctip-r.on > span {
+    color: var(--bb-t1);
+}
+
+.bb-ctip-r.on > strong {
+    font-weight: 600;
+}

@@ -5,6 +5,12 @@ import {useLogo} from '@/Contexts/LogoContext';
 import {useTradeData} from '@/Components/TradeFilter';
 import Dropdown from '@/Components/Shell/Dropdown';
 
+// 백테스팅 설정의 심볼 하나
+export interface SymbolConfig {
+    "심볼 이름": string;
+    [key: string]: unknown;
+}
+
 // 심볼 설정 → 차트 설정 (기존 사이드바 심볼 클릭과 같은 값)
 export const symbolChartConfig = (sym: any) => ({
     symbol: sym["심볼 이름"],
