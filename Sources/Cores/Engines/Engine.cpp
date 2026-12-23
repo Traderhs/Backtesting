@@ -2071,6 +2071,16 @@ void Engine::ProcessOhlc(const BarDataType bar_data_type,
         // AFTER 전략 실행
         ExecuteChainedAfterStrategies(market_price_symbol_idx);
 
+        // 추가 진입이나 청산으로 포지션의 강제 청산 가격이 바뀌었을 수 있으므로
+        // 아직 체결되지 않은 강제 청산은 다시 확인
+        if (erase_if(should_fill_orders, [](const FillInfo& order_info) {
+              return order_info.order_signal == OrderSignal::LIQUIDATION;
+            }) > 0) {
+          order_handler_->CheckLiquidation(bar_data_type, mark_price_symbol_idx,
+                                           mark_price, mark_price_type);
+          SortOrders(should_fill_orders, price_direction);
+        }
+
         // 체결 가격부터 현재 가격까지 남은 경로가 없으면 다음 주문 체결
         const double fill_price = should_fill_order.fill_price;
         if (IsEqual(fill_price, market_price)) {

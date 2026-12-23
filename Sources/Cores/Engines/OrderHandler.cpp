@@ -1166,42 +1166,34 @@ bool OrderHandler::IncreaseMargin(const string& entry_name,
   engine_->IncreaseUsedMargin(increase_margin);
 
   const auto& filled_entry = *it;
-
-  // 잔여 마진 재계산
   const auto old_left_margin = filled_entry->GetLeftMargin();
-  const auto adjusted_margin = old_left_margin + increase_margin;
-
-  // 강제 청산 가격 재계산
   const auto old_liquidation_price = filled_entry->GetLiquidationPrice();
-  const auto adjusted_liquidation_price = CalculateLiquidationPrice(
-      filled_entry->GetEntryDirection(), filled_entry->GetEntryFilledPrice(),
-      filled_entry->GetEntryFilledSize() - filled_entry->GetExitFilledSize(),
-      adjusted_margin, symbol_idx);
 
-  // 진입 주문 및 청산 대기 주문의 잔여 마진, 강제 청산 가격 재설정
+  // 진입 주문 및 청산 대기 주문의 진입 마진 재설정
   filled_entry->SetEntryMargin(filled_entry->GetEntryMargin() + increase_margin)
-      .SetLeftMargin(adjusted_margin)
-      .SetLiquidationPrice(adjusted_liquidation_price);
+      .SetLeftMargin(old_left_margin + increase_margin);
 
   for (const auto& pending_exit : pending_exits_[symbol_idx]) {
     if (pending_exit->GetEntryName() == entry_name) {
-      pending_exit
-          ->SetEntryMargin(pending_exit->GetEntryMargin() + increase_margin)
-          .SetLeftMargin(adjusted_margin)
-          .SetLiquidationPrice(adjusted_liquidation_price);
+      pending_exit->SetEntryMargin(pending_exit->GetEntryMargin() +
+                                   increase_margin);
     }
   }
+
+  // 추가된 마진은 포지션 전체가 공유하므로 잔여 마진, 강제 청산 가격 재계산
+  MergeFilledEntries(symbol_idx);
 
   const auto price_precision = symbol_info_[symbol_idx].GetPricePrecision();
   LogFormattedInfo(
       INFO_L,
-      format("[{}] 마진 추가 (추가된 마진 {} | 할당 마진 {} → {} | 강제 청산 "
-             "가격 {} → {})",
-             entry_name, FormatDollar(increase_margin, true),
-             FormatDollar(old_left_margin, true),
-             FormatDollar(adjusted_margin, true),
-             ToFixedString(old_liquidation_price, price_precision),
-             ToFixedString(adjusted_liquidation_price, price_precision)),
+      format(
+          "[{}] 마진 추가 (추가된 마진 {} | 할당 마진 {} → {} | 강제 청산 "
+          "가격 {} → {})",
+          entry_name, FormatDollar(increase_margin, true),
+          FormatDollar(old_left_margin, true),
+          FormatDollar(filled_entry->GetLeftMargin(), true),
+          ToFixedString(old_liquidation_price, price_precision),
+          ToFixedString(filled_entry->GetLiquidationPrice(), price_precision)),
       __FILE__, __LINE__);
 
   engine_->LogBalance();
@@ -1329,6 +1321,10 @@ void OrderHandler::CheckLiquidation(const BarDataType market_bar_data_type,
       // 체결된 진입을 넣음에 주의
       should_fill_orders_.push_back(
           FillInfo{filled_entry, OrderSignal::LIQUIDATION, fill_price});
+
+      // 강제 청산 가격은 모든 진입이 공유하므로 한 번만 추가하고,
+      // 체결 시 포지션 전체를 강제 청산
+      return;
     }
   }
 }
@@ -1481,7 +1477,13 @@ void OrderHandler::FillOrder(const FillInfo& order_info, const int symbol_idx,
       if (const auto& target_entry_order =
               FindFilledEntryOrder(order->GetEntryName(), symbol_idx);
           target_entry_order && target_entry_order->first == order) {
-        FillLiquidation(order, "강제 청산 (청산가)", symbol_idx, fill_price);
+        // 같은 심볼의 진입들은 하나의 포지션이므로 함께 강제 청산
+        // (체결 중 진입이 삭제되므로 복사본을 순회)
+        const auto filled_entries = filled_entries_[symbol_idx];
+        for (const auto& filled_entry : filled_entries) {
+          FillLiquidation(filled_entry, "강제 청산 (청산가)", symbol_idx,
+                          fill_price);
+        }
       }
 
       return;
@@ -1561,7 +1563,14 @@ void OrderHandler::ExecuteFunding(const double funding_rate,
   // 같은 자금 로그가 연달아 반복되므로 실제 정산이 있을 때만 기록
   bool balance_changed = false;
 
+  // 포지션 전체 수량
   const auto& filled_entries = filled_entries_[symbol_idx];
+  double position_size = 0.0;
+  for (const auto& filled_entry : filled_entries) {
+    position_size +=
+        filled_entry->GetEntryFilledSize() - filled_entry->GetExitFilledSize();
+  }
+
   for (int order_idx = static_cast<int>(filled_entries.size() - 1);
        order_idx >= 0; order_idx--) {
     auto& filled_entry = filled_entries[order_idx];
@@ -1599,10 +1608,12 @@ void OrderHandler::ExecuteFunding(const double funding_rate,
     // 펀딩비 수령 또는 지불 정산
     if (IsGreater(abs_actual_funding, 0.0)) {
       // 강제 청산 가격 재계산
+      // 할당 마진과 펀딩비 모두 진입 잔량에 비례하므로
+      // 수량 비율로 포지션 전체의 정산 후 마진 계산 가능
       const auto old_liquidation_price = filled_entry->GetLiquidationPrice();
       const auto adjusted_liquidation_price = CalculateLiquidationPrice(
-          entry_direction, filled_entry->GetEntryFilledPrice(),
-          left_position_size, adjusted_margin, symbol_idx);
+          entry_direction, filled_entry->GetEntryFilledPrice(), position_size,
+          adjusted_margin * (position_size / left_position_size), symbol_idx);
 
       // 펀딩비 수령
       if (IsGreater(actual_funding_amount, 0.0)) {
@@ -1820,17 +1831,13 @@ bool OrderHandler::FillMarketEntry(const shared_ptr<Order>& market_entry,
   // 내부 처리가 편리하기 때문
   RET_FALSE_IF_INVALID(
       BaseOrderHandler::AdjustLeverage(market_entry->GetLeverage(), symbol_idx))
+  RET_FALSE_IF_INVALID(IsValidMergedLeverage(market_entry, symbol_idx))
 
   // 시장가 진입 마진을 계산 후 설정
   const double entry_margin = CalculateMargin(
       entry_filled_price, entry_filled_size, price_type, symbol_idx);
 
   market_entry->SetEntryMargin(entry_margin).SetLeftMargin(entry_margin);
-
-  // 강제 청산 가격 계산
-  market_entry->SetLiquidationPrice(
-      CalculateLiquidationPrice(entry_direction, entry_filled_price,
-                                entry_filled_size, entry_margin, symbol_idx));
 
   // 진입 체결 가능 여부 체크 (사용 가능 자금 >= 시장가 진입 마진 + 진입 수수료)
   RET_FALSE_IF_INVALID(HasEnoughBalance(
@@ -1857,6 +1864,7 @@ bool OrderHandler::FillMarketEntry(const shared_ptr<Order>& market_entry,
 
   // 시장가 진입
   filled_entries_[symbol_idx].push_back(market_entry);
+  MergeFilledEntries(symbol_idx);
 
   const auto& symbol_info = symbol_info_[symbol_idx];
   LogFormattedInfo(
@@ -1899,6 +1907,93 @@ void OrderHandler::ExitOppositeFilledEntries(
 
   is_reverse_exit_ = false;
   reverse_exit_price_ = NAN;
+}
+
+optional<string> OrderHandler::IsValidMergedLeverage(
+    const shared_ptr<Order>& entry_order, const int symbol_idx) {
+  const auto& filled_entries = filled_entries_[symbol_idx];
+
+  // 합칠 진입이 없으면 주문 시의 레버리지 검사로 충분
+  if (filled_entries.empty()) {
+    return nullopt;
+  }
+
+  double position_size = entry_order->GetEntryFilledSize();
+  double notional_value = entry_order->GetEntryFilledPrice() * position_size;
+
+  for (const auto& filled_entry : filled_entries) {
+    const auto left_size =
+        filled_entry->GetEntryFilledSize() - filled_entry->GetExitFilledSize();
+
+    position_size += left_size;
+    notional_value += filled_entry->GetEntryFilledPrice() * left_size;
+  }
+
+  // 합산 명목 가치가 최상위 레버리지 구간을 넘으면 해당되는 구간이 없으므로
+  // 구간을 찾기 전 거부
+  if (const auto max_notional_value = symbol_info_[symbol_idx]
+                                          .GetLeverageBracket()
+                                          .back()
+                                          .max_notional_value;
+      IsGreaterOrEqual(notional_value, max_notional_value)) {
+    return format(
+        "합산 명목 가치 [{}] 조건 미만족 (조건: 심볼의 최대 명목 가치 [{}] "
+        "미만)",
+        FormatDollar(notional_value, true),
+        FormatDollar(max_notional_value, true));
+  }
+
+  return IsValidLeverage(entry_order->GetLeverage(),
+                         notional_value / position_size, position_size,
+                         symbol_idx);
+}
+
+void OrderHandler::MergeFilledEntries(const int symbol_idx) {
+  // 바이낸스 단방향 모드에서 같은 심볼의 포지션은 하나이므로
+  // 진입별이 아닌 포지션 전체의 평단가, 수량, 마진으로 강제 청산 가격 계산
+  const auto& filled_entries = filled_entries_[symbol_idx];
+
+  if (filled_entries.empty()) {
+    return;
+  }
+
+  double average_price = 0.0;
+  double position_size = 0.0;
+  double position_margin = 0.0;
+
+  for (const auto& filled_entry : filled_entries) {
+    const auto left_size =
+        filled_entry->GetEntryFilledSize() - filled_entry->GetExitFilledSize();
+
+    // 진입이 하나면 체결가가 오차 없이 유지되도록 누적 평균으로 계산
+    position_size += left_size;
+    average_price += (filled_entry->GetEntryFilledPrice() - average_price) *
+                     (left_size / position_size);
+    position_margin += filled_entry->GetLeftMargin();
+  }
+
+  const auto liquidation_price = CalculateLiquidationPrice(
+      filled_entries.front()->GetEntryDirection(), average_price, position_size,
+      position_margin, symbol_idx);
+
+  for (const auto& filled_entry : filled_entries) {
+    const auto left_size =
+        filled_entry->GetEntryFilledSize() - filled_entry->GetExitFilledSize();
+    const auto left_margin = position_margin * (left_size / position_size);
+
+    filled_entry->SetEntryFilledPrice(average_price)
+        .SetLeftMargin(left_margin)
+        .SetLiquidationPrice(liquidation_price);
+
+    // 해당 진입 주문을 목표로 하는 청산 대기 주문에도 반영
+    for (const auto& pending_exit : pending_exits_[symbol_idx]) {
+      if (pending_exit->GetEntryName() == filled_entry->GetEntryName()) {
+        pending_exit->SetEntryFilledPrice(average_price)
+            .SetLeftMargin(left_margin)
+            .SetLiquidationPrice(liquidation_price);
+      }
+    }
+  }
 }
 
 void OrderHandler::ExecuteExit(const shared_ptr<Order>& exit_order,
@@ -1955,34 +2050,25 @@ void OrderHandler::ExecuteExit(const shared_ptr<Order>& exit_order,
 
     // 진입 마진이 감소했으므로 원본 진입과 원본 진입을 목표로 하는
     // 청산 대기 주문들의 잔여 마진과 강제 청산 가격 수정
-    //
-    // 진입 주문으로 청산 체결량을 로딩한 이유는, 원본 진입의 청산 체결량이
-    // 누적 청산 체결량이기 때문에 정확한 진입 잔량을 구할 수 있기 때문
-    const auto adjusted_margin = left_margin - exit_margin;
-    const auto adjusted_liquidation_price =
-        CalculateLiquidationPrice(entry_direction, entry_filled_price,
-                                  entry_filled_size - total_exit_filled_size,
-                                  adjusted_margin, symbol_idx);
     const auto adjusted_received_funding_amount =
         received_funding_amount - exit_received_funding_amount;
     const auto adjusted_paid_funding_amount =
         paid_funding_amount - exit_paid_funding_amount;
 
-    entry_order->SetLeftMargin(adjusted_margin)
-        .SetLiquidationPrice(adjusted_liquidation_price)
+    entry_order->SetLeftMargin(left_margin - exit_margin)
         .SetReceivedFundingAmount(adjusted_received_funding_amount)
         .SetPaidFundingAmount(adjusted_paid_funding_amount)
         .AddExitCount();
 
     for (const auto& pending_exit : pending_exits_[symbol_idx]) {
       if (pending_exit->GetEntryName() == entry_name) {
-        pending_exit->SetLeftMargin(adjusted_margin)
-            .SetLiquidationPrice(adjusted_liquidation_price)
-            .SetReceivedFundingAmount(adjusted_received_funding_amount)
+        pending_exit->SetReceivedFundingAmount(adjusted_received_funding_amount)
             .SetPaidFundingAmount(adjusted_paid_funding_amount)
             .AddExitCount();
       }
     }
+
+    MergeFilledEntries(symbol_idx);
 
     LogFormattedInfo(
         INFO_L,
@@ -1991,9 +2077,9 @@ void OrderHandler::ExecuteExit(const shared_ptr<Order>& exit_order,
             "[{}] → [{}], 펀딩비 수령 [{}] → [{}], 펀딩비 지불 [{}] -> [{}] "
             "조정 (진입 수량 [{}] | 부분 청산 수량 [{}] | 전체 청산 수량 [{}])",
             entry_name, FormatDollar(left_margin, true),
-            FormatDollar(adjusted_margin, true),
+            FormatDollar(entry_order->GetLeftMargin(), true),
             ToFixedString(liquidation_price, price_precision),
-            ToFixedString(adjusted_liquidation_price, price_precision),
+            ToFixedString(entry_order->GetLiquidationPrice(), price_precision),
             FormatDollar(received_funding_amount, true),
             FormatDollar(adjusted_received_funding_amount, true),
             FormatDollar(paid_funding_amount, true),
@@ -2012,6 +2098,12 @@ void OrderHandler::ExecuteExit(const shared_ptr<Order>& exit_order,
     //
     // 전량 청산이라면 잔여 마진만큼 사용한 마진 감소
     engine_->DecreaseUsedMargin(left_margin);
+
+    // 합산 명목 가치가 감소했으므로 남은 진입들의 강제 청산 가격 재계산
+    // (강제 청산은 남은 진입들도 함께 청산되므로 제외)
+    if (IsEqual(exit_order->GetLiquidationFee(), 0.0)) {
+      MergeFilledEntries(symbol_idx);
+    }
   }
 
   // 실현 손익 계산
@@ -2337,6 +2429,15 @@ void OrderHandler::FillPendingLimitEntry(const shared_ptr<Order>& limit_entry,
     WARN_AND_RET()
   }
 
+  if (const auto& warn = IsValidMergedLeverage(limit_entry, symbol_idx)) {
+    // 합친 포지션의 레버리지가 유효하지 않으면 체결 실패
+    // 사용한 마진(예약 증거금) 감소
+    LogFormattedInfo(WARN_L, *warn, __FILE__, __LINE__);
+    engine_->DecreaseUsedMargin(limit_entry->GetEntryMargin());
+
+    WARN_AND_RET()
+  }
+
   // 현재 미실현 손실을 반영한 지정가 진입 마진 재계산
   const auto entry_margin = CalculateMargin(
       slippage_filled_price, entry_filled_size, price_type, symbol_idx);
@@ -2344,11 +2445,6 @@ void OrderHandler::FillPendingLimitEntry(const shared_ptr<Order>& limit_entry,
   // 지정가 예약 마진을 감소 후 재설정
   engine_->DecreaseUsedMargin(limit_entry->GetEntryMargin());
   limit_entry->SetEntryMargin(entry_margin).SetLeftMargin(entry_margin);
-
-  // 강제 청산 가격 계산
-  limit_entry->SetLiquidationPrice(
-      CalculateLiquidationPrice(entry_direction, slippage_filled_price,
-                                entry_filled_size, entry_margin, symbol_idx));
 
   // 진입 가능 여부 체크 (사용 가능 자금 >= 지정가 진입 마진 + 진입 수수료)
   RET_IF_INVALID(HasEnoughBalance(
@@ -2375,6 +2471,7 @@ void OrderHandler::FillPendingLimitEntry(const shared_ptr<Order>& limit_entry,
 
   // 지정가 진입
   filled_entries_[symbol_idx].push_back(limit_entry);
+  MergeFilledEntries(symbol_idx);
 
   const auto& symbol_info = symbol_info_[symbol_idx];
   LogFormattedInfo(

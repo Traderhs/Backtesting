@@ -300,6 +300,18 @@ class BACKTESTING_API OrderHandler final : public BaseOrderHandler {
   void ExitOppositeFilledEntries(Direction target_entry_direction,
                                  double entry_order_price, int symbol_idx);
 
+  /// 체결된 진입들과 합친 명목 가치에서도 레버리지가 유효한지 확인하는 함수
+  [[nodiscard]] optional<string> IsValidMergedLeverage(
+      const shared_ptr<Order>& entry_order, int symbol_idx);
+
+  /**
+   * 같은 심볼의 체결된 진입들을 하나의 포지션으로 합치는 함수
+   *
+   * 평단가와 강제 청산 가격은 모든 진입이 공유하고,
+   * 할당 마진은 합계를 진입 잔량에 비례하여 분배
+   */
+  void MergeFilledEntries(int symbol_idx);
+
   /// 청산 시 자금, 통계 관련 처리를 하는 함수
   void ExecuteExit(const shared_ptr<Order>& exit_order, int symbol_idx);
 
