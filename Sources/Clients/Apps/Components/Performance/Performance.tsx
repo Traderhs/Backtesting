@@ -172,6 +172,7 @@ function SideSummary({sides}: { sides: SideData[] }) {
                                 </i>
                             </div>
                             <FitValue
+                                roll
                                 className={`pf-side-v num ${empty ? '' : tone(s.net)}`}
                                 full={empty ? '-' : money(s.net, true)}
                                 compact={empty ? undefined : moneyShort(s.net, true)}

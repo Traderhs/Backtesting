@@ -10,6 +10,8 @@ import ConfigSection from './ConfigSection';
 import ExchangeSection from './ExchangeSection';
 import StrategySection from './StrategySection';
 import StrategyPicker from './StrategyPicker';
+import SlideMark from '../Shell/SlideMark';
+import SwapFade from '../Shell/SwapFade';
 import {StrategyProvider, useStrategy} from './StrategyContext';
 import '../Common/LoadingSpinner.css';
 import './StrategyEditor.css';
@@ -511,6 +513,8 @@ function StrategyEditorContent({isActive, onFullyLoaded}: { isActive: boolean, o
         <div ref={(el) => {
             containerRef.current = el;
         }} className="relative flex flex-col h-full w-full">
+            <SwapFade value={editorTab} box={() => mainContentRef.current} head=".se-head"/>
+
             {/* 메인 콘텐츠 영역 (로그 패널은 이 위에 떠 있음 → 로그를 열어도 본문 높이 · 스크롤은 그대로) */}
             <div className="strategy-editor-main-content"
                  ref={mainContentRef}
@@ -554,6 +558,7 @@ function StrategyEditorContent({isActive, onFullyLoaded}: { isActive: boolean, o
                         <StrategyPicker/>
                         <span className="se-head-div" aria-hidden="true"/>
                         <nav className="se-tabs" role="tablist" aria-label="전략 에디터">
+                            <SlideMark value={editorTab} className="bb-subtab-mark"/>
                             {EDITOR_TABS.map(tab => (
                                 <button
                                     key={tab.id}

@@ -52,7 +52,6 @@ const RecalculateBalanceButton: React.FC = () => {
                     <span
                         className="tf-recalc-info"
                         data-tip={RECALC_TIP}
-                        data-tip-align="start"
                     >
                         <Info size={14} strokeWidth={1.75} aria-label="자금 재계산 설명"/>
                     </span>

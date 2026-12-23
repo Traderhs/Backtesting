@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useLayoutEffect, useRef, useState} from 'react';
 import {
     CandlestickChart,
     ChevronDown,
@@ -12,6 +12,7 @@ import {
     ZoomIn
 } from 'lucide-react';
 import Dropdown from '@/Components/Shell/Dropdown';
+import {easeHeight} from '@/Components/Shell/easeHeight';
 import {BarDataConfig, BarDataType, TimeframeUnit} from '@/Types/BarData.ts';
 import {useStrategy} from './StrategyContext';
 import {EditorGroup, PathField, Switch} from './EditorUI';
@@ -54,6 +55,26 @@ export default function BarDataSection({onFetchOrUpdateBarData, isBacktestingRun
 
     // 타임프레임 단위 드롭다운 열린 인덱스
     const [openUnitDropdownIndex, setOpenUnitDropdownIndex] = useState<number | null>(null);
+
+    // 참조 줄 추가 · 삭제: 새 줄은 위에서부터 펼쳐지며 아래 줄을 밀어내고, 지운 자리는 아래 줄이 따라 올라와 메움
+    const tableRef = useRef<HTMLDivElement>(null);
+    const lastConfigsRef = useRef(barDataConfigs);
+
+    useLayoutEffect(() => {
+        const last = lastConfigsRef.current;
+        lastConfigsRef.current = barDataConfigs;
+
+        const grown = barDataConfigs.length - last.length;
+        const rows = tableRef.current?.querySelectorAll<HTMLElement>(':scope > .se-tr');
+        if (!rows || Math.abs(grown) !== 1) {
+            return;
+        }
+
+        // 처음으로 달라진 줄 = 새 줄 / 지운 자리 (0번은 머리 줄). 지운 자리는 바로 윗줄 밑
+        const [more, less] = grown > 0 ? [barDataConfigs, last] : [last, barDataConfigs];
+        const at = 1 + more.findIndex((c, i) => c !== less[i]);
+        easeHeight(rows[grown > 0 ? at : at - 1], grown * rows[at].offsetHeight);
+    }, [barDataConfigs]);
 
     const toPosix = (p: string) => (p || '').replace(/\\/g, '/');
 
@@ -237,7 +258,7 @@ export default function BarDataSection({onFetchOrUpdateBarData, isBacktestingRun
             actions={actions}
             className="se-bardata"
         >
-            <div className="se-table" role="table" aria-label="바 데이터">
+            <div ref={tableRef} className="se-table" role="table" aria-label="바 데이터">
                 <div className="se-tr se-th" role="row">
                     <span role="columnheader">종류</span>
                     <span role="columnheader">타임프레임</span>

@@ -131,7 +131,7 @@ export function GroupHead({title, active, onReset}: {
     return (
         <div className="tf-group-h">
             <span className={`tf-group-t${active ? ' on' : ''}`}>{title}</span>
-            {active && <ResetFilterButton onClick={onReset} label={`${title} 초기화`}/>}
+            <ResetFilterButton active={active} onClick={onReset} label={`${title} 초기화`}/>
         </div>
     );
 }
@@ -482,11 +482,11 @@ export function NumRow({label, active, summary, onReset, dist, children}: {
                 <span className={`tf-num-sum num${active ? ' on' : ''}`}>{summary}</span>
                 <ChevronRight size={14} strokeWidth={1.75} className="tf-num-ic" aria-hidden="true"/>
             </button>
-            <div className="tf-num-body" hidden={!open}>
+            <div className="tf-num-body">
                 {dist}
                 <div className="tf-num-in">
                     {children}
-                    <span className="tf-num-rs">{active && <ResetFilterButton onClick={onReset} label={`${label} 초기화`}/>}</span>
+                    <span className="tf-num-rs"><ResetFilterButton active={active} onClick={onReset} label={`${label} 초기화`}/></span>
                 </div>
             </div>
         </section>

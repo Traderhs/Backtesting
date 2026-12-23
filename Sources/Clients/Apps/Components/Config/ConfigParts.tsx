@@ -5,6 +5,9 @@ import {PrismLight as SyntaxHighlighter} from 'react-syntax-highlighter';
 import cpp from 'react-syntax-highlighter/dist/esm/languages/prism/cpp';
 import {useLogo} from '@/Contexts/LogoContext';
 import Dropdown from '@/Components/Shell/Dropdown';
+import {useFloat} from '@/Components/Shell/useFloat';
+import SlideMark from '@/Components/Shell/SlideMark';
+import SwapFade from '@/Components/Shell/SwapFade';
 import {ArrowRight, Check, ChevronDown, Copy, Download} from 'lucide-react';
 import {formatDuration, parseDate} from '../Performance/Utils';
 
@@ -423,6 +426,8 @@ function BarRows({b, root, ranges, isOpen, toggle}: {
     isOpen: boolean;
     toggle: () => void
 }) {
+    const miss = useFloat(isOpen, 200);
+
     return (
         <>
             <tr className={isOpen ? 'open' : undefined}>
@@ -443,12 +448,14 @@ function BarRows({b, root, ranges, isOpen, toggle}: {
                 </div></td>
                 <td className="cf-td-path"><div className="cf-cell"><span className="cf-mono cf-ltr-end" data-tip={b.path} data-copy={b.path}><bdi>{shortPath(b.path, root)}</bdi></span></div></td>
             </tr>
-            {isOpen && (
+            {miss.shown && (
                 <tr className="cf-miss-row">
                     <td colSpan={6}>
-                        <ol className="cf-miss-list">
-                            {b.missingTimes.map((t, j) => <MissRange key={j} n={j + 1} t={t} tf={b.timeframe}/>)}
-                        </ol>
+                        <div className={`cf-miss-box${miss.closing ? ' closing' : ''}`}>
+                            <ol className="cf-miss-list">
+                                {b.missingTimes.map((t, j) => <MissRange key={j} n={j + 1} t={t} tf={b.timeframe}/>)}
+                            </ol>
+                        </div>
                     </td>
                 </tr>
             )}
@@ -727,7 +734,7 @@ const CODE_THEME = {
 // 파일 내용 불러오기 (path 가 바뀌면 다시). 새 파일이 올 때까지는 보던 코드를 그대로 둠 (깜빡임 없음)
 function useCode(path?: string) {
     const [state, setState] = useState<{ path?: string; code: string | null }>(
-        () => ({path, code: path && codeDone.has(path) ? codeDone.get(path)! : null}));
+        () => (path && codeDone.has(path) ? {path, code: codeDone.get(path)!} : {code: null}));
     const ready = !path || codeDone.has(path);
     // 이미 불러온 파일이면 같은 렌더에서 바로 바꿈
     if (ready && state.path !== path) {
@@ -761,7 +768,7 @@ const CodeBody = memo(function CodeBody({code}: { code: string }) {
                 {Array.from({length: lines}, (_, i) => <span key={i}>{i + 1}</span>)}
             </div>
             <SyntaxHighlighter language="cpp" style={CODE_THEME}
-                               customStyle={{margin: 0, padding: '12px 24px 16px 0', background: 'none', overflow: 'visible'}}>
+                               customStyle={{margin: 0, padding: '12px 16px 16px 0', background: 'none', overflow: 'visible'}}>
                 {text}
             </SyntaxHighlighter>
         </div>
@@ -774,7 +781,7 @@ function CodeView({path, loading, code}: { path?: string; loading: boolean; code
     const scrollRef = useRef<HTMLDivElement>(null);
 
     // 다른 파일을 열면 맨 위에서 시작
-    useEffect(() => {
+    useLayoutEffect(() => {
         scrollRef.current?.scrollTo(0, 0);
     }, [path]);
 
@@ -786,7 +793,8 @@ function CodeView({path, loading, code}: { path?: string; loading: boolean; code
         }
     };
 
-    return (
+    return (<>
+        <SwapFade value={path} box={() => scrollRef.current} cover="var(--bb-inp)"/>
         <div className="cf-code" ref={scrollRef} data-nocopy="" data-selcopy="" tabIndex={0} onKeyDown={onKeyDown}
              aria-label="코드 (Ctrl+A 로 코드 전체 선택)">
             {loading && code == null
@@ -795,7 +803,7 @@ function CodeView({path, loading, code}: { path?: string; loading: boolean; code
                     ? <div className="cf-code-msg"><span>코드를 찾을 수 없습니다</span></div>
                     : <CodeBody code={code}/>}
         </div>
-    );
+    </>);
 }
 
 // 아이콘 버튼 (전체 복사 · 다운로드)
@@ -856,6 +864,7 @@ function CodeCard({info}: { info: SourceInfo }) {
     return (
         <section className="cf-card cf-code-card">
             <div className="cf-tabs" role="tablist">
+                <SlideMark value={cur?.key ?? ''} className="cf-tabs-mark"/>
                 {files.map(f => (
                     <button key={f.key} type="button" role="tab" aria-selected={cur?.key === f.key}
                             className={cur?.key === f.key ? 'on' : undefined} onClick={() => setTab(f.key)}>
@@ -951,6 +960,7 @@ export const CodePage = memo(function CodePage({strategy, items, sel, onSel, roo
                            aria-label="전략 · 지표 검색"/>
                 </label>
                 <div className="cf-ind-items" role="list" onKeyDown={e => listKeys(e, i => onSel(keys[i]))}>
+                    <SlideMark value={`${curKey}|${keys.join()}`} className="cf-nav-mark"/>
                     {keys.length === 0 && <div className="cf-ind-none"><span>일치하는 항목이 없습니다</span></div>}
                     {showStrategy && strategy && <>
                         <div className="cf-nav-g"><span>전략</span></div>

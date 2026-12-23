@@ -529,6 +529,7 @@ export default function EditorSection({
     // 사용자가 직접 스크롤하면 자동으로 맨 아래로 내리는 동작을 중지
     const isAutoScrollRef = React.useRef(true);
     const isProgrammaticScrollRef = React.useRef(false);
+    const firstLogRef = React.useRef<unknown>(undefined);   // 지금 쌓이는 로그의 첫 줄
     const AUTO_SCROLL_THRESHOLD = 40; // 바닥에서 이 픽셀 이하이면 자동 스크롤 허용
 
     // 로그 컨테이너 스크롤 이벤트 처리 (사용자 조작 판단)
@@ -546,6 +547,12 @@ export default function EditorSection({
     // 로그가 추가될 때, 사용자가 자동 스크롤을 허용한 경우에만 맨 아래로 스크롤
     // (그리기 전에 옮김: useEffect 는 그린 뒤라 새 줄이 한 프레임 동안 아래쪽에 걸렸다가 튐)
     useLayoutEffect(() => {
+        // 새로 시작하면(비우고 다시 쌓여 첫 줄이 바뀜) 앞 실행에서 위로 올려 둔 것은 잊고 다시 맨 아래를 따라감
+        if (logs[0] !== firstLogRef.current) {
+            firstLogRef.current = logs[0];
+            isAutoScrollRef.current = true;
+        }
+
         if (!logContainerRef.current) {
             return;
         }

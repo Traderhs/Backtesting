@@ -17,12 +17,6 @@ import {symbolChartConfig} from "@/Components/Shell/ScreenTabs";
 import ResultPicker from "./ResultPicker";
 import './Sidebar.css';
 
-// 탭 순서 정의 (애니메이션 방향 결정에 사용)
-const tabOrder = ["StrategyEditor", "Overview", "Performance", "Plot", "Chart", "TradeList", "Config", "Log"];
-
-// Plot 탭 내부 순서 정의
-const plotTypeOrder = ["equity-drawdown", "profit-loss-comparison", "holding-time-pnl-distribution", "symbol-performance"];
-
 // 사이드바 아이콘은 서버 API를 통해 가져옴 (필터 영역 등 기존 화면에서 계속 사용)
 const getSidebarIconUrl = (name: string) => {
     return `/api/icon?name=${encodeURIComponent(name)}`;
@@ -50,12 +44,11 @@ const SidebarIcon: React.FC<{ name: string; alt?: string; className?: string }> 
 
 /**
  * 사이드바 컴포넌트 Props 인터페이스
- * @property onSelectTab - 탭 선택 시 호출될 콜백 함수, 탭 이름, 차트 설정, 애니메이션 방향을 받을 수 있음
+ * @property onSelectTab - 탭 선택 시 호출될 콜백 함수, 탭 이름과 차트 설정을 받을 수 있음
  * @property activeTab - 현재 활성화된 탭 이름
  * @property config - 백테스팅 설정 및 심볼 정보를 포함한 설정 객체
  * @property isChartLoading - 차트 로딩 중 여부
  * @property activeSymbol - 현재 활성화된 차트 심볼
- * @property activePlotType - 활성화된 Plot 타입
  * @property lastChartSymbol - 마지막으로 본 차트 심볼 (거래 차트를 다시 열 때 사용)
  * @property isAnimating - 탭 전환 애니메이션 중인지 여부
  * @property timeframe - 차트의 타임프레임 (필터 패널로 전달용, 사이드바에서는 사용하지 않음)
@@ -67,12 +60,11 @@ interface SidebarProps {
         priceStep?: number,
         pricePrecision?: number,
         plotType?: string
-    }, direction?: 'left' | 'right') => void
+    }) => void
     activeTab: string
     config: any;
     isChartLoading?: boolean;
     activeSymbol?: string;
-    activePlotType?: string;
     lastChartSymbol?: string;
     isAnimating?: boolean;
     timeframe?: string;
@@ -83,7 +75,6 @@ export default function Sidebar({
                                     activeTab,
                                     config,
                                     isChartLoading: externalChartLoading,
-                                    activePlotType,
                                     lastChartSymbol,
                                     isAnimating
                                 }: SidebarProps) {
@@ -94,14 +85,6 @@ export default function Sidebar({
     const {preloadLogos} = useLogo();
     const sidebarRef = useRef<HTMLElement>(null);
     const {selectedResult} = useResults();
-
-    // 이전 활성 탭 인덱스를 저장하기 위한 Ref
-    const prevActiveTabIndexRef = useRef<number | null>(null);
-
-    useEffect(() => {
-        const initialIndex = tabOrder.indexOf(activeTab);
-        prevActiveTabIndexRef.current = initialIndex !== -1 ? initialIndex : null;
-    }, [activeTab]);
 
     // 다른 탭으로 이동 시 로딩 상태 즉시 해제
     useEffect(() => {
@@ -141,7 +124,7 @@ export default function Sidebar({
 
 
     /**
-     * 탭 전환 (애니메이션 중에는 무시, 방향은 탭 순서로 결정)
+     * 탭 전환 (전환 중에는 무시)
      */
     const handleTabChange = (tab: string, chartConfig?: any, plotType?: string) => {
         if (isAnimating) {
@@ -153,51 +136,20 @@ export default function Sidebar({
             chartLoadingTimerRef.current = null;
         }
 
-        let direction: 'left' | 'right' | undefined = undefined;
-
-        const currentTabIndex = tabOrder.indexOf(activeTab);
-        const targetTabIndex = tabOrder.indexOf(tab);
-
-        const isSymbolChange = tab === "Chart" && activeTab === "Chart" && chartConfig;
-        const isPlotTypeChange = tab === "Plot" && activeTab === "Plot" && plotType;
-
-        if (isPlotTypeChange) {
-            const currentPlotTypeIndex = plotTypeOrder.indexOf(activePlotType || '');
-            const targetPlotTypeIndex = plotTypeOrder.indexOf(plotType);
-
-            if (currentPlotTypeIndex !== -1 && targetPlotTypeIndex !== -1) {
-                if (targetPlotTypeIndex > currentPlotTypeIndex) {
-                    direction = 'right';
-                } else if (targetPlotTypeIndex < currentPlotTypeIndex) {
-                    direction = 'left';
-                }
-            }
-        } else if (!isSymbolChange && !isPlotTypeChange && currentTabIndex !== -1 && targetTabIndex !== -1) {
-            if (targetTabIndex > currentTabIndex) {
-                direction = 'right';
-            } else if (targetTabIndex < currentTabIndex) {
-                direction = 'left';
-            }
-        }
-
         if (tab === "Chart" && chartConfig) {
             if (externalChartLoading === undefined) {
                 setInternalChartLoading(false);
             }
 
-            onSelectTab(tab, chartConfig, direction);
+            onSelectTab(tab, chartConfig);
         } else if (tab === "Plot" && plotType) {
-            onSelectTab(tab, {plotType: plotType}, direction);
+            onSelectTab(tab, {plotType: plotType});
         } else {
             if (externalChartLoading === undefined) {
                 setInternalChartLoading(false);
             }
 
-            onSelectTab(tab, undefined, direction);
-        }
-
-        if (targetTabIndex !== -1) {
-            prevActiveTabIndexRef.current = targetTabIndex;
+            onSelectTab(tab);
         }
     };
 

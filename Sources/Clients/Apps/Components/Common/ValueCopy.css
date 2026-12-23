@@ -37,8 +37,9 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* 복사 알림: 앱 툴팁 모양 그대로, 커서 옆에 잠깐 */
-.bb-copied {
+/* 복사 알림: 앱 툴팁 모양 · 자리 그대로 (누른 자리에 잠깐). 다른 툴팁과 겹치면 위에 */
+.bb-tip.bb-copied {
+    z-index: 10001;
     color: var(--bb-t3);
 }
 

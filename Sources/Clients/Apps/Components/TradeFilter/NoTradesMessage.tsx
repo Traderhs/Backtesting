@@ -1,5 +1,6 @@
-import {FilterX, RotateCcw} from 'lucide-react';
+import {FilterX} from 'lucide-react';
 import NoDataMessage from '@/Components/Common/NoDataMessage';
+import ResetIcon from '@/Components/Common/ResetIcon';
 import {useTradeData} from './UseTradeFilter';
 import {resetAllFilters} from './FilterResetEvent';
 
@@ -16,7 +17,7 @@ export default function NoTradesMessage() {
                 icon={<FilterX size={20} strokeWidth={1.75}/>}
                 action={
                     <button type="button" className="bb-btn" onClick={resetAllFilters}>
-                        <RotateCcw size={14} strokeWidth={2} aria-hidden="true"/>
+                        <ResetIcon size={14}/>
                         <span>필터 초기화</span>
                     </button>
                 }

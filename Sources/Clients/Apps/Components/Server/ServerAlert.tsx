@@ -1,6 +1,7 @@
 import {useEffect, useState} from "react";
 import {createPortal} from "react-dom";
 import {AlertTriangle, X} from "lucide-react";
+import {useFloat} from "@/Components/Shell/useFloat";
 
 interface ServerAlertProps {
     serverError: boolean;
@@ -26,17 +27,18 @@ function toastStack(): HTMLElement {
  */
 export default function ServerAlert({serverError, message}: ServerAlertProps) {
     const [visible, setVisible] = useState(serverError);
+    const {shown, closing} = useFloat(visible, 150);
 
     useEffect(() => {
         setVisible(serverError);
     }, [serverError]);
 
-    if (!visible) {
+    if (!shown) {
         return null;
     }
 
     return createPortal(
-        <div className="bb-banner" role="alert">
+        <div className={`bb-banner${closing ? ' closing' : ''}`} role="alert">
             <AlertTriangle size={15} className="bb-banner-icon"/>
             <span className="bb-banner-text">{message ? message : '서버가 종료되었습니다'}</span>
             <button type="button" className="bb-ib bb-banner-close" aria-label="알림 닫기"

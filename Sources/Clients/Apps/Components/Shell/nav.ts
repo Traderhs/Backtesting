@@ -24,16 +24,6 @@ export const TAB_GROUP: Record<string, string> = {
     Log: '기록'
 };
 
-// 성과 분석 구역 (한 페이지 안, 머리 탭은 해당 구역으로 이동)
-export const PLOT_TYPES: { id: string, label: string }[] = [
-    {id: 'equity-drawdown', label: '자산 · 드로우다운'},
-    {id: 'side-pnl', label: '방향별 손익'},
-    {id: 'profit-loss-comparison', label: '시점별 순손익'},
-    {id: 'rolling', label: '롤링 성과'},
-    {id: 'holding-time-pnl-distribution', label: '보유 시간 분포'},
-    {id: 'symbol-performance', label: '심볼별 성과'}
-];
-
 // 필터 패널을 열 수 있는 화면 (거래 기반 결과 화면)
 export const FILTER_TABS = ["Overview", "Performance", "Plot", "Chart", "TradeList"];
 

@@ -1,6 +1,8 @@
 import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import LoadingSpinner from '../Common/LoadingSpinner';
 import NoDataMessage from '../Common/NoDataMessage';
+import SlideMark from '../Shell/SlideMark';
+import SwapFade from '../Shell/SwapFade';
 import {
     BarData,
     Bracket,
@@ -215,10 +217,12 @@ const Config = memo(({config: rawConfig}: { config: any }) => {
     }
 
     const symbol = parsed.symbols.find(x => x.name === symName) ?? parsed.symbols[0];
-    return (
+    return (<>
+        <SwapFade value={tab} box={() => detailRef.current} head=".cf-tabs-top"/>
         <div ref={detailRef} className="cf-root">
             <div className={`cf-page${tab === 'code' ? ' tall' : ''}`}>
                 <nav className="cf-tabs-top" role="tablist" aria-label="백테스팅 설정">
+                    <SlideMark value={tab} className="bb-subtab-mark"/>
                     {TABS.map(t => (
                         <button key={t.id} type="button" role="tab" aria-selected={tab === t.id}
                                 className={`bb-subtab${tab === t.id ? ' on' : ''}`} onClick={() => setTab(t.id)}>
@@ -237,7 +241,7 @@ const Config = memo(({config: rawConfig}: { config: any }) => {
                               root={parsed.root}/>}
             </div>
         </div>
-    );
+    </>);
 });
 
 export default Config;

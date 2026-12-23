@@ -374,10 +374,6 @@
     inset: 0;
 }
 
-.pf-dd-plot .area {
-    fill: rgb(245 80 106 / 16%);
-}
-
 .pf-dd-plot .line {
     fill: none;
     stroke: var(--bb-dn);
@@ -491,6 +487,11 @@
     color: var(--bb-t3);
 }
 
+/* 올린 칸 */
+.pf-hm-r:not(.pf-hm-h) > .pf-hm-c:not(.empty):hover {
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 34%);
+}
+
 .pf-hm-c.empty {
     background: transparent;
     box-shadow: inset 0 0 0 1px var(--bb-line);
@@ -545,12 +546,9 @@
     box-shadow: inset 0 -1px 0 var(--bb-line2);
 }
 
-.pf-hist-svg rect.up {
-    fill: rgb(47 203 140 / 70%);
-}
-
-.pf-hist-svg rect.dn {
-    fill: rgb(245 80 106 / 70%);
+/* 값이 바뀌면 앞 높이에서 이어서 움직임 */
+.pf-hist-svg rect.v {
+    transition: y 420ms var(--bb-glide), height 420ms var(--bb-glide);
 }
 
 .pf-hist-svg rect.hit {
@@ -660,14 +658,22 @@
     max-width: calc(100% - 48px);
     height: 6px;
     border-radius: 3px;
+    transition: width 600ms var(--bb-glide);
 }
 
 .pf-cnt > i.up {
-    background: rgb(47 203 140 / 60%);
+    background: linear-gradient(90deg, rgb(47 203 140 / 45%), rgb(47 203 140 / 85%));
 }
 
 .pf-cnt > i.dn {
-    background: rgb(245 80 106 / 60%);
+    background: linear-gradient(90deg, rgb(245 80 106 / 45%), rgb(245 80 106 / 85%));
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pf-cnt > i,
+    .pf-hist-svg rect.v {
+        transition: none;
+    }
 }
 
 .pf-cnt > b {

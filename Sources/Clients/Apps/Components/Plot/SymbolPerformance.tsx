@@ -1,11 +1,12 @@
 import {symbolHtml} from '@/Components/Common/SymbolName';
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {ColorType, createChart, CrosshairMode, LineSeries, LineStyle, PriceScaleMode} from 'lightweight-charts';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {ColorType, createChart, CrosshairMode, LineSeries, LineStyle, LineWidth, PriceScaleMode} from 'lightweight-charts';
 import {attachPriceAxisShrink, axisLabelTop} from '@/Components/Common/ChartAxis';
+import {swapChart} from '@/Components/Common/ChartSwap';
 import {useTradeData} from '@/Components/TradeFilter';
 import {parseHoldingTime} from '@/Components/TradeFilter/ParseHoldingTime';
 import {formatDuration} from '@/Components/Performance/Utils';
-import {placeChartTip} from '@/Components/Common/Tooltip';
+import {placeTip} from '@/Components/Common/Tooltip';
 import {Acc, accAdd, emptyAcc, metricAxisFormat, metricFormat, METRICS} from './PlotMetrics';
 import {axisMinWidth, toDeals} from './PlotParts';
 
@@ -1959,13 +1960,13 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
                 tooltip.innerHTML = `<div class="bb-ctip-h"><b>${selectedMetric}</b><span>${tipTime}</span></div>`
                     + `<div class="bb-ctip-b" style="display: flex; align-items: stretch;">${columnElements.join('')}</div>`;
 
-                // 자리: 모든 차트 같은 규칙 (커서 오른쪽 아래 16px, 넘치면 왼쪽 · 위로), 바로 뜸 · 움직임 없음
+                // 자리: 모든 툴팁 같은 규칙 (마우스 오른쪽 아래, 넘치면 왼쪽 · 위로)
                 const leftPriceScaleWidth = chartRef.current?.priceScale('left').width() || 0;
                 const timeScaleHeight = chartRef.current?.timeScale().height() ?? 0;
                 const container = chartContainerRef.current;
                 tooltip.style.display = 'block';
                 if (container) {
-                    placeChartTip(tooltip, leftPriceScaleWidth + param.point.x, param.point.y, {
+                    placeTip(tooltip, leftPriceScaleWidth + param.point.x, param.point.y, {
                         l: leftPriceScaleWidth,
                         t: 0,
                         r: container.clientWidth,
@@ -2211,6 +2212,20 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
 
             series.setData(finalData);
 
+            // 전체 선 뒤의 옅은 빛 (맨 뒤에 그려지게 순서를 맨 앞으로)
+            if (symbol === TOTAL_SYMBOL) {
+                const halo = chart.addSeries(LineSeries, {
+                    color: `${TOTAL_LINE_COLOR}20`,
+                    lineWidth: 8 as LineWidth,  // 형식은 4까지지만 그리는 폭에는 제한이 없음
+                    lastValueVisible: false,
+                    priceLineVisible: false,
+                    crosshairMarkerVisible: false,
+                    priceFormat: series.options().priceFormat,  // 축 눈금 형식은 맨 앞 시리즈를 따름
+                });
+                halo.setData(finalData);
+                halo.setSeriesOrder(0);
+            }
+
             // 시리즈 ref 저장
             seriesRefs.current.set(symbol, series);
 
@@ -2284,6 +2299,8 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
         // 컴포넌트 마운트 상태 설정
         isComponentMounted.current = true;
 
+        const swapHost = chartContainerRef.current.closest<HTMLElement>('.pa-sym');
+
         return () => {
             isComponentMounted.current = false;
 
@@ -2299,6 +2316,7 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             // 차트와 툴팁 즉시 제거
             try {
                 if (chartRef.current) {
+                    swapChart(swapHost, chartRef.current); // 지표를 바꾼 경우 새 그림으로 이어지게
                     chartRef.current.remove();
                     chartRef.current = null;
                 }
@@ -2329,6 +2347,13 @@ const SymbolPerformance: React.FC<SymbolPerformanceProps> = ({config, metric}) =
             }
         };
     }, [filteredTrades, loading, handleCrosshairMove, selectedMetric, timeframeStr, drawYearGridLines]);
+
+    // 필터가 바뀌면 이 컴포넌트가 새로 만들어짐 → 빠지기 직전 그림을 남겨 새 그림으로 이어지게
+    useLayoutEffect(() => {
+        const host = chartContainerRef.current?.closest<HTMLElement>('.pa-sym');
+
+        return () => swapChart(host, chartRef.current);
+    }, []);
 
     // 마운트/업데이트 시 툴팁 심볼 ref 동기화
     useEffect(() => {

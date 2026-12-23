@@ -1,7 +1,9 @@
-import React, {useLayoutEffect} from 'react';
+import React, {useLayoutEffect, useRef} from 'react';
 import {Calendar as CalendarIcon, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Clock, X} from 'lucide-react';
 import '@/Styles/calendar.css';
 import {scrollListTo} from './scrollList';
+import {useFloat} from './useFloat';
+import {useLeave} from './useLeave';
 
 /**
  * 앱 공통 날짜 · 시각 선택 창 (모양만 담당)
@@ -59,6 +61,9 @@ export interface CalendarPanelProps {
 export default function CalendarPanel(p: CalendarPanelProps) {
     const timeOff = p.timeMode === 'disabled';
     const timeListOpen = p.time.open && !timeOff && p.timeMode !== 'hidden';
+    const timeList = useFloat(timeListOpen);
+    const overlayRef = useRef<HTMLDivElement | null>(null);
+    useLeave(overlayRef, 110);
 
     // 시각 목록을 열면 (입력칸 · 시계 버튼 어느 쪽이든) 선택된 시각을 가운데로 (앱 공통 드롭다운과 같은 동작)
     useLayoutEffect(() => {
@@ -70,8 +75,8 @@ export default function CalendarPanel(p: CalendarPanelProps) {
     }, [timeListOpen]);
 
     return (
-        <div className="bb-cal-overlay">
-            <div ref={p.containerRef} className="bb-cal" role="dialog" aria-label={p.context ? `${p.context} ${p.title}` : p.title}>
+        <div ref={overlayRef} className="bb-cal-overlay">
+            <div ref={p.containerRef} className="bb-cal bb-float" role="dialog" aria-label={p.context ? `${p.context} ${p.title}` : p.title}>
                 {/* 머리: 제목 · 닫기 (끌어서 이동) */}
                 <div
                     ref={p.headerRef}
@@ -137,8 +142,8 @@ export default function CalendarPanel(p: CalendarPanelProps) {
                                     </button>
                                 </div>
 
-                                {p.time.open && !timeOff && (
-                                    <div className="time-options bb-pop bb-cal-times" ref={p.time.optionsRef} role="listbox" aria-label="시각">
+                                {timeList.shown && (
+                                    <div className={`time-options bb-pop bb-float bb-cal-times${timeList.closing ? ' closing' : ''}`} ref={p.time.optionsRef} role="listbox" aria-label="시각">
                                         {p.time.options.map(t => (
                                             <div
                                                 key={t}

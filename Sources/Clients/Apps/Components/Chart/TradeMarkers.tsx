@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from '
 import {IChartApi, ISeriesApi, Logical, SeriesType, Time} from 'lightweight-charts';
 import {CandleData} from './CandleStickRenderer';
 import {useTradeData} from '@/Components/TradeFilter';
-import {placeChartTip} from '@/Components/Common/Tooltip';
+import {placeTip} from '@/Components/Common/Tooltip';
 import './TradeMarkers.css';
 
 // 마커 · 연결선 색 (앱 공통 상승 · 하락 토큰)
@@ -1032,9 +1032,9 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             return;
         }
         const {x, y} = hoverPosRef.current;
-        // 앱 공통 차트 값 툴팁 규칙: 커서 오른쪽 아래 16px, 넘치면 왼쪽 · 위로 (오른쪽 가격 축 앞까지)
+        // 모든 툴팁 같은 규칙: 마우스 오른쪽 아래, 넘치면 왼쪽 · 위로 (오른쪽 가격 축 앞까지)
         const priceScaleRightWidth = chart.priceScale('right').width() ?? 0;
-        placeChartTip(el, x, y, {
+        placeTip(el, x, y, {
             l: 4,
             t: 4,
             r: container.clientWidth - priceScaleRightWidth - 4,
@@ -1218,6 +1218,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
 
                 return (
                     <div
+                        key={trade["거래 번호"]}
                         ref={tooltipRef}
                         className="bb-ctip tm-tip"
                         // 위치는 placeTooltip이 DOM에 직접 씀 (React가 덮어쓰지 않게 style 없음)

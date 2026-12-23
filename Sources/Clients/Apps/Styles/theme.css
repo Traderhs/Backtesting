@@ -21,23 +21,41 @@
     --bb-fast: 120ms;
     --bb-base: 160ms;
     --bb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --bb-glide: cubic-bezier(0.3, 0.7, 0.1, 1);
+
+    /* 호버: 빨리 들어오고 천천히 빠짐 */
+    --bb-hover-in: 80ms;
+    --bb-hover-out: 180ms;
 
     /* 상호작용 상태: 모든 계열이 '기본 → 호버 → 누름' 순으로 한 단계씩 진해짐 */
     --bb-ghost-hover: rgb(255 255 255 / 6%);
-    --bb-ghost-press: rgb(255 255 255 / 10%);
     --bb-fill: rgb(255 255 255 / 4%);
     --bb-fill-hover: rgb(255 255 255 / 8%);
-    --bb-fill-press: rgb(255 255 255 / 12%);
     --bb-tog: rgb(255 255 255 / 8%);
     --bb-tog-hover: rgb(255 255 255 / 11%);
-    --bb-tog-press: rgb(255 255 255 / 14%);
     --bb-sel: rgb(233 184 78 / 10%);
     --bb-sel-hover: rgb(233 184 78 / 14%);
-    --bb-sel-press: rgb(233 184 78 / 18%);
     --bb-sel-line: rgb(233 184 78 / 30%);
     --bb-row-hover: rgb(255 255 255 / 3%);
-    --bb-row-press: rgb(255 255 255 / 5%);
     --bb-focus: rgb(233 184 78 / 55%);
+
+    /* 누름: 호버 색 위에 덧씌우는 한 겹 (background-image). 색 전환과 다른 속성이라 누르는 순간 켜지고 떼는 순간 꺼짐 */
+    --bb-press: linear-gradient(rgb(255 255 255 / 4.3%), rgb(255 255 255 / 4.3%));
+    --bb-press-row: linear-gradient(rgb(255 255 255 / 2.1%), rgb(255 255 255 / 2.1%));
+    --bb-press-sel: linear-gradient(rgb(233 184 78 / 5%), rgb(233 184 78 / 5%));
+
+    /* 면: 위에서 빛을 받는 카드 (윗변 한 줄 + 위쪽이 살짝 밝음). 높이가 달라도 밝기가 같게 길이는 px */
+    --bb-card-face: linear-gradient(180deg, rgb(255 255 255 / 2.8%), transparent 168px) var(--bb-card);
+    --bb-card-edge: inset 0 1px 0 rgb(255 255 255 / 4%);
+
+    /* 본문 바탕: 오른쪽 위 옅은 금빛. 자리는 창 폭 기준이라 필터 패널이 열려도 움직이지 않음 (화면 전환 덮개 · 로딩 막도 같은 바탕) */
+    --bb-stage:
+        radial-gradient(
+            940px 440px at calc((100vw - var(--bb-side-w)) * 0.76) -170px,
+            rgb(233 184 78 / 9%),
+            transparent 72%
+        )
+        var(--bb-bg);
 
     background-color: var(--bb-bg);
     color: var(--bb-t1);
@@ -61,30 +79,136 @@ body {
     }
 }
 
-/* ---------- 화면 전환: 공유 축 좌우 전환 (Material shared axis X) ----------
-   - 방향 · 시간 · 곡선은 그대로: 뒤쪽 화면 → 오른쪽에서, 앞쪽 화면 → 왼쪽에서, 0.5s, 구간마다 cubic-bezier(0.16, 1, 0.3, 1)
-     0~30%: 나가는 화면이 32px 밀리며 사라짐 · 30~75%: 들어오는 화면이 32px 밖에서 제자리로 오며 나타남 (75%에 정확히 제자리)
-   - 흐려지기는 화면 위에 바탕색 덮개(.bb-xfade)를 덮었다 걷는 방식. 화면 자체를 GPU 층(opacity · transform 애니메이션)에
-     올리면 윈도우에서 그동안 글자가 회색조로 그려져 가늘다가, 끝나는 순간 진해짐 → 글자는 늘 같은 방식으로 그려지게 함
-   - 두 화면 바꿔 끼우기 · 필터 패널 넣고 빼기는 덮개가 다 덮은 30% 순간에 (전환 중 패널이 먼저 사라져 화면이 튀던 깜빡임 방지)
-   - 움직임 · 덮개는 App.tsx 의 화면 전환 루프가 한 프레임에 함께 그림 (어긋나 비치는 프레임 없음) */
-
-/* 예전 슬라이드 규칙(Main.tsx 가 함께 읽는 빌드 산출물 output.css 에 남아 있음)을 끔: 화면을 GPU 층에 올리지 않음 */
-.tab-content.tab-content-enter,
-.tab-content.tab-content-exit {
-    transform: none !important;
-    animation: none !important;
-    backface-visibility: visible !important;
-    will-change: auto !important;
+/* ---------- 화면 전환 ----------
+   - 새 화면은 누른 순간 제자리에 다 그려져 있고, 앞 화면이 그 위에서 0.11초 동안 옅어짐
+     (움직임 없음, 까맣게 어두워지는 구간 없음, 필터 패널도 같은 순간에 함께)
+   - 글자 굵기: 새 화면은 GPU 층(opacity · transform 애니메이션)에 올리지 않으므로 처음부터 끝까지 같은 굵기.
+     옅어지는 앞 화면은 바탕까지 칠한 불투명 상자라 그동안에도 글자가 가늘어지지 않음
+   - 앞 화면(과 빠지는 패널)은 있던 자리 · 크기에 고정 (App.tsx '화면 전환') */
+.bb-ghost {
+    position: fixed !important;
+    z-index: 60;
+    display: block !important;
+    width: var(--g-width) !important;
+    height: var(--g-height) !important;
+    background: var(--bb-stage) !important;
+    pointer-events: none !important;
+    inset: var(--g-top) auto auto var(--g-left) !important;
 }
 
-.bb-xfade {
+.bb-fpanel.bb-ghost {
+    display: flex !important;
+    background: var(--bb-side) !important;
+}
+
+/* 숨은 화면은 배치 계산도 쉼: 필터 패널 · 창 크기로 폭이 바뀔 때 지금 화면만 다시 배치 (다시 보일 때 한 번 맞춤, 스크롤 자리는 그대로) */
+.tab-content-hidden {
+    content-visibility: hidden;
+}
+
+/* 미끄러지는 선택 표시 (Shell/SlideMark.tsx): 고른 항목(앵커)의 자리 · 크기를 브라우저 배치가 맞춤 → 위 내용이 밀려도 어긋나지 않음 */
+:is(.se-tabs, .cf-tabs-top, .lg-levels, .cf-tabs, .cf-ind-items, .se-seg) {
+    anchor-scope: --bb-on;
+}
+
+.bb-mark ~ .on {
+    anchor-name: --bb-on;
+}
+
+.bb-mark {
     position: absolute;
-    z-index: 60;
-    display: none;
-    background: var(--bb-bg);
+    width: anchor-size(width);
+    height: anchor-size(height);
     pointer-events: none;
-    inset: 0;
+    inset: anchor(top) auto auto anchor(left);
+    position-anchor: --bb-on;
+}
+
+/* 안쪽 내용 바꾸기 (SwapFade): 옅어지는 앞 내용의 사본 */
+.bb-swap-old {
+    position: absolute;
+    z-index: 5;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.bb-swap-old > * {
+    position: absolute !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+}
+
+/* 사본은 멈춘 그림 (새로 붙인 요소라 나타나는 움직임이 다시 도는 것을 막음) */
+.bb-swap-old,
+.bb-swap-old * {
+    transition: none !important;
+    animation: none !important;
+}
+
+/* 차트 칸 사이 구분선: 전략 에디터 로그 구분선처럼 올리거나 끄는 동안 금색
+   - 차트를 끌어 옮기다 지나갈 때는 켜지 않음
+   - 차트 라이브러리가 선 색을 style 로 넣으므로 !important */
+.tv-lightweight-charts td[colspan="3"]:active,
+.tv-lightweight-charts:not(:active) td[colspan="3"]:hover {
+    background: var(--bb-gold) !important;
+}
+
+/* 커서도 로그 구분선과 같게 (손잡이와 끄는 동안 화면을 덮는 판, 라이브러리 기본은 row-resize) */
+.tv-lightweight-charts td[colspan="3"] > div {
+    cursor: ns-resize !important;
+}
+
+/* 차트 바꿔 그리기 (swapChart): 앞 그림 사진이 흐려지는 동안 새 차트가 나타남.
+   두 그림을 더해서 겹치므로 그대로인 축 · 눈금은 밝기가 흔들리지 않음 */
+.bb-chart-old {
+    position: absolute;
+    z-index: 2;
+    pointer-events: none;
+    mix-blend-mode: plus-lighter;
+}
+
+[data-swap] .tv-lightweight-charts {
+    animation: bb-chart-in 220ms linear;
+    mix-blend-mode: plus-lighter;
+}
+
+@keyframes bb-chart-in {
+    from {
+        opacity: 0;
+    }
+}
+
+/* 움직임 값: 이 등록 속성을 전환하고 요소는 translate · rotate 로 받아 씀
+   (transform 을 직접 전환하면 GPU 층이 생겨 그동안 글자가 회색조로 가늘어짐 — 이 요소 뒤에 그려지는 글자까지)
+   글자가 든 요소는 round(…, 1px) 로 정수 픽셀만 움직여 글자 모양이 흔들리지 않게 함 */
+@property --bb-x {
+    inherits: false;
+    initial-value: 0;
+    syntax: "<length>";
+}
+
+@property --bb-y {
+    inherits: false;
+    initial-value: 0;
+    syntax: "<length>";
+}
+
+@property --bb-turn {
+    inherits: false;
+    initial-value: 0deg;
+    syntax: "<angle>";
+}
+
+@property --bb-zoom {
+    inherits: false;
+    initial-value: 1;
+    syntax: "<number>";
+}
+
+@property --bb-wipe {
+    inherits: false;
+    initial-value: 100%;
+    syntax: "<percentage>";
 }
 
 /* ---------- 공통 ---------- */
@@ -338,9 +462,10 @@ body {
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+    background: var(--bb-stage);
 }
 
-/* 사이드바 (상태 변화는 즉시: 호버 · 선택이 어긋나 번쩍이지 않게) */
+/* 사이드바 */
 .bb-sidebar {
     display: flex;
     flex-direction: column;
@@ -384,6 +509,7 @@ body {
 }
 
 .bb-nav {
+    position: relative;     /* 고른 메뉴의 금색 막대 기준 */
     display: flex;
     flex: none;
     align-items: center;
@@ -455,16 +581,6 @@ body {
     color: var(--bb-t3);
 }
 
-.bb-run-btn .chev,
-.bb-subtab .chev {
-    transition: transform var(--bb-fast) var(--bb-ease);
-}
-
-.bb-run-btn[aria-expanded="true"] .chev,
-.bb-subtab .chev.up {
-    transform: rotate(180deg);
-}
-
 .bb-run-label {
     overflow: hidden;
     color: var(--bb-t1);
@@ -502,16 +618,6 @@ body {
     border-radius: 10px;
     background: var(--bb-pop);
     box-shadow: 0 16px 36px rgb(0 0 0 / 55%);
-}
-
-@keyframes bb-pop-in {
-    from {
-        opacity: 0;
-    }
-
-    to {
-        opacity: 1;
-    }
 }
 
 /* 결과 목록은 사이드바 안이라 버튼 폭 그대로 (넘치면 사이드바에 잘림) */
@@ -561,7 +667,6 @@ body {
     border-color: var(--bb-sel-line);
     background: var(--bb-sel);
     color: var(--bb-gold2);
-    transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .bb-primary:hover:not(:disabled),
@@ -574,7 +679,7 @@ body {
 .bb-primary:active:not(:disabled),
 .se-btn.primary:active:not(:disabled),
 .bb-cal-btn.primary:active:not(:disabled) {
-    background: var(--bb-sel-press);
+    background-image: var(--bb-press-sel);
 }
 
 /* ---------- 공통 드롭다운 (Shell/Dropdown.tsx) ---------- */
@@ -585,32 +690,21 @@ body {
 
 /* 열리면 트리거의 아래 화살표가 위로 돌아감 (모든 드롭다운 같은 움직임) */
 .bb-dd > button .lucide-chevron-down {
-    transition: transform var(--bb-fast) var(--bb-ease);
+    transition: --bb-turn 200ms var(--bb-ease), color var(--bb-hover-out) ease;
+    rotate: var(--bb-turn);
 }
 
 .bb-dd > button[aria-expanded="true"] .lucide-chevron-down {
-    transform: rotate(180deg);
+    --bb-turn: 180deg;
 }
 
 /* 위로 여는 드롭다운은 반대: 닫힘 = 위, 열림 = 아래 */
 .bb-dd.up > button .lucide-chevron-down {
-    transform: rotate(180deg);
+    --bb-turn: 180deg;
 }
 
 .bb-dd.up > button[aria-expanded="true"] .lucide-chevron-down {
-    transform: none;
-}
-
-@keyframes bb-dd-in {
-    from {
-        opacity: 0;
-        transform: translateY(-3px);
-    }
-
-    to {
-        opacity: 1;
-        transform: none;
-    }
+    --bb-turn: 0deg;
 }
 
 .bb-dd-list {
@@ -627,30 +721,71 @@ body {
     min-width: 100%;
     max-width: calc(100vw - 16px);
     max-height: 340px;
-    overflow: hidden;
-    transform-origin: top left;
-    animation: bb-dd-in 140ms var(--bb-ease);
 }
 
 .bb-dd-list.right {
     right: 0;
     left: auto;
-    transform-origin: top right;
+}
+
+/* 떠 있는 상자(목록 · 달력) 열고 닫기: 버튼 쪽에서 6px 미끄러지며 나타나고, 닫힐 때는 더 짧게 사라짐
+   - 닫히는 동안에도 잠깐 남아 있어서(.closing) 연타하면 지금 상태에서 그대로 되돌아감 (처음부터 다시 켜지는 번쩍임 없음)
+   - 바탕이 불투명해야 흐려지는 동안에도 글자 굵기가 그대로임 → 안쪽 스크롤 상자에도 같은 바탕색 */
+.bb-float {
+    transition: opacity 140ms var(--bb-ease), --bb-y 200ms var(--bb-ease);
+    translate: 0 round(var(--bb-y), 1px);
+}
+
+@starting-style {
+    .bb-float {
+        --bb-y: -6px;
+
+        opacity: 0;
+    }
+
+    .bb-dd.up > .bb-float {
+        --bb-y: 6px;
+    }
+}
+
+.bb-float.closing {
+    --bb-y: -3px;
+
+    opacity: 0;
+    transition-duration: 100ms;
+    pointer-events: none;
+}
+
+.bb-dd.up > .bb-float.closing {
+    --bb-y: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bb-float,
+    .bb-float.closing {
+        transition: none;
+    }
 }
 
 /* 아래 자리가 모자라면 위로 엶 (Dropdown.tsx) */
 .bb-dd-list.up {
     top: auto !important;   /* 목록마다 정한 top 보다 우선 */
     bottom: calc(100% + 6px);
-    transform-origin: bottom left;
 }
 
+/* 모서리는 안쪽 상자가 직접 둥글게 (바깥 상자가 둥글게 잘라 내면 나타나는 동안 글자가 회색조로 가늘어짐) */
 .bb-dd-scroll {
     position: relative; /* 항목 offsetTop 기준 */
     flex: 1 1 auto;
     min-height: 0;
     padding: 4px;
     overflow-y: auto;
+    border-radius: 9px;
+    background: var(--bb-pop);
+}
+
+.bb-dd-scroll:not(:last-child) {
+    border-radius: 9px 9px 0 0;
 }
 
 .bb-dd-list .bb-opt {
@@ -751,6 +886,15 @@ body {
     height: 6px;
     border-radius: 50%;
     background: #e9b84e;
+    transition: --bb-zoom 260ms var(--bb-ease);
+    scale: var(--bb-zoom);
+}
+
+/* 거르기 시작하면 점이 톡 생김 */
+@starting-style {
+    .bb-fdot {
+        --bb-zoom: 0;
+    }
 }
 
 .bb-topbar h1 {
@@ -760,6 +904,12 @@ body {
     line-height: 1.4;
     letter-spacing: -0.015em;
     white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bb-fdot {
+        transition: none;
+    }
 }
 
 .bb-title {
@@ -827,7 +977,19 @@ body {
     display: none;
 }
 
+/* 고른 탭 표시: 새 탭으로 미끄러져 이동 */
+.bb-subtab-mark {
+    border: 1px solid var(--bb-sel-line);
+    border-radius: 8px;
+    background: linear-gradient(180deg, rgb(233 184 78 / 13%), rgb(233 184 78 / 8%));
+}
+
+.bb-subtab-mark[data-slide] {
+    transition: left 280ms var(--bb-glide), width 280ms var(--bb-glide);
+}
+
 .bb-subtab {
+    position: relative;     /* 표시 위에 그림 */
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -908,7 +1070,6 @@ body {
     flex: none;
     margin-left: -2px;
     color: var(--bb-t3);
-    transition: transform var(--bb-fast) var(--bb-ease), color 120ms ease;
 }
 
 .bb-sym-trigger:hover .chev,
@@ -968,8 +1129,7 @@ body {
     vertical-align: 1px;
 }
 
-/* 서버 종료 · 데이터 오류 알림: 본문(사이드바 오른쪽) 아래 가운데 한 줄, 여러 개면 위로 쌓임
-   (등장 애니메이션 없음 — 불투명도 애니메이션 중엔 글자가 회색조로 그려졌다가 끝날 때 진해짐) */
+/* 서버 종료 · 데이터 오류 알림: 본문(사이드바 오른쪽) 아래 가운데 한 줄, 여러 개면 위로 쌓임 */
 .bb-toasts {
     position: fixed;
     right: 0;
@@ -1001,7 +1161,26 @@ body {
     font-size: 13px;
     font-weight: 500;
     line-height: 18px;
+    transition: opacity 180ms var(--bb-ease), --bb-y 260ms var(--bb-ease);
     pointer-events: auto;
+    translate: 0 round(var(--bb-y), 1px);
+}
+
+/* 아래에서 떠오르며 나타나고, 닫으면 다시 아래로 */
+@starting-style {
+    .bb-banner {
+        --bb-y: 12px;
+
+        opacity: 0;
+    }
+}
+
+.bb-banner.closing {
+    --bb-y: 8px;
+
+    opacity: 0;
+    transition-duration: 140ms;
+    pointer-events: none;
 }
 
 .bb-banner-icon {
@@ -1030,20 +1209,6 @@ body {
     min-height: 0;
     border-left: 1px solid var(--bb-line);
     background: var(--bb-side);
-}
-
-.bb-fpanel-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 13px 12px 13px 16px;
-    border-bottom: 1px solid var(--bb-line);
-}
-
-.bb-fpanel-head h2 {
-    margin: 0;
-    font-size: 14px;
-    font-weight: 600;
 }
 
 /* 안쪽(TradeFilter.css)이 위 고정 영역 · 탭별 스크롤을 나눠 가짐 */
@@ -1406,14 +1571,6 @@ body {
 }
 
 /* ---------- 로딩 스피너: 작고 조용하게 (구조 그대로) ---------- */
-.loading-screen {
-    background-color: rgb(7 7 8 / 88%) !important;
-}
-
-.loading-overlay {
-    background-color: rgb(7 7 8 / 92%) !important;
-}
-
 .loading-spinner-frame {
     width: 28px !important;
     height: 28px !important;
@@ -1490,7 +1647,7 @@ body {
 /* =====================================================================
  * 상호작용 상태 정책 (모든 버튼 · 탭 · 목록 공통)
  *
- * 1. 누를 수 있는 것은 전부 '호버'와 '누름'을 가짐. 누름은 호버보다 한 단계 진하고 즉시 바뀜.
+ * 1. 누를 수 있는 것은 전부 '호버'와 '누름'을 가짐. 누름은 호버보다 한 단계 진하고 켜질 때도 꺼질 때도 즉시.
  * 2. 계열별 배경: 기본 → 호버 → 누름
  *    - 고스트(평소 배경 없음)  : 없음 → 6% → 10%
  *    - 채움(테두리 버튼)       : 4% → 8% → 12%
@@ -1501,28 +1658,50 @@ body {
  *    배경만 자기 계열(금색 10→14→18%, 중립 8→11→14%)로 한 단계씩 진해짐.
  * 4. 메뉴를 연 버튼은 메뉴가 열려 있는 동안 호버 상태를 유지.
  * 5. 메뉴 항목: 마우스 · 키보드로 가리킨 항목은 호버 배경, 선택된 항목은 금색 글자 + 체크.
- * 6. 움직임: 호버 · 누름 · 선택 색 변화는 모두 즉시 (들어갈 때도 뗄 때도).
- *    전환을 걸면 누름을 뗀 뒤에도 색이 120ms 남아 반응이 늦어 보임.
- *    크기 · 위치 변화(눌림 효과, 떠오름)는 쓰지 않음.
- *    드롭다운 메뉴는 열고 닫을 때 즉시 (페이드가 있으면 연타할 때마다 다시 시작돼 번쩍임).
- *    화살표는 120ms 회전 (연타하면 그 자리에서 부드럽게 되돌아감).
+ * 6. 움직임
+ *    - 호버 색: 80ms 로 들어오고 180ms 로 빠짐 (훑고 지나가면 자취가 부드럽게 사라짐). 떠 있는 메뉴의 항목은 즉시.
+ *    - 누름: 호버 색을 바꾸지 않고 그 위에 한 겹(--bb-press*)을 덧씌움. 전환이 없어 떼는 순간 꺼짐.
+ *      색 하나로 호버와 누름을 같이 전환하면 뗀 뒤에도 색이 남아 반응이 늦어 보임.
+ *    - 아이콘만 있는 버튼은 누르는 동안 아이콘이 살짝 작아짐 (글자가 든 것은 크기 · 위치를 바꾸지 않음).
+ *    - 선택 표시(탭 · 세그먼트)는 새 자리로 미끄러져 이동 (Shell/SlideMark.tsx).
+ *    - 떠 있는 상자(.bb-float)는 열고 닫을 때 모두 움직이고, 연타하면 지금 상태에서 되돌아감.
+ *    - 글자가 든 요소는 transform · will-change 로 움직이지 않음 (위 '움직임 값' 설명).
  * 7. 포커스(키보드)는 2px 금색 테두리. 비활성은 40% 투명 + 반응 없음.
  * ===================================================================== */
 
-/* 상태 전환은 모두 즉시 (누름을 뗄 때 색이 늦게 빠지지 않게) */
-.bb-btn,
-.bb-ib,
-.bb-run-btn,
-.bb-sw,
-.bb-seg button,
-.bb-win button,
-.strategy-editor-action-button,
-.bb-nav,
-.bb-subtab,
-.bb-opt,
-.bb-row-btn,
-.bb-t tbody tr {
-    transition: none;
+/* 호버 색 전환: 앱 전체의 누를 수 있는 것 (화면별 CSS 는 색만 정함) */
+:is(
+    .bb-btn, .bb-ib, .bb-run-btn, .bb-seg button, .bb-win button, .bb-nav, .bb-subtab, .bb-row-btn, .bb-t tbody tr, .bb-primary,
+    .strategy-editor-action-button, .strategy-editor-symbol-item, .strategy-editor-path-reset-button,
+    .se-btn, .se-ib, .se-ck, .se-seg button, .se-range-end, .se-pop-action, .se-combo-pair, .se-tf-unit, .se-addrow, .se-addrow-ic, .se-fi,
+    .ov-chip, .ov-link, .tl-card,
+    .cf-nav-it, .cf-ib, .cf-path, .cf-miss-btn, .cf-tabs > button, .cf-table tbody td,
+    .lg-sym-btn, .lg-sb,
+    .tf-reset, .tf-check, .tf-opt, .tf-range-end, .tf-adv, .tf-unit-btn, .tf-num-h, .tf-chip,
+    .bb-cal-ib, .bb-cal-btn, .bb-cal-time-btn, .calendar-day
+) {
+    transition:
+        background-color var(--bb-hover-out) ease,
+        border-color var(--bb-hover-out) ease,
+        color var(--bb-hover-out) ease;
+
+    &:hover {
+        transition-duration: var(--bb-hover-in);
+    }
+}
+
+/* 아이콘만 있는 버튼: 누르는 동안 아이콘이 살짝 작아졌다가 떼면 돌아옴 */
+:is(.bb-ib, .bb-win button, .strategy-editor-action-button, .strategy-editor-path-reset-button, .se-ib, .cf-ib, .bb-cal-ib, .ov-chip.pa-ib) {
+    & > svg {
+        transition: --bb-zoom 180ms var(--bb-ease);
+        scale: var(--bb-zoom);
+    }
+
+    &:active:not(:disabled) > svg {
+        --bb-zoom: 0.86;
+
+        transition-duration: 40ms;
+    }
 }
 
 /* --- 채움 버튼 --- */
@@ -1531,7 +1710,7 @@ body {
 }
 
 .bb-btn:active:not(:disabled) {
-    background: var(--bb-fill-press);
+    background-image: var(--bb-press);
 }
 
 /* --- 고스트 버튼 (상단바 버튼 포함) --- */
@@ -1555,7 +1734,7 @@ body {
 .bb-ib:active:not(:disabled),
 .strategy-editor-action-button:active:not(:disabled),
 .bb-win button:active {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
     color: var(--bb-t1);
 }
 
@@ -1579,7 +1758,7 @@ body {
 
 .bb-btn.on:active:not(:disabled),
 .bb-topbar .bb-btn.on:active:not(:disabled) {
-    background: var(--bb-sel-press);
+    background-image: var(--bb-press-sel);
     color: var(--bb-gold2);
 }
 
@@ -1600,7 +1779,7 @@ body {
 .strategy-editor-action-button.log[aria-pressed='true']:active,
 .bb-ib[aria-pressed='true']:active:not(:disabled),
 .bb-seg button[aria-pressed='true']:active {
-    background: var(--bb-tog-press);
+    background-image: var(--bb-press);
 }
 
 .bb-seg button:hover {
@@ -1609,7 +1788,7 @@ body {
 }
 
 .bb-seg button:active {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
 }
 
 /* --- 주 버튼 (금색 채움) --- */
@@ -1638,7 +1817,7 @@ body {
 }
 
 .strategy-editor-action-button.play:active {
-    background: rgb(47 203 140 / 18%);
+    background-image: linear-gradient(rgb(47 203 140 / 7%), rgb(47 203 140 / 7%));
     color: var(--bb-up);
 }
 
@@ -1648,7 +1827,7 @@ body {
 }
 
 .strategy-editor-action-button.stop:active {
-    background: rgb(245 80 106 / 18%);
+    background-image: linear-gradient(rgb(245 80 106 / 7%), rgb(245 80 106 / 7%));
     color: var(--bb-dn);
 }
 
@@ -1659,7 +1838,7 @@ body {
 }
 
 .bb-win button.close:active {
-    background: #a32433;
+    background-image: linear-gradient(rgb(0 0 0 / 18%), rgb(0 0 0 / 18%));
     color: #fff;
 }
 
@@ -1689,7 +1868,7 @@ body {
 }
 
 .bb-run-btn:active {
-    background: var(--bb-fill-press);
+    background-image: var(--bb-press);
 }
 
 .bb-subtab.more[aria-expanded="true"] {
@@ -1706,30 +1885,45 @@ body {
 
 .bb-nav:active:not(:disabled, .on),
 .bb-subtab:active:not(:disabled, .on) {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
     color: var(--bb-t1);
 }
 
-/* 현재 메뉴 · 탭: 금색 계열로 호버 · 누름 */
+/* 현재 메뉴: 표시는 고른 메뉴 자신이 그림 (따로 자리를 재는 표시는 위 내용이 밀리면 어긋남) */
 .bb-nav.on {
-    background: var(--bb-sel);
+    background: linear-gradient(90deg, rgb(233 184 78 / 16%), rgb(233 184 78 / 5%));
+    box-shadow: inset 0 0 0 1px rgb(233 184 78 / 9%);
     color: var(--bb-gold2);
 }
 
+.bb-nav.on::before {
+    position: absolute;
+    top: 7px;
+    bottom: 7px;
+    left: -14px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--bb-gold);
+    box-shadow: 0 0 12px rgb(233 184 78 / 45%);
+    content: "";
+}
+
+/* 현재 탭: 바탕은 뒤에서 미끄러지는 표시가 그리고, 여기서는 글자색과 호버 · 누름만 */
 .bb-subtab.on {
-    border-color: var(--bb-sel-line);
-    background: var(--bb-sel);
     color: var(--bb-gold2);
 }
 
 .bb-nav.on:hover,
 .bb-subtab.on:hover {
-    background: var(--bb-sel-hover);
+    background-color: rgb(233 184 78 / 5%);
 }
 
-.bb-nav.on:active,
+.bb-nav.on:active {
+    background-image: var(--bb-press-sel), linear-gradient(rgb(233 184 78 / 11%), rgb(233 184 78 / 11%));
+}
+
 .bb-subtab.on:active {
-    background: var(--bb-sel-press);
+    background-image: var(--bb-press-sel);
 }
 
 /* --- 메뉴 항목: 가리킨 항목은 호버 배경, 선택은 금색 글자 + 체크 --- */
@@ -1738,7 +1932,7 @@ body {
 }
 
 .bb-opt:active {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
 }
 
 /* --- 표 · 목록 행 --- */
@@ -1748,7 +1942,7 @@ body {
 }
 
 .bb-row-btn:active {
-    background: var(--bb-row-press);
+    background-image: var(--bb-press-row);
 }
 
 /* --- 키보드 포커스 --- */

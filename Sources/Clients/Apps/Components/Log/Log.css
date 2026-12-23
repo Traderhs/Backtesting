@@ -41,6 +41,7 @@
 }
 
 .lg-levels {
+    position: relative;
     display: flex;
     flex: 1 1 auto;
     align-items: center;
@@ -182,7 +183,8 @@
     overflow: hidden;
     border: 1px solid var(--bb-line);
     border-radius: 12px;
-    background: var(--bb-card);
+    background: var(--bb-card-face);
+    box-shadow: var(--bb-card-edge);
     container-name: se-log;
     container-type: inline-size;
 }
@@ -197,6 +199,11 @@
     line-height: 22px;
     outline: none;
     overflow-anchor: none;
+}
+
+/* 목록을 바꿀 때 옅어지는 앞 목록이 카드 윗변의 밝은 줄을 가리지 않게 */
+.lg-card > .bb-swap-old > * {
+    box-shadow: var(--bb-card-edge);
 }
 
 /* 보이는 창: 스크롤바가 움직여도 제자리 (안의 줄 묶음만 옮김) */

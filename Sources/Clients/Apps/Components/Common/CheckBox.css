@@ -43,6 +43,18 @@
     stroke-width: 2;
 }
 
+/* 켜면 체크가 그어지듯 나타남 (선 길이를 1 로 봄: CheckBox.tsx 의 pathLength) */
+.bb-cbx-box path {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+}
+
+.bb-cbx > input:checked:not(:indeterminate) + .bb-cbx-box .bb-cbx-ck path,
+.bb-cbx > input:indeterminate + .bb-cbx-box .bb-cbx-mx path {
+    transition: stroke-dashoffset 200ms var(--bb-ease);
+    stroke-dashoffset: 0;
+}
+
 /* 감싼 줄(label) 위에 올리면 테두리가 또렷해짐 */
 label:hover .bb-cbx-box,
 .bb-cbx:hover .bb-cbx-box {

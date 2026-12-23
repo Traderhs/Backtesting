@@ -3,13 +3,16 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {useWebSocket} from '../Server/WebSocketContext';
 import {useStrategy} from './StrategyContext';
-import {ChevronDown, Plus, RotateCcw, Search, X} from 'lucide-react';
+import {ChevronDown, Plus, Search, X} from 'lucide-react';
+import ResetIcon from '@/Components/Common/ResetIcon';
 import {EditorGroup} from './EditorUI';
 import './StrategyEditor.css';
 
 // StrategyEditor 전역에서 사용 가능한 드롭다운 자동 스크롤 훅
 import Dropdown from '@/Components/Shell/Dropdown';
 import {scrollListTo} from '../Shell/scrollList';
+import {easeHeight} from '../Shell/easeHeight';
+import {useFloat} from '../Shell/useFloat';
 
 // 기본 페어 목록 (우선순위대로)
 const DEFAULT_PAIRS = [
@@ -42,6 +45,7 @@ export default function SymbolSection() {
 
     // 페어 관련 상태
     const [isAddingCustomPair, setIsAddingCustomPair] = useState(false);
+    const pairDialog = useFloat(isAddingCustomPair, 140);
     const [customPairInput, setCustomPairInput] = useState('');
     const customPairInputRef = useRef<HTMLInputElement>(null);
 
@@ -50,6 +54,8 @@ export default function SymbolSection() {
     const [dropIndex, setDropIndex] = useState<number | null>(null); // 삽입될 인덱스 (0 ~ length)
     const [dropRowSide, setDropRowSide] = useState<'above' | 'below'>('below'); // 줄바꿈 지점에서 포인터가 윗줄/아랫줄 중 어디인지
     const scrollContainerRef = useRef<HTMLDivElement>(null);
+    const listRef = useRef<HTMLDivElement>(null);
+    const lastSymbolsRef = useRef(symbolConfigs);
     const [dropIndicator, setDropIndicator] = useState<{ left: number; top: number; height: number } | null>(null);
     const [dragPreviewPos, setDragPreviewPos] = useState<{ x: number; y: number } | null>(null);
     const [dragScrollVersion, setDragScrollVersion] = useState<number>(0);
@@ -67,6 +73,41 @@ export default function SymbolSection() {
     useEffect(() => {
         draggedIndexRef.current = draggedIndex;
     }, [draggedIndex]);
+
+    // 카드 추가 · 삭제 · 순서 바꿈: 한 칸씩 밀린 카드는 제자리까지 미끄러지고, 새 카드와 줄이 바뀐 카드는 그 자리에서 나타남
+    // (놓은 카드는 놓은 자리에 바로). 줄 수가 바뀌면 목록 높이도 이어서 바뀜
+    useLayoutEffect(() => {
+        const last = lastSymbolsRef.current;
+        lastSymbolsRef.current = symbolConfigs;
+
+        const box = scrollContainerRef.current;
+        const list = listRef.current;
+        const cards = [...list?.querySelectorAll<HTMLElement>('.strategy-editor-symbol-item') ?? []];
+        if (!box || !list || !cards.length || last === symbolConfigs || Math.abs(symbolConfigs.length - last.length) > 1
+            || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            return;
+        }
+
+        const grid = getComputedStyle(list);
+        const cols = grid.gridTemplateColumns.split(' ').length;
+        const gap = parseFloat(grid.columnGap);
+
+        cards.forEach((card, i) => {
+            const from = last.indexOf(symbolConfigs[i]);
+
+            if (from < 0 || (Math.abs(from - i) === 1 && Math.floor(from / cols) !== Math.floor(i / cols))) {
+                card.animate({opacity: [0, 1]}, {duration: 200, easing: 'ease-out'});
+            } else if (Math.abs(from - i) === 1) {
+                card.animate({'--bb-x': [`${(from - i) * (card.offsetWidth + gap)}px`, '0px']},
+                    {duration: 280, easing: 'cubic-bezier(0.3, 0.7, 0.1, 1)'});
+            }
+        });
+
+        const tall = (n: number) => Math.min(Math.ceil(n / cols) * (cards[0].offsetHeight + gap) - gap, parseFloat(getComputedStyle(box).maxHeight));
+        if (last.length) {
+            easeHeight(box.parentElement, tall(cards.length) - tall(last.length));
+        }
+    }, [symbolConfigs]);
 
     useEffect(() => {
         dropIndexRef.current = dropIndex;
@@ -726,7 +767,7 @@ export default function SymbolSection() {
                     className="se-btn ghost sm"
                     data-tip="심볼 목록 초기화"
                 >
-                    <RotateCcw size={15} strokeWidth={1.75}/><span>초기화</span>
+                    <ResetIcon size={15}/><span>초기화</span>
                 </button>
             )}
         >
@@ -1128,6 +1169,7 @@ export default function SymbolSection() {
                             />
                         )}
                         <div
+                            ref={listRef}
                             className="strategy-editor-symbol-list"
                             // 리스트 전체에 min-height가 설정되어 있어 빈 공간 드래그 가능
                         >
@@ -1201,8 +1243,8 @@ export default function SymbolSection() {
             </div>
 
             {/* 페어 추가 모달 */}
-            {isAddingCustomPair && (
-                <div className="strategy-editor-modal-overlay" onClick={() => {
+            {pairDialog.shown && (
+                <div className={`strategy-editor-modal-overlay${pairDialog.closing ? ' closing' : ''}`} inert={pairDialog.closing} onClick={() => {
                     setIsAddingCustomPair(false);
                     setCustomPairInput('');
                 }}>

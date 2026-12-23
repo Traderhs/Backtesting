@@ -489,7 +489,8 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
     ]);
 
     // 결과만 쓰는 화면용 (필터 입력 · 달력 · 패널 상태가 바뀌어도 결과가 같으면 다시 그리지 않음)
-    const recalculateBalance = Boolean(filter.recalculateBalance);
+    //   거르는 것이 없으면 자금 재계산을 켜고 꺼도 결과가 그대로라 알리지 않음
+    const recalculateBalance = filterOutput.rows !== null && filterOutput.recalc;
     const dataValue = useMemo(() => ({
         allTrades,
         filteredTrades,

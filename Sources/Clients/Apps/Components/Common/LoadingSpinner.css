@@ -6,10 +6,15 @@
     align-items: center;
     width: 100%;
     height: 100%;
-    background-color: rgb(7 7 8 / 90%);
+    background: var(--bb-stage);
     animation: loading-in 150ms var(--bb-ease) both;
     pointer-events: all;
     inset: 0;
+}
+
+/* 창 전체를 덮는 막 (사이드바까지) */
+.bb-shell > .loading-screen {
+    background: var(--bb-bg);
 }
 
 /* 다른 스피너를 이어받음: 흐려짐 없이 바로 */
@@ -27,12 +32,6 @@
     .loading-screen {
         animation: none;
     }
-}
-
-.loading-overlay {
-    position: absolute;
-    background-color: rgb(7 7 8 / 95%);
-    inset: 0;
 }
 
 .loading-spinner-frame {

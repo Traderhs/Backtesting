@@ -7,7 +7,6 @@
     border-radius: 8px;
     background: var(--bb-pop);
     box-shadow: 0 12px 32px rgb(0 0 0 / 50%), 0 2px 6px rgb(0 0 0 / 30%);
-    opacity: 0;
     color: var(--bb-t2);
     font-family: var(--bb-font);
     font-size: 12.5px;
@@ -15,29 +14,31 @@
 
     /* 자동 줄바꿈 없음: 줄은 문구의 줄바꿈 문자로만 나눔 (식이 중간에 끊기지 않게) */
     white-space: nowrap;
-    transform: translateY(4px);
     pointer-events: none;
 }
 
-.bb-tip.below {
-    transform: translateY(-4px);
+/* 뜨는 시간: 모든 툴팁이 같음. 0.2초 뒤 제자리에서 짧게 나타남 (대상이 바뀌면 처음부터)
+   바탕이 불투명해서 나타나는 동안에도 글자 굵기가 그대로임 */
+.bb-tip,
+.bb-ctip {
+    animation: bb-tip-in 100ms ease-out 200ms backwards;
 }
 
-/* 등장: 살짝 떠오르며 나타남 (옮겨 가며 바뀔 때는 바로) */
-.bb-tip.on {
-    opacity: 1;
-    transform: none;
-    transition: opacity var(--bb-base) var(--bb-ease), transform var(--bb-base) var(--bb-ease);
+/* 복사 알림: 누른 결과라 기다리지 않음 */
+.bb-tip.bb-copied {
+    animation-delay: 0s;
 }
 
-.bb-tip.on.instant {
-    transition: none;
+@keyframes bb-tip-in {
+    from {
+        opacity: 0;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
     .bb-tip,
-    .bb-tip.below {
-        transform: none;
+    .bb-ctip {
+        animation-duration: 0s;
     }
 }
 
@@ -119,8 +120,8 @@
 
 /* =================================================================
    차트 값 툴팁 (마우스를 올린 자리의 값)
-   - 모든 차트 같은 규칙: 바로 뜸 · 움직임 없음 · 커서 오른쪽 아래 16px (넘치면 왼쪽 · 위로)
-   - 설명 툴팁(.bb-tip)과 같은 바탕 · 테두리 · 그림자 · 글자
+   - 뜨는 자리 · 시간, 바탕 · 테두리 · 그림자 · 글자 모두 설명 툴팁(.bb-tip)과 같음
+   - 선 · 막대 · 표처럼 이어진 차트는 차트 하나가 한 대상, 점 · 거래 선은 하나하나가 대상
    - 구성: 머리(이름 + 흐린 보조) → 구분선 → 이름 · 값 줄
    ================================================================= */
 .bb-ctip {

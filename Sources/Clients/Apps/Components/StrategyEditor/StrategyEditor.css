@@ -89,10 +89,6 @@
     color: var(--bb-t1);
 }
 
-.se-head-title[aria-expanded="true"] .se-head-chev {
-    transform: rotate(180deg);
-}
-
 .se-head-title:active h1 {
     color: var(--bb-t2);
 }
@@ -123,7 +119,6 @@
 .se-head-chev {
     flex: none;
     color: var(--bb-t3);
-    transition: transform var(--bb-fast) var(--bb-ease), color 120ms ease;
 }
 
 .se-save {
@@ -147,6 +142,7 @@
 /* ---------- 탭 (앱 공통 하위 탭 모양 bb-subtab 사용) ---------- */
 
 .se-tabs {
+    position: relative;
     display: flex;
     flex: none;
     gap: 4px;
@@ -225,7 +221,8 @@
 .se-grp {
     border: 1px solid var(--bb-line);
     border-radius: 12px;
-    background: var(--bb-card);
+    background: var(--bb-card-face);
+    box-shadow: var(--bb-card-edge);
 }
 
 /* ---------- 행: 이름 · 설명 | 컨트롤 ---------- */
@@ -473,7 +470,6 @@
     font-size: 13.5px;
     font-weight: 500;
     white-space: nowrap;
-    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease, transform 80ms ease;
     cursor: pointer;
 }
 
@@ -481,13 +477,12 @@
     flex: none;
 }
 
-
 .se-btn:hover:not(:disabled) {
     background: var(--bb-fill-hover);
 }
 
 .se-btn:active:not(:disabled) {
-    background: var(--bb-fill-press);
+    background-image: var(--bb-press);
 }
 
 .se-btn.sm {
@@ -509,7 +504,7 @@
 }
 
 .se-btn.ghost:active:not(:disabled) {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
     color: var(--bb-t1);
 }
 
@@ -550,7 +545,6 @@
     border-radius: 6px;
     background: transparent;
     color: var(--bb-t3);
-    transition: background-color 120ms ease, color 120ms ease;
     cursor: pointer;
 }
 
@@ -560,7 +554,7 @@
 }
 
 .se-ib:active:not(:disabled) {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
     color: var(--bb-t1);
 }
 
@@ -576,7 +570,7 @@
 }
 
 .se-ib.danger:active:not(:disabled) {
-    background: rgb(245 80 106 / 18%);
+    background-image: linear-gradient(rgb(245 80 106 / 7%), rgb(245 80 106 / 7%));
     color: var(--bb-dn);
 }
 
@@ -588,12 +582,13 @@
 .se-chev {
     flex: none;
     color: var(--bb-t3);
-    transition: transform var(--bb-fast) var(--bb-ease);
+    transition: --bb-turn 200ms var(--bb-ease);
+    rotate: var(--bb-turn);
 }
 
 .open > .se-chev,
 .se-tf.open .se-chev {
-    transform: rotate(180deg);
+    --bb-turn: 180deg;
 }
 
 .se-tag {
@@ -656,7 +651,7 @@
     border-radius: 999px;
     background: #fff;
     box-shadow: 0 1px 3px rgb(0 0 0 / 35%), 0 0 0 0.5px rgb(0 0 0 / 12%);
-    transition: transform 220ms cubic-bezier(0.3, 0.7, 0.4, 1), width 160ms ease;
+    transition: left 220ms var(--bb-glide), width 160ms ease;
     content: "";
 }
 
@@ -676,7 +671,7 @@ input:checked + .se-switch-track {
 }
 
 input:checked + .se-switch-track::after {
-    transform: translateX(16px);
+    left: 18px;
 }
 
 .se-switch:active .se-switch-track::after,
@@ -686,7 +681,7 @@ input:checked + .se-switch-track::after {
 
 .se-switch:active input:checked + .se-switch-track::after,
 .se-ck:active input:checked + .se-switch-track::after {
-    transform: translateX(12px);
+    left: 14px;
 }
 
 input:focus-visible + .se-switch-track {
@@ -749,15 +744,13 @@ input:focus-visible + .se-switch-track {
 
 /* 선택 표시: 버튼 사이를 미끄러져 이동 */
 .se-seg-thumb {
-    position: absolute;
-    top: 3px;
-    left: 0;
-    height: 26px;
     border-radius: 6px;
-    background: #26262c;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 40%), inset 0 0 0 1px rgb(255 255 255 / 7%);
-    transition: transform 220ms cubic-bezier(0.3, 0.7, 0.4, 1), width 220ms cubic-bezier(0.3, 0.7, 0.4, 1);
-    pointer-events: none;
+    background: linear-gradient(180deg, #2c2c33, #242429);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 40%), inset 0 0 0 1px rgb(255 255 255 / 7%), inset 0 1px 0 rgb(255 255 255 / 5%);
+}
+
+.se-seg-thumb[data-slide] {
+    transition: left 240ms var(--bb-glide), width 240ms var(--bb-glide);
 }
 
 .se-seg button {
@@ -775,7 +768,6 @@ input:focus-visible + .se-switch-track {
     font-size: 13px;
     font-weight: 500;
     white-space: nowrap;
-    transition: color 160ms ease, background-color 120ms ease;
     cursor: pointer;
 }
 
@@ -785,7 +777,7 @@ input:focus-visible + .se-switch-track {
 }
 
 .se-seg button:active:not(.on) {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
 }
 
 .se-seg button.on {
@@ -793,11 +785,11 @@ input:focus-visible + .se-switch-track {
 }
 
 .se-seg button.on:hover {
-    background: #2c2c33;
+    background: rgb(255 255 255 / 3%);
 }
 
 .se-seg button.on:active {
-    background: #323239;
+    background-image: var(--bb-press-row);
 }
 
 /* ---------- 기간 ---------- */
@@ -828,15 +820,26 @@ input:focus-visible + .se-switch-track {
     cursor: pointer;
 }
 
+/* 바깥 상자의 둥근 모서리(8px, 테두리 안쪽 7px)를 따라가고 안쪽 변은 곧게 */
+.se-range-end:first-child {
+    border-radius: 7px 0 0 7px;
+}
+
+.se-range-end:last-child {
+    border-radius: 0 7px 7px 0;
+}
+
 .se-range-end:hover:not(:disabled) {
     background: var(--bb-ghost-hover);
 }
 
 .se-range-end:active:not(:disabled) {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
 }
 
-.se-range-end.open {
+/* 달력을 열어 고치는 중인 쪽: 마우스를 올려도 금색 유지 */
+.se-range-end.open,
+.se-range-end.open:hover:not(:disabled) {
     background: var(--bb-sel);
     color: var(--bb-gold2);
 }
@@ -901,7 +904,7 @@ input:focus-visible + .se-switch-track {
 }
 
 .se-pop-action:active {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
 }
 
 .se-pop-action:focus-visible {
@@ -1016,7 +1019,7 @@ input:focus-visible + .se-switch-track {
 }
 
 .se-combo-pair:active {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
 }
 
 .se-combo-pair > span {
@@ -1053,14 +1056,16 @@ input:focus-visible + .se-switch-track {
     padding: 0 10px;
     border: 1px solid var(--bb-line);
     border-radius: 10px;
-    background: var(--bb-card);
+    background: var(--bb-card-face);
+    box-shadow: var(--bb-card-edge);
     user-select: none;
     touch-action: none;
+    translate: round(var(--bb-x), 1px) 0;
 }
 
 .strategy-editor-symbol-item:hover {
     border-color: var(--bb-line2);
-    background: #16161a;
+    background-color: #17171b;
 }
 
 .strategy-editor-symbol-item.dragging {
@@ -1337,7 +1342,7 @@ body.symbol-dragging * {
 }
 
 .se-tf-unit:active:not(:disabled) {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
 }
 
 .se-tf-unit.placeholder {
@@ -1392,7 +1397,6 @@ body.symbol-dragging * {
     font-family: var(--bb-font);
     font-size: 13.5px;
     font-weight: 500;
-    transition: background-color 120ms ease, color 120ms ease;
     cursor: pointer;
 }
 
@@ -1408,7 +1412,8 @@ body.symbol-dragging * {
     background: var(--bb-fill-hover);
     box-shadow: inset 0 0 0 1px var(--bb-line2);
     color: var(--bb-t2);
-    transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, transform 80ms ease;
+    transition: background-color var(--bb-hover-out) ease, box-shadow var(--bb-hover-out) ease, color var(--bb-hover-out) ease, --bb-zoom 180ms var(--bb-ease);
+    scale: var(--bb-zoom);
 }
 
 .se-addrow:hover {
@@ -1423,12 +1428,12 @@ body.symbol-dragging * {
 }
 
 .se-addrow:active {
-    background: var(--bb-row-press);
+    background-image: var(--bb-press-row);
     color: var(--bb-t1);
 }
 
 .se-addrow:active .se-addrow-ic {
-    transform: scale(0.92);
+    --bb-zoom: 0.9;
 }
 
 /* ---------- 전략 · 지표 폴더 ---------- */
@@ -1473,6 +1478,7 @@ body.symbol-dragging * {
     justify-content: center;
     align-items: center;
     background: rgb(0 0 0 / 55%);
+    transition: background-color 200ms var(--bb-ease);
     inset: 0;
 }
 
@@ -1485,6 +1491,34 @@ body.symbol-dragging * {
     background: var(--bb-pop);
     box-shadow: 0 16px 48px rgb(0 0 0 / 50%);
     font-family: var(--bb-font);
+    transition: opacity 180ms var(--bb-ease), --bb-y 280ms var(--bb-glide);
+    translate: 0 round(var(--bb-y), 1px);
+}
+
+/* 여닫기: 차트 크게 보기와 같은 움직임 */
+@starting-style {
+    .strategy-editor-modal-overlay {
+        background: rgb(0 0 0 / 0%);
+    }
+
+    .strategy-editor-modal-container {
+        --bb-y: 12px;
+
+        opacity: 0;
+    }
+}
+
+.strategy-editor-modal-overlay.closing {
+    background: rgb(0 0 0 / 0%);
+    transition-duration: 140ms;
+    pointer-events: none;
+}
+
+.strategy-editor-modal-overlay.closing > .strategy-editor-modal-container {
+    --bb-y: 6px;
+
+    opacity: 0;
+    transition-duration: 140ms;
 }
 
 .strategy-editor-modal-header {
@@ -1637,6 +1671,13 @@ body.symbol-dragging * {
     /* 창이 낮으면 패널이 줄어듦: 머리 줄(숨기기)이 늘 보이고 위 화면도 조금 남게 */
     max-height: calc(100% - 56px);
     box-shadow: 0 -16px 40px rgb(0 0 0 / 45%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .strategy-editor-modal-overlay,
+    .strategy-editor-modal-container {
+        transition: none !important;
+    }
 }
 
 .strategy-editor-log-panel {
@@ -1796,8 +1837,13 @@ body.symbol-dragging * {
         display: none;
     }
 
+    .se-range-end:first-child {
+        border-radius: 7px 7px 0 0;
+    }
+
     .se-range-end ~ .se-range-end {
         padding-left: 35px;
         border-top: 1px solid var(--bb-line);
+        border-radius: 0 0 7px 7px;
     }
 }

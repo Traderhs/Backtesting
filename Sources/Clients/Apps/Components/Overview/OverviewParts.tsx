@@ -340,13 +340,54 @@ export const computeExtras = (trades: any[]): OverviewExtras | null => {
 /* 화면 조각                                                            */
 /* ------------------------------------------------------------------ */
 
+// 표시된 값 글자 → 숫자와 모양 ('+$1,234.56' · '12.34%' · '1,082회'). 기간 같은 다른 글자는 null
+const readValue = (text: string) => {
+    const m = text.match(/^([+−]?)(\$?)([\d,]+(?:\.(\d+))?)(%|회)?$/);
+    return m && {
+        v: (m[1] === MINUS ? -1 : 1) * parseFloat(m[3].replace(/,/g, '')),
+        plus: m[1] === '+', cur: m[2], digits: m[4]?.length ?? 0, unit: m[5] ?? '',
+    };
+};
+
+const ROLL_MS = 360;
+
 /**
  * 칸에 맞춰 줄이는 값 글자 (기존 지표 카드 동작 그대로)
  * 원래 값이 넘치면 → 소수점을 뗀 값 → 그래도 넘치면 글자 크기를 1px씩 줄임 (최소 12px)
+ * roll: 보고 있는 동안 값이 바뀌면(필터) 앞 값에서 새 값으로 짧게 굴러감. 처음 나타날 때는 바로 그 값
  */
-export function FitValue({full, compact, className}: { full: string; compact?: string; className?: string }) {
+export function FitValue({full, compact, className, roll}: { full: string; compact?: string; className?: string; roll?: boolean }) {
     const boxRef = useRef<HTMLDivElement | null>(null);
+    const textRef = useRef<HTMLSpanElement | null>(null);
+    const lastText = useRef('');
     const [fit, setFit] = useState<{ text: string; size: number | null }>({text: full, size: null});
+
+    useLayoutEffect(() => {
+        const el = textRef.current;
+        const from = readValue(lastText.current);
+        const to = readValue(fit.text);
+        lastText.current = fit.text;
+        if (!roll || !el || !from || !to || from.v === to.v || from.unit !== to.unit || from.cur !== to.cur
+            || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            return;
+        }
+
+        let raf = 0;
+        const t0 = performance.now();
+        const step = (now: number) => {
+            const left = Math.pow(1 - Math.min(1, Math.max(0, now - t0) / ROLL_MS), 3);
+            const v = to.v + (from.v - to.v) * left;
+            el.textContent = left > 0
+                ? `${v < 0 ? MINUS : to.plus && v > 0 ? '+' : ''}${to.cur}${fmtNum(v, to.digits)}${to.unit}`
+                : fit.text;
+            if (left > 0) {
+                raf = requestAnimationFrame(step);
+            }
+        };
+        step(t0);
+
+        return () => cancelAnimationFrame(raf);
+    }, [fit.text, roll]);
 
     useLayoutEffect(() => {
         const box = boxRef.current;
@@ -407,7 +448,7 @@ export function FitValue({full, compact, className}: { full: string; compact?: s
 
     return (
         <div ref={boxRef} className={className} data-full={full} data-tip={fit.text !== full ? full : undefined}>
-            <span style={fit.size ? {fontSize: fit.size} : undefined}>{fit.text}</span>
+            <span ref={textRef} style={fit.size ? {fontSize: fit.size} : undefined}>{fit.text}</span>
         </div>
     );
 }
@@ -436,7 +477,7 @@ export function DrawdownSpark({values}: { values: number[] }) {
         const max = Math.max(...values, 0.0001);
         const n = values.length - 1;
         const pts = values.map((v, i) => `${(i / n) * 100},${(v / max) * 100}`);
-        return {line: `M${pts.join(' L')}`, area: `M0,0 L${pts.join(' L')} L100,0 Z`};
+        return {line: `M${pts.join(' L')}`, area: `M0,0 L${pts.join(' L')} L100,0 Z`, low: values.indexOf(max) / n * 100};
     }, [values]);
 
     if (!path) {
@@ -444,10 +485,18 @@ export function DrawdownSpark({values}: { values: number[] }) {
     }
 
     return (
-        <svg className="ov-spark" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            <path d={path.area} className="ov-spark-area dn"/>
-            <path d={path.line} className="ov-spark-line dn" vectorEffect="non-scaling-stroke"/>
-        </svg>
+        <div className="ov-spark" aria-hidden="true">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                <linearGradient id="ov-fill-dn" x2="0" y2="1">
+                    <stop offset="0" stopColor="#f5506a" stopOpacity="0.04"/>
+                    <stop offset="1" stopColor="#f5506a" stopOpacity="0.26"/>
+                </linearGradient>
+                <path d={path.area} fill="url(#ov-fill-dn)"/>
+                <path d={path.line} className="ov-spark-line dn" vectorEffect="non-scaling-stroke"/>
+            </svg>
+            {/* 최대 낙폭 저점 */}
+            {path.low >= 0 && <i className="ov-spark-dot dn" style={{left: `${path.low}%`, top: '100%'}}/>}
+        </div>
     );
 }
 
@@ -471,7 +520,7 @@ export function EquitySpark({values, base}: { values: number[]; base: number }) 
         const pts = v.map((x, i) => `${(i / n) * 100},${y(x)}`);
         const baseY = base > 0 ? Math.min(Math.max(y(base), 0), 100) : 100;
 
-        return {line: `M${pts.join(' L')}`, area: `M0,100 L${pts.join(' L')} L100,100 Z`, baseY};
+        return {line: `M${pts.join(' L')}`, area: `M0,100 L${pts.join(' L')} L100,100 Z`, baseY, lastY: y(v[n])};
     }, [values, base]);
 
     if (!path) {
@@ -479,11 +528,19 @@ export function EquitySpark({values, base}: { values: number[]; base: number }) 
     }
 
     return (
-        <svg className="ov-spark" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            <path d={path.area} className="ov-spark-area eq"/>
-            <line x1="0" x2="100" y1={path.baseY} y2={path.baseY} className="ov-spark-base" vectorEffect="non-scaling-stroke"/>
-            <path d={path.line} className="ov-spark-line eq" vectorEffect="non-scaling-stroke"/>
-        </svg>
+        <div className="ov-spark" aria-hidden="true">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                <linearGradient id="ov-fill-eq" x2="0" y2="1">
+                    <stop offset="0" stopColor="#e9b84e" stopOpacity="0.28"/>
+                    <stop offset="1" stopColor="#e9b84e" stopOpacity="0.02"/>
+                </linearGradient>
+                <path d={path.area} fill="url(#ov-fill-eq)"/>
+                <line x1="0" x2="100" y1={path.baseY} y2={path.baseY} className="ov-spark-base" vectorEffect="non-scaling-stroke"/>
+                <path d={path.line} className="ov-spark-line eq" vectorEffect="non-scaling-stroke"/>
+            </svg>
+            {/* 지금 자금 */}
+            <i className="ov-spark-dot eq" style={{left: '100%', top: `${path.lastY}%`}}/>
+        </div>
     );
 }
 
@@ -516,12 +573,19 @@ export function MonthBars({values}: { values: number[] }) {
     const w = 100 / values.length;
 
     return (
-        <svg className="ov-spark" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            {values.map((v, i) => {
-                const h = Math.max((v / max) * 100, v > 0 ? 4 : 0);
-                return <rect key={i} x={i * w + w * 0.15} y={100 - h} width={w * 0.7} height={h} className="ov-bar"/>;
-            })}
-        </svg>
+        <div className="ov-spark" aria-hidden="true">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+                {/* 높은 막대일수록 끝이 밝음 */}
+                <linearGradient id="ov-fill-bar" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="100">
+                    <stop offset="0" stopColor="#e9b84e" stopOpacity="0.95"/>
+                    <stop offset="1" stopColor="#e9b84e" stopOpacity="0.38"/>
+                </linearGradient>
+                {values.map((v, i) => {
+                    const h = Math.max((v / max) * 100, v > 0 ? 4 : 0);
+                    return <rect key={i} x={i * w + w * 0.15} y={100 - h} width={w * 0.7} height={h} fill="url(#ov-fill-bar)"/>;
+                })}
+            </svg>
+        </div>
     );
 }
 

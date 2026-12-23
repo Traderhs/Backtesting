@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {
     BaselineData,
     BaselineSeries,
@@ -9,15 +9,18 @@ import {
     DeepPartial,
     HistogramSeries,
     IChartApi,
+    ISeriesApi,
     LineSeries,
     LineStyle,
+    LineWidth,
     MouseEventParams,
     PriceScaleMode,
     Time
 } from 'lightweight-charts';
 import {attachPriceAxisShrink, axisLabelTop} from '@/Components/Common/ChartAxis';
+import {swapChart} from '@/Components/Common/ChartSwap';
 import {NoTradesMessage, useTradeData} from '@/Components/TradeFilter';
-import {placeChartTip} from '@/Components/Common/Tooltip';
+import {placeTip} from '@/Components/Common/Tooltip';
 import {axisMinWidth} from './PlotParts';
 
 // 가격 축 눈금: 큰 금액은 줄여서 ($250M · $12.5K)
@@ -76,6 +79,8 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
     const chartContainerRef = useRef<HTMLDivElement>(null);
     const chartRef = useRef<IChartApi | null>(null);
     const baselineSeriesRef = useRef<any | null>(null); // 타입을 any로 변경하여 우회
+    const haloSeriesRef = useRef<ISeriesApi<'Baseline'> | null>(null); // 자금 선 뒤의 옅은 빛
+    const scaleShownRef = useRef(Boolean(logScale)); // 지금 그려진 눈금 (로그 여부)
     const initialBalanceLineRef = useRef<any | null>(null);
     const maxBalanceLineRef = useRef<any | null>(null); // 최고 자금 라인 ref
     const maxDrawdownLineRef = useRef<any | null>(null); // 최고 드로우다운 라인 ref
@@ -399,6 +404,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
 
             // 베이스라인 시리즈에 새로운 데이터 설정
             if (baselineSeriesRef.current) {
+                haloSeriesRef.current?.setData(seriesData);
                 baselineSeriesRef.current.setData(seriesData);
             }
 
@@ -470,10 +476,12 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
             if (showDrawdown && seriesData.length > 0) {
                 try {
                     // CustomBaselineData의 drawdown 필드를 사용하여 드로우다운 데이터 생성 (색상 포함)
+                    // 색: 0 또는 undefined면 초록색, 아니면 빨간색 (깊을수록 진함)
+                    const deepest = seriesData.reduce((m, p) => Math.max(m, p.drawdown || 0), 0) || 1;
                     const drawdownData = seriesData.map(item => ({
                         time: item.time,
                         value: item.drawdown !== undefined ? item.drawdown : 0,
-                        color: (item.drawdown === 0 || item.drawdown === undefined) ? 'rgba(47, 203, 140, 0.45)' : 'rgba(245, 80, 106, 0.55)' // 0 또는 undefined면 초록색, 아니면 빨간색
+                        color: !item.drawdown ? 'rgba(47, 203, 140, 0.45)' : `rgba(245, 80, 106, ${(0.3 + 0.45 * item.drawdown / deepest).toFixed(2)})`
                     })).filter(data => !isNaN(data.value)); // 유효한 데이터만 필터링
 
                     if (drawdownData.length > 0) {
@@ -881,7 +889,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
                 })}</strong></div>`
                 + `${maxBalanceHtml}${dividerHtml}${drawdownHtml}${maxDrawdownHtml}</div>`;
 
-            // 자리: 모든 차트 같은 규칙 (커서 오른쪽 아래 16px, 넘치면 왼쪽 · 위로), 바로 뜸 · 움직임 없음
+            // 자리: 모든 툴팁 같은 규칙 (마우스 오른쪽 아래, 넘치면 왼쪽 · 위로)
             const leftPriceScaleWidth = chartRef.current?.priceScale('left').width() || 0;
             const timeScaleHeight = chartRef.current?.timeScale().height() ?? 0;
             let pointY = param.point.y as number;
@@ -894,7 +902,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
             const container = chartContainerRef.current;
             tooltip.style.display = 'block';
             if (container) {
-                placeChartTip(tooltip, leftPriceScaleWidth + (param.point.x as number), pointY, {
+                placeTip(tooltip, leftPriceScaleWidth + (param.point.x as number), pointY, {
                     l: leftPriceScaleWidth, t: 0, r: container.clientWidth, b: container.clientHeight - timeScaleHeight,
                 });
             }
@@ -968,6 +976,13 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
             }
         };
     }, []); // 모든 의존성 제거
+
+    // 필터가 바뀌면 이 컴포넌트가 새로 만들어짐 → 빠지기 직전 그림을 남겨 새 그림으로 이어지게
+    useLayoutEffect(() => {
+        const host = chartContainerRef.current?.parentElement;
+
+        return () => swapChart(host, chartRef.current);
+    }, []);
 
     // 차트 생성 및 데이터 처리
     useEffect(() => {
@@ -1065,6 +1080,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
                 }
 
                 baselineSeriesRef.current = null;
+                haloSeriesRef.current = null;
                 initialDrawdownHeightSet.current = false; // 정리 시 플래그 초기화
             } catch (error) {
                 console.error("차트 정리 중 오류:", error);
@@ -1099,13 +1115,35 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
                 ticksVisible: true,
             });
 
-            // 7. Baseline Series 추가
+            // 7. Baseline Series 추가 (먼저 추가한 넓고 옅은 선이 뒤에서 빛처럼 번짐)
+            const haloSeries = chart.addSeries(BaselineSeries, {
+                priceScaleId: 'left',
+                baseValue: {type: 'price', price: initialBalance},
+                topLineColor: 'rgba(233, 184, 78, 0.13)',
+                topFillColor1: 'transparent',
+                topFillColor2: 'transparent',
+                bottomLineColor: 'rgba(245, 80, 106, 0.13)',
+                bottomFillColor1: 'transparent',
+                bottomFillColor2: 'transparent',
+                lineWidth: 7 as LineWidth, // 형식은 4까지지만 그리는 폭에는 제한이 없음
+                lastValueVisible: false,
+                priceLineVisible: false,
+                crosshairMarkerVisible: false,
+                priceFormat: { // 축 눈금 형식은 축의 첫 시리즈를 따름
+                    type: 'custom',
+                    formatter: formatPriceAxis,
+                    minMove: 1,
+                },
+            });
+            haloSeries.setData(seriesData);
+            haloSeriesRef.current = haloSeries;
+
             const baselineSeries = chart.addSeries(BaselineSeries, {
                 priceScaleId: 'left', // 스케일 ID 지정 (기본 왼쪽 스케일)
                 baseValue: {type: 'price', price: initialBalance},
                 topLineColor: C_GOLD, // 초기 자금 이상일 때 금색
-                topFillColor1: 'rgba(233, 184, 78, 0.24)', // 위쪽 영역 그라데이션 시작 색 (선 색 기반)
-                topFillColor2: 'rgba(233, 184, 78, 0.02)', // 위쪽 영역 그라데이션 끝 색 (투명하게)
+                topFillColor1: 'rgba(233, 184, 78, 0.3)', // 위쪽 영역 그라데이션 시작 색 (선 색 기반)
+                topFillColor2: 'rgba(233, 184, 78, 0.01)', // 위쪽 영역 그라데이션 끝 색 (투명하게)
                 bottomLineColor: C_DN, // 초기 자금 미만일 때 빨간색
                 bottomFillColor1: 'rgba(245, 80, 106, 0.02)', // 아래쪽 영역 그라데이션 시작 색 (투명하게)
                 bottomFillColor2: 'rgba(245, 80, 106, 0.24)', // 아래쪽 영역 그라데이션 끝 색 (선 색 기반)
@@ -1328,6 +1366,10 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
 
         // 로그 스케일 변경 시 차트 priceScale 모드도 업데이트
         if (chartRef.current) {
+            if (scaleShownRef.current !== isLogScale) {
+                swapChart(chartContainerRef.current?.parentElement, chartRef.current);
+                scaleShownRef.current = isLogScale;
+            }
             try {
                 // 메인 페인 스케일 모드 업데이트
                 chartRef.current.priceScale('left').applyOptions({

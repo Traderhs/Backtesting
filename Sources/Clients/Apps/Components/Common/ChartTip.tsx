@@ -1,6 +1,6 @@
 import React, {useLayoutEffect, useRef} from 'react';
 import {createPortal} from 'react-dom';
-import {placeChartTip} from './Tooltip';
+import {placeTip, type TipArea} from './Tooltip';
 
 /* ---------- 차트 값 툴팁 (모든 차트 같은 모양 · 자리, Tooltip.css 의 .bb-ctip) ---------- */
 
@@ -12,15 +12,6 @@ export interface CtipRow {
     sep?: boolean;      // 이 줄 위에 구분선
 }
 
-export interface CtipArea {
-    l: number;
-    t: number;
-    r: number;
-    b: number;
-}
-
-const EDGE = 8;         // 창 가장자리 여백 (설명 툴팁과 같음)
-
 /**
  * area 를 주면 차트 상자 좌표(그림 영역 안에 머묾), 주지 않으면 창 좌표(clientX · clientY)
  * - 창 좌표일 때 within(카드 등)을 주면 그 상자 안쪽에 머묾: 가장자리에 닿으면 반대쪽으로 꺾임 (성과 분석 차트와 같음)
@@ -28,7 +19,7 @@ const EDGE = 8;         // 창 가장자리 여백 (설명 툴팁과 같음)
 export function ChartTip({x, y, area, within, title, sub, rows}: {
     x: number;
     y: number;
-    area?: CtipArea;
+    area?: TipArea;
     within?: Element | null;
     title: string;
     sub?: string;
@@ -37,18 +28,11 @@ export function ChartTip({x, y, area, within, title, sub, rows}: {
     const ref = useRef<HTMLDivElement | null>(null);
     useLayoutEffect(() => {
         if (ref.current) {
-            let box = area;
-            if (!box) {
-                box = {l: EDGE, t: EDGE, r: window.innerWidth - EDGE, b: window.innerHeight - EDGE};
-                const c = within?.getBoundingClientRect();
-                if (c) {
-                    box = {
-                        l: Math.max(box.l, c.left + EDGE), t: Math.max(box.t, c.top + EDGE),
-                        r: Math.min(box.r, c.right - EDGE), b: Math.min(box.b, c.bottom - EDGE),
-                    };
-                }
-            }
-            placeChartTip(ref.current, x, y, box);
+            const c = within?.getBoundingClientRect();
+            placeTip(ref.current, x, y, area ?? (c && {
+                l: Math.max(0, c.left) + 8, t: Math.max(0, c.top) + 8,
+                r: Math.min(window.innerWidth, c.right) - 8, b: Math.min(window.innerHeight, c.bottom) - 8,
+            }));
         }
     });
 

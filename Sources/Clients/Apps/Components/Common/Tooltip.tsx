@@ -6,7 +6,9 @@ import './Tooltip.css';
  * 앱 공용 툴팁
  * - 요소에 data-tip 만 달면 됨 (레이아웃을 바꾸는 감싸는 요소 없음). 앱에 TooltipLayer 하나만 둠
  * - 내용 순서는 항상 이름 → 설명 → 계산 → 참고 (없는 칸은 생략)
- * - 0.4초 머문 뒤 열림. 열려 있거나 막 닫힌 직후 옆 요소로 옮기면 바로 바뀜 (표를 훑어볼 때 기다리지 않게)
+ * - 뜨는 규칙은 앱의 모든 툴팁(설명 · 잘린 값 · 차트 값 · 복사 알림)이 같음
+ *   자리: 마우스 오른쪽 아래 16px, 마우스를 따라다님. 자리가 없으면 왼쪽 · 위로 (placeTip)
+ *   시간: 대상에 올리고 0.2초 뒤 짧게 나타나고, 벗어나면 바로 사라짐 (Tooltip.css 의 bb-tip-in)
  * - 스크롤 · 클릭 · Esc · 창 포커스 이탈 시 바로 닫힘
  * - 말줄임(…)으로 잘린 글자는 따로 달지 않아도 전체 글자를 띄움 (잘리지 않았으면 뜨지 않음)
  *   여러 조각으로 나뉜 글자(경로 등)는 감싼 요소에 data-tip-full 로 전체 글자를 줌
@@ -47,10 +49,38 @@ const parse = (raw: string): TipData | string => {
 // 줄은 줄바꿈 문자로만 나눔 (자동 줄바꿈 없음)
 const lines = (text: string) => text.split('\n').map((l, i) => <span key={i}>{l}</span>);
 
-const OPEN_DELAY = 400;     // 처음 열릴 때 머무는 시간
-const WARM = 300;           // 닫힌 뒤 이 시간 안에 다른 요소로 가면 바로 열림
-const GAP = 8;              // 대상과 툴팁 사이
-const EDGE = 8;             // 화면 가장자리 여백
+const GAP = 16;             // 마우스와 툴팁 사이
+const EDGE = 8;             // 창 가장자리 여백
+
+export interface TipArea {
+    l: number;
+    t: number;
+    r: number;
+    b: number;
+}
+
+/**
+ * 툴팁 자리 (앱의 모든 툴팁 같은 규칙)
+ * - x, y: 마우스 자리 (툴팁의 위치 기준 상자 좌표)
+ * - area: 툴팁이 들어갈 칸 (차트는 축을 뺀 그림 영역, 그 밖에는 창 전체). 넘치면 왼쪽 · 위로, 그래도 넘치면 칸 안으로
+ */
+export const placeTip = (el: HTMLElement, x: number, y: number, area: TipArea = {
+    l: EDGE, t: EDGE, r: window.innerWidth - EDGE, b: window.innerHeight - EDGE,
+}) => {
+    const w = el.offsetWidth, h = el.offsetHeight;
+    let left = x + GAP;
+    if (left + w > area.r) {
+        left = x - GAP - w;
+    }
+    let top = y + GAP;
+    if (top + h > area.b) {
+        top = y - GAP - h;
+    }
+    left = Math.max(area.l, Math.min(left, area.r - w));
+    top = Math.max(area.t, Math.min(top, area.b - h));
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
+};
 
 // title → data-tip (기본 툴팁 대신 이 툴팁). 글자가 없는 아이콘 버튼은 접근성 이름을 aria-label 로 남김
 const adoptTitle = (target: Element | null) => {
@@ -114,40 +144,25 @@ const adoptCut = (target: Element | null) => {
     }
 };
 
-interface Shown {
-    el: HTMLElement;
-    data: TipData | string;
-    instant: boolean;       // 옮겨 가며 바뀐 경우 등장 움직임 없음
-}
-
 export function TooltipLayer() {
-    const [shown, setShown] = useState<Shown | null>(null);
-    const [pos, setPos] = useState<{ x: number; y: number; below: boolean } | null>(null);
+    const [shown, setShown] = useState<{ id: number; data: TipData | string } | null>(null);
     const boxRef = useRef<HTMLDivElement | null>(null);
-    const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-    const current = useRef<HTMLElement | null>(null);
-    const lastHide = useRef(0);
-    const open = useRef(false);
+    const mouse = useRef({x: 0, y: 0});
+
+    // 새 대상의 툴팁은 처음부터 마우스 자리에
+    useLayoutEffect(() => {
+        if (boxRef.current) {
+            placeTip(boxRef.current, mouse.current.x, mouse.current.y);
+        }
+    }, [shown]);
 
     useEffect(() => {
-        const hide = () => {
-            clearTimeout(timer.current);
-            if (open.current) {
-                lastHide.current = performance.now();
-            }
-            open.current = false;
-            current.current = null;
-            setShown(null);
-        };
+        let current: HTMLElement | null = null;
+        let id = 0;
 
-        const show = (el: HTMLElement, instant: boolean) => {
-            const raw = el.getAttribute('data-tip');
-            if (!raw || !el.isConnected) {
-                return;
-            }
-            open.current = true;
-            setPos(null);
-            setShown({el, data: parse(raw), instant});
+        const hide = () => {
+            current = null;
+            setShown(null);
         };
 
         const onOver = (e: PointerEvent) => {
@@ -157,45 +172,43 @@ export function TooltipLayer() {
             adoptTitle(e.target as Element | null);
             adoptCut(e.target as Element | null);
             const el = (e.target as Element | null)?.closest?.('[data-tip]') as HTMLElement | null;
-            if (el === current.current) {
-                return;
-            }
-            clearTimeout(timer.current);
-            if (!el) {
-                if (current.current) {
-                    hide();
-                }
+            if (el === current) {
                 return;
             }
 
-            const warm = open.current || performance.now() - lastHide.current < WARM;
-            current.current = el;
-            if (warm) {
-                show(el, true);
-            } else {
-                setShown(null);
-                timer.current = setTimeout(() => show(el, false), OPEN_DELAY);
+            const raw = el?.getAttribute('data-tip');
+            if (!raw) {
+                hide();
+                return;
+            }
+            current = el;
+            mouse.current = {x: e.clientX, y: e.clientY};
+            setShown({id: ++id, data: parse(raw)});
+        };
+
+        const onMove = (e: PointerEvent) => {
+            mouse.current = {x: e.clientX, y: e.clientY};
+            if (current && boxRef.current) {
+                placeTip(boxRef.current, e.clientX, e.clientY);
             }
         };
 
+        // 창 밖으로 나감 (창 안에서 옮겨 다니는 것은 onOver 가 맡음)
         const onOut = (e: PointerEvent) => {
-            const to = e.relatedTarget as Node | null;
-            if (current.current && (!to || !current.current.contains(to))) {
-                // 다른 data-tip 요소로 들어가면 onOver 가 이어받음
-                const next = (to as Element | null)?.closest?.('[data-tip]');
-                if (!next) {
-                    hide();
-                }
+            if (!e.relatedTarget) {
+                hide();
             }
         };
 
+        // Esc 로 닫음. Ctrl + C 는 같은 자리에 복사 알림이 뜨므로 비켜 줌
         const onKey = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') {
+            if (e.key === 'Escape' || (e.ctrlKey && e.key.toLowerCase() === 'c')) {
                 hide();
             }
         };
 
         document.addEventListener('pointerover', onOver);
+        document.addEventListener('pointermove', onMove);
         document.addEventListener('pointerout', onOut);
         document.addEventListener('pointerdown', hide, true);
         document.addEventListener('scroll', hide, true);
@@ -203,8 +216,8 @@ export function TooltipLayer() {
         window.addEventListener('blur', hide);
         window.addEventListener('resize', hide);
         return () => {
-            clearTimeout(timer.current);
             document.removeEventListener('pointerover', onOver);
+            document.removeEventListener('pointermove', onMove);
             document.removeEventListener('pointerout', onOut);
             document.removeEventListener('pointerdown', hide, true);
             document.removeEventListener('scroll', hide, true);
@@ -214,47 +227,15 @@ export function TooltipLayer() {
         };
     }, []);
 
-    // 대상 위 가운데 (자리가 없으면 아래). 가로는 글자 기준, 세로는 요소 기준
-    useLayoutEffect(() => {
-        const box = boxRef.current;
-        if (!shown || !box) {
-            return;
-        }
-        const el = shown.el;
-        const r = el.getBoundingClientRect();
-        const inner = (el.querySelector(':scope > span') as HTMLElement | null)?.getBoundingClientRect();
-        const t = inner && inner.width > 0 ? inner : r;
-        const w = box.offsetWidth;
-        const h = box.offsetHeight;
-        const below = r.top - GAP - h < EDGE;
-        // data-tip-align="start": 왼쪽 정렬 이름표는 툴팁 글자 시작을 이름 글자 시작에 맞춤 (안쪽 여백 12px)
-        const want = el.dataset.tipAlign === 'start' ? t.left - 13 : t.left + t.width / 2 - w / 2;
-        const x = Math.round(Math.min(Math.max(want, EDGE), window.innerWidth - w - EDGE));
-        const y = Math.round(below ? r.bottom + GAP : r.top - GAP - h);
-        setPos({x, y, below});
-    }, [shown]);
-
     if (!shown) {
         return null;
     }
 
     const d = shown.data;
     const rich = typeof d !== 'string';
-    const cls = [
-        'bb-tip',
-        rich ? 'rich' : 'plain',
-        pos ? 'on' : '',
-        pos?.below ? 'below' : '',
-        shown.instant ? 'instant' : '',
-    ].filter(Boolean).join(' ');
 
     return createPortal(
-        <div
-            ref={boxRef}
-            className={cls}
-            role="tooltip"
-            style={pos ? {left: pos.x, top: pos.y} : {left: -9999, top: -9999}}
-        >
+        <div key={shown.id} ref={boxRef} className={`bb-tip ${rich ? 'rich' : 'plain'}`} role="tooltip">
             {rich ? (
                 <>
                     {d.t && <b className="bb-tip-t">{d.t}</b>}
@@ -269,32 +250,3 @@ export function TooltipLayer() {
 }
 
 export default TooltipLayer;
-
-
-/**
- * 차트 값 툴팁 자리 (모든 차트 같은 규칙, 모양은 Tooltip.css 의 .bb-ctip)
- * - x, y: 커서 자리 (툴팁의 위치 기준 상자 좌표)
- * - area: 툴팁이 들어갈 칸 (보통 축을 뺀 그림 영역). 오른쪽 아래 16px, 넘치면 왼쪽 · 위로, 그래도 넘치면 칸 안으로
- */
-export const CTIP_GAP = 16;
-
-export const placeChartTip = (
-    el: HTMLElement,
-    x: number,
-    y: number,
-    area: { l: number; t: number; r: number; b: number },
-) => {
-    const w = el.offsetWidth, h = el.offsetHeight;
-    let left = x + CTIP_GAP;
-    if (left + w > area.r) {
-        left = x - CTIP_GAP - w;
-    }
-    let top = y + CTIP_GAP;
-    if (top + h > area.b) {
-        top = y - CTIP_GAP - h;
-    }
-    left = Math.max(area.l, Math.min(left, area.r - w));
-    top = Math.max(area.t, Math.min(top, area.b - h));
-    el.style.left = `${Math.round(left)}px`;
-    el.style.top = `${Math.round(top)}px`;
-};

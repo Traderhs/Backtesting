@@ -1,5 +1,6 @@
 import React, {useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {fontOf, measureTexts, ProbeFont} from '@/Components/Common/TextProbe';
+import {easeHeight} from '@/Components/Shell/easeHeight';
 import {firstEntryDate, formatDuration, groupByTradeNumber, parseDate, safeNumber} from './Utils';
 import {tip, TipData} from '@/Components/Common/Tooltip';
 import {ChartTip, CtipRow} from '@/Components/Common/ChartTip';
@@ -818,6 +819,13 @@ export function Histogram({data}: { data: DistData }) {
         <div ref={root} className="pf-hist" onMouseLeave={() => setHover(null)}>
             <svg className="pf-hist-svg" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img"
                  aria-label="거래별 손익률 분포">
+                {/* 막대: 0에서 멀수록 진함 (성과 분석의 막대와 같은 규칙) */}
+                {['up', 'dn'].map(t => (
+                    <linearGradient key={t} id={`pf-fill-${t}`} x2="0" y2="1">
+                        <stop offset="0" stopColor={`var(--bb-${t})`}/>
+                        <stop offset="1" stopColor={`var(--bb-${t})`} stopOpacity="0.5"/>
+                    </linearGradient>
+                ))}
                 {data.bins.map((b, i) => {
                     const h = b.n > 0 ? Math.max(2, (b.n / max) * (H - 2)) : 0;
                     const mid = (b.lo + b.hi) / 2;
@@ -827,7 +835,8 @@ export function Histogram({data}: { data: DistData }) {
                             <rect className="hit" x={i * bw} y={0} width={bw} height={H}
                                   onMouseMove={e => setHover({i, x: e.clientX, y: e.clientY})}/>
                             <rect
-                                className={mid >= 0 ? 'up' : 'dn'}
+                                className={`v ${mid >= 0 ? 'up' : 'dn'}`}
+                                fill={`url(#pf-fill-${mid >= 0 ? 'up' : 'dn'})`}
                                 x={i * bw + 1}
                                 y={H - h}
                                 width={Math.max(1, bw - 2)}
@@ -909,7 +918,11 @@ export function DrawdownChart({points, end}: { points: DrawdownPoint[]; end: num
         <div className="pf-dd">
             <div ref={box} className="pf-dd-plot" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
                 <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="드로우다운 흐름">
-                    <path d={`${path}L100,0 L0,0 Z`} className="area"/>
+                    <linearGradient id="pf-fill-dd" x2="0" y2="1">
+                        <stop offset="0" stopColor="var(--bb-dn)" stopOpacity="0.05"/>
+                        <stop offset="1" stopColor="var(--bb-dn)" stopOpacity="0.3"/>
+                    </linearGradient>
+                    <path d={`${path}L100,0 L0,0 Z`} fill="url(#pf-fill-dd)"/>
                     <path d={path} className="line" vectorEffect="non-scaling-stroke"/>
                 </svg>
                 {hover && <i className="cross" style={{left}}/>}
@@ -942,6 +955,13 @@ export function StreakTable({kind, map}: {
     const word = kind === 'win' ? '연승' : '연패';
     const t = kind === 'win' ? 'up' : 'dn';
     const {ref, isCompact} = useRowFit(lens);
+    const tallRef = useRef(0);      // 더 보기 · 접기를 누르기 직전의 표 높이
+
+    useLayoutEffect(() => {
+        if (tallRef.current && ref.current) {
+            easeHeight(ref.current, ref.current.offsetHeight - tallRef.current);
+        }
+    }, [open, ref]);
 
     return (
         <div ref={ref} className="pf-tbl pf-stk" role="table" aria-label={word}>
@@ -971,10 +991,12 @@ export function StreakTable({kind, map}: {
             })}
             {all.length > LIMIT && (
                 <div className="pf-more">
-                    <button type="button" className="ov-link" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+                    <button type="button" className="ov-link" aria-expanded={open} onClick={() => {
+                        tallRef.current = ref.current?.offsetHeight ?? 0;
+                        setOpen(v => !v);
+                    }}>
                         <span>{open ? '접기' : `${(all.length - LIMIT).toLocaleString('en-US')}개 더 보기`}</span>
-                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
-                             style={{transform: open ? 'rotate(180deg)' : undefined}}>
+                        <svg className="chev" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                             <path d="M4.5 6.5 8 10l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.5"
                                   strokeLinecap="round" strokeLinejoin="round"/>
                         </svg>

@@ -27,8 +27,8 @@ export function CheckBox({checked, indeterminate = false, onChange, label, disab
                 onChange={e => onChange(e.target.checked)}
             />
             <span className="bb-cbx-box" aria-hidden="true">
-                <svg className="bb-cbx-ck" viewBox="0 0 16 16"><path d="M4.2 8.3 6.9 11 11.8 5.4"/></svg>
-                <svg className="bb-cbx-mx" viewBox="0 0 16 16"><path d="M4.75 8h6.5"/></svg>
+                <svg className="bb-cbx-ck" viewBox="0 0 16 16"><path pathLength={1} d="M4.2 8.3 6.9 11 11.8 5.4"/></svg>
+                <svg className="bb-cbx-mx" viewBox="0 0 16 16"><path pathLength={1} d="M4.75 8h6.5"/></svg>
             </span>
         </span>
     );

@@ -19,8 +19,7 @@
 .tf-num-t,
 .tf-num-sum,
 .tf-pv-h > span,
-.tf-recalc .se-ck-label,
-.bb-fpanel-reset > span {
+.tf-recalc .se-ck-label {
     text-box: trim-both cap alphabetic;
 }
 
@@ -74,9 +73,23 @@
     color: var(--bb-t1);
 }
 
+/* 한 바퀴 돌고 꺼질 때 부드럽게 흐려짐 */
+.bb-ib.tf-reset-all {
+    transition: opacity 110ms ease, background-color var(--bb-hover-out) ease, color var(--bb-hover-out) ease;
+}
+
+/* 필터 종류 탭 + 모든 필터 초기화 */
+.tf-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px 0 16px;
+}
+
 .tf-top .se-seg {
     display: flex;
-    margin: 0 16px;
+    flex: 1;
+    min-width: 0;
 }
 
 .tf-top .se-seg button {
@@ -293,7 +306,7 @@
 }
 
 .tf-reset:active {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
 }
 
 /* ---------- 이름 목록: 체크 · 이름 · 거래 수 막대 · 거래 수 ---------- */
@@ -316,7 +329,7 @@
 }
 
 .tf-group-h.tf-check:active {
-    background: var(--bb-row-press);
+    background-image: var(--bb-press-row);
 }
 
 .tf-opts {
@@ -339,7 +352,7 @@
 }
 
 .tf-opt:active {
-    background: var(--bb-row-press);
+    background-image: var(--bb-press-row);
 }
 
 .tf-opt-name {
@@ -565,7 +578,7 @@
 }
 
 .tf-range-end:active {
-    background: var(--bb-row-press);
+    background-image: var(--bb-press-row);
 }
 
 .tf-range-end.open {
@@ -603,16 +616,14 @@
 .tf-reset:focus-visible,
 .tf-unit-btn:focus-visible,
 .tf-chip:focus-visible,
-.tf-num-h:focus-visible,
-.bb-fpanel-reset:focus-visible {
+.tf-num-h:focus-visible {
     outline: 2px solid var(--bb-focus);
     outline-offset: -2px;
 }
 
 .tf-adv:focus-visible,
 .tf-reset:focus-visible,
-.tf-chip:focus-visible,
-.bb-fpanel-reset:focus-visible {
+.tf-chip:focus-visible {
     outline-offset: 1px;
 }
 
@@ -686,7 +697,7 @@
 }
 
 .tf-adv:active {
-    background: var(--bb-fill-press);
+    background-image: var(--bb-press);
 }
 
 .tf-adv.open {
@@ -822,7 +833,7 @@
 
 .tf-unit-btn:hover,
 .tf-unit-btn[aria-expanded="true"] {
-    background: var(--bb-ghost-press);
+    background: var(--bb-ghost-hover);
     color: var(--bb-t1);
 }
 
@@ -857,7 +868,7 @@
 }
 
 .tf-num-h:active {
-    background: var(--bb-row-press);
+    background-image: var(--bb-press-row);
 }
 
 .tf-num-t {
@@ -890,18 +901,49 @@
 .tf-num-ic {
     flex: none;
     color: var(--bb-t3);
+    transition: --bb-turn 200ms var(--bb-ease);
+    rotate: var(--bb-turn);
 }
 
 .tf-num.open .tf-num-ic {
-    transform: rotate(90deg);
+    --bb-turn: 90deg;
 }
 
+/* 펼치기 · 접기: 높이가 이어서 늘고 줆. 도중에 다시 누르면 그 자리에서 되돌아감 (접히면 display: none) */
 .tf-num-body {
-    padding: 2px var(--tf-pad-r) 14px 16px;
+    display: none;
+    height: 0;
+    padding: 0 var(--tf-pad-r) 0 16px;
+    overflow: clip;
+    transition: height 220ms var(--bb-glide), padding-bottom 220ms var(--bb-glide), display 220ms allow-discrete;
+    interpolate-size: allow-keywords;
 }
 
-.tf-num-body[hidden] {
-    display: none;
+/* 위 여백은 늘어나지 않는 빈 줄로 (여백이 소수 픽셀로 늘면 입력칸 안내 글자가 1px 위에 그려지다 끝에서 내려옴) */
+.tf-num-body::before {
+    display: block;
+    height: 2px;
+    content: "";
+}
+
+.tf-num.open > .tf-num-body {
+    display: block;
+    height: auto;
+    padding-bottom: 14px;
+}
+
+@starting-style {
+    .tf-num.open > .tf-num-body {
+        height: 0;
+        padding-bottom: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tf-num-body,
+    .tf-num-ic {
+        transition: none;
+    }
 }
 
 .tf-ndist-l {
@@ -933,39 +975,6 @@
     margin: 0 -4px 0 0;
 }
 
-/* ---------- 패널 머리: 필터 초기화 ---------- */
-
-.bb-fpanel-reset {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 9px;
-    border: 0;
-    border-radius: 7px;
-    background: transparent;
-    color: var(--bb-t2);
-    font-family: var(--bb-font);
-    font-size: 12.5px;
-    font-weight: 500;
-    cursor: pointer;
-}
-
-.bb-fpanel-reset:hover:not(:disabled) {
-    background: var(--bb-ghost-hover);
-    color: var(--bb-t1);
-}
-
-.bb-fpanel-reset:active:not(:disabled) {
-    background: var(--bb-ghost-press);
-}
-
-.bb-fpanel-reset:disabled {
-    color: var(--bb-t4);
-    cursor: default;
-}
-
 /* =====================================================================
    고급 시각 필터 창 (겉모양은 공통 달력 .bb-cal)
    ===================================================================== */
@@ -984,6 +993,7 @@
     min-height: 0;
     padding: 2px 20px 18px;
     overflow-y: auto;
+    background: var(--bb-pop);
 }
 
 .tf-advm-col {

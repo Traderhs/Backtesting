@@ -251,7 +251,8 @@ const Plot: React.FC<PlotProps> = ({plotType, config}) => {
     return (
         <>
             {!ready && <LoadingSpinner/>}
-            <div ref={rootRef} className="ov-root pa-root" style={ready ? undefined : {visibility: 'hidden'}}>
+            <div ref={rootRef} className="ov-root pa-root" style={ready ? undefined : {visibility: 'hidden'}}
+                 data-wait={ready ? undefined : ''}>
                 <div className="ov-page">
                     {/* 두 칸 격자 (좁으면 한 칸). 순서는 성과 지표 화면 흐름: 자금 → 방향 → 손익 → 승률 · 비율 → 보유 → 심볼 */}
                     <div className="pa-grid">

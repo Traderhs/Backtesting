@@ -1,5 +1,6 @@
 import {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
+import {placeTip} from './Tooltip';
 import './ValueCopy.css';
 
 /**
@@ -126,6 +127,7 @@ export default function ValueCopyLayer() {
     const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
     const hoverRef = useRef<{ target: EventTarget | null; x: number; y: number }>({target: null, x: 0, y: 0});
     const doneTimer = useRef<number | null>(null);
+    const doneRef = useRef<HTMLDivElement | null>(null);
 
     const flash = (el: Element, x: number, y: number, text: string) => {
         if (doneTimer.current !== null) {
@@ -242,6 +244,13 @@ export default function ValueCopyLayer() {
         }
     }, []);
 
+    // 복사 알림 자리: 다른 툴팁과 같은 규칙 (누른 자리의 오른쪽 아래)
+    useLayoutEffect(() => {
+        if (done && doneRef.current) {
+            placeTip(doneRef.current, done.x, done.y);
+        }
+    }, [done]);
+
     // 알림이 떠 있는 동안 스크롤 · 창 크기 변경을 따라 값 위치로 옮김 (값이 사라지거나 가려지면 닫음)
     const doneEl = done?.el;
     useEffect(() => {
@@ -316,7 +325,7 @@ export default function ValueCopyLayer() {
                 </div>
             )}
             {done && (
-                <div className="bb-tip plain on instant bb-copied" style={{left: done.x + 12, top: done.y + 16}} role="status">
+                <div ref={doneRef} className="bb-tip plain bb-copied" role="status">
                     복사됨 <span className="bb-num">{done.text}</span>
                 </div>
             )}

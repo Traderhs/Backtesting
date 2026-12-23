@@ -106,7 +106,8 @@
     min-width: 0;
     border: 1px solid var(--bb-line);
     border-radius: 12px;
-    background: var(--bb-card);
+    background: var(--bb-card-face);
+    box-shadow: var(--bb-card-edge);
 }
 
 .ov-card-h {
@@ -182,6 +183,11 @@
     flex-direction: column;
     min-height: 176px;
     padding: 16px;
+}
+
+/* 첫 카드(순손익): 가장 중요한 값이라 옅은 금빛 */
+.ov-kpi:first-child {
+    background: radial-gradient(340px 150px at 0 0, rgb(233 184 78 / 6%), transparent), var(--bb-card-face);
 }
 
 .ov-kpi-h {
@@ -289,14 +295,40 @@
 
 /* 작은 그래프 */
 .ov-spark {
-    display: block;
-    width: 100%;
+    position: relative;
     height: 40px;
-    overflow: visible;
 }
 
-.ov-spark-area.dn {
-    fill: rgb(245 80 106 / 14%);
+.ov-spark > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    transition: --bb-wipe 850ms cubic-bezier(0.5, 0, 0.2, 1);
+    clip-path: inset(-4px calc(100% - var(--bb-wipe) * 1.02) -4px 0);
+}
+
+/* 지금 자금 · 최대 낙폭 저점 */
+.ov-spark-dot {
+    position: absolute;
+    width: 5px;
+    height: 5px;
+    margin: -2.5px 0 0 -2.5px;
+    border-radius: 50%;
+    transition: --bb-zoom 300ms var(--bb-ease) 650ms;
+    scale: var(--bb-zoom);
+}
+
+.ov-spark-dot.eq {
+    margin-left: -4px;
+    background: var(--bb-gold2);
+    box-shadow: 0 0 0 3px rgb(233 184 78 / 18%);
+}
+
+.ov-spark-dot.dn {
+    margin-top: -3px;
+    background: #ff8496;
+    box-shadow: 0 0 0 3px rgb(245 80 106 / 20%);
 }
 
 .ov-spark-line.dn {
@@ -304,10 +336,6 @@
     stroke: var(--bb-dn);
     stroke-linejoin: round;
     stroke-width: 1.25;
-}
-
-.ov-spark-area.eq {
-    fill: rgb(233 184 78 / 12%);
 }
 
 .ov-spark-line.eq {
@@ -361,22 +389,20 @@
     display: block;
     height: 100%;
     border-radius: 3px;
+    transition: width 600ms var(--bb-glide);
 }
 
 .ov-meter > i.up {
-    background: rgb(47 203 140 / 75%);
+    background: linear-gradient(90deg, rgb(47 203 140 / 55%), rgb(47 203 140 / 90%));
 }
 
 .ov-meter > i.dn {
-    background: rgb(245 80 106 / 75%);
-}
-
-.ov-bar {
-    fill: rgb(233 184 78 / 55%);
+    background: linear-gradient(90deg, rgb(245 80 106 / 55%), rgb(245 80 106 / 90%));
 }
 
 .ov-split {
     display: flex;
+    justify-content: space-between;
     gap: 2px;
     height: 6px;
 }
@@ -384,14 +410,16 @@
 .ov-split > i {
     min-width: 2px;
     border-radius: 3px;
+    transition: flex-basis 600ms var(--bb-glide);
 }
 
+/* 맞닿는 쪽이 밝음 */
 .ov-split > i.up {
-    background: var(--bb-up);
+    background: linear-gradient(90deg, rgb(47 203 140 / 62%), var(--bb-up));
 }
 
 .ov-split > i.dn {
-    background: var(--bb-dn);
+    background: linear-gradient(90deg, var(--bb-dn), rgb(245 80 106 / 62%));
 }
 
 .ov-gauge-track {
@@ -427,6 +455,7 @@
     border-radius: 2px;
     background: var(--bb-t1);
     box-shadow: 0 0 0 2px var(--bb-card);
+    transition: left 600ms var(--bb-glide);
 }
 
 .ov-gauge-ticks {
@@ -457,7 +486,6 @@
     font-size: 12.5px;
     font-weight: 500;
     white-space: nowrap;
-    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
     cursor: pointer;
 }
 
@@ -467,7 +495,7 @@
 }
 
 .ov-chip:active {
-    background: var(--bb-fill-press);
+    background-image: var(--bb-press);
 }
 
 .ov-chip.on {
@@ -482,7 +510,7 @@
 }
 
 .ov-chip.on:active {
-    background: var(--bb-sel-press);
+    background-image: var(--bb-press-sel);
 }
 
 /* 로그 스케일 (정사각 'L') */
@@ -581,7 +609,6 @@
     font-size: 12.5px;
     font-weight: 500;
     white-space: nowrap;
-    transition: background-color 120ms ease, color 120ms ease;
     cursor: pointer;
 }
 
@@ -591,7 +618,17 @@
 }
 
 .ov-link:active {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
+}
+
+/* 더 보기 · 접기 화살표 */
+.ov-link > .chev {
+    transition: --bb-turn 200ms var(--bb-ease);
+    rotate: var(--bb-turn);
+}
+
+.ov-link[aria-expanded="true"] > .chev {
+    --bb-turn: 180deg;
 }
 
 .ov-list {
@@ -670,14 +707,51 @@
     min-width: 2px;
     height: 100%;
     border-radius: 3px;
+    transition: width 600ms var(--bb-glide);
 }
 
 .ov-sym-bar > i.up {
-    background: rgb(47 203 140 / 75%);
+    background: linear-gradient(90deg, rgb(47 203 140 / 55%), rgb(47 203 140 / 90%));
 }
 
 .ov-sym-bar > i.dn {
-    background: rgb(245 80 106 / 75%);
+    background: linear-gradient(90deg, rgb(245 80 106 / 55%), rgb(245 80 106 / 90%));
+}
+
+/* 첫 그림: 로딩 막이 걷히는 순간(막이 있는 동안은 data-wait: 처음 모습으로 기다림) 그래프는 왼쪽부터 그려지고 막대는 자람.
+   그 뒤 값이 바뀌면 막대는 앞 길이에서 이어서 움직임
+   (:has 로 막을 찾지 않음: 차트가 요소를 넣을 때마다 화면 전체 스타일을 다시 훑어 첫 방문이 0.1초 넘게 늦어짐) */
+:is(.ov-equity-chart, .pa-lw-chart) tr:not(:last-child) > td:nth-child(2) canvas {
+    transition: --bb-wipe 850ms cubic-bezier(0.5, 0, 0.2, 1);
+    clip-path: inset(0 calc(100% - var(--bb-wipe)) 0 0);
+}
+
+.ov-root[data-wait] :is(.ov-spark > svg, .ov-equity-chart canvas) {
+    --bb-wipe: 0%;
+
+    transition: none;
+}
+
+.ov-root[data-wait] .ov-spark-dot {
+    --bb-zoom: 0;
+}
+
+.ov-root[data-wait] :is(.ov-meter, .ov-sym-bar) > i {
+    width: 0 !important;
+}
+
+.ov-root[data-wait] .ov-split > i {
+    flex-basis: 0 !important;
+}
+
+.ov-root[data-wait] .ov-gauge-track > b {
+    left: 0 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :is(.ov-spark > svg, .ov-spark-dot, .ov-meter > i, .ov-sym-bar > i, .ov-split > i, .ov-gauge-track > b, .ov-equity-chart canvas, .pa-lw-chart canvas) {
+        transition: none !important;
+    }
 }
 
 .ov-sym-v {

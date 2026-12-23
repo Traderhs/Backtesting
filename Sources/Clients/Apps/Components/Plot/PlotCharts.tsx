@@ -189,7 +189,8 @@ const SP = {l: 68, r: 12, t: 12, b: 30};
 function Scatter({deals, y: yKey}: { deals: Deal[]; y: YMetric }) {
     const {ref, w, h} = useSize<HTMLDivElement>();
     const canvas = useRef<HTMLCanvasElement | null>(null);
-    const [hover, setHover] = useState<{ d: Deal; x: number; y: number } | null>(null);
+    const drawnRef = useRef<{ box: string; at: Map<number, [number, number]> } | null>(null);   // 지금 그려진 점 자리 (거래 번호별)
+    const [hover, setHover] = useState<{ d: Deal; x: number; y: number; mx: number; my: number } | null>(null);
 
     const model = useMemo(() => {
         const nz = deals.map(d => d.holdSec).filter(s => s > 0);
@@ -233,23 +234,55 @@ function Scatter({deals, y: yKey}: { deals: Deal[]; y: YMetric }) {
         cv.height = h * dpr;
         const g = cv.getContext('2d')!;
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        g.clearRect(0, 0, w, h);
-        // 점: 겹친 곳이 진해지도록 반투명
-        for (const p of model.pts) {
-            g.fillStyle = p.v >= 0 ? 'rgba(47, 203, 140, 0.55)' : 'rgba(245, 80, 106, 0.55)';
+
+        // 값 · 필터를 바꾸면 점이 앞 자리에서 새 자리로 옮겨 가고 새 점은 나타남 (크기가 바뀐 경우는 바로 그 자리)
+        const box = `${w}x${h}`;
+        const from = drawnRef.current?.box === box ? drawnRef.current.at : null;
+        const draw = (k: number) => {
+            const at = new Map<number, [number, number]>();
+            g.clearRect(0, 0, w, h);
+            // 점: 겹친 곳이 진해지도록 반투명
+            for (const p of model.pts) {
+                const old = from?.get(p.d.no);
+                const x = sx(p.lx), y = sy(p.v);
+                const px = old ? old[0] + (x - old[0]) * k : x, py = old ? old[1] + (y - old[1]) * k : y;
+                at.set(p.d.no, [px, py]);
+                g.globalAlpha = old ? 1 : k;
+                g.fillStyle = p.v >= 0 ? 'rgba(47, 203, 140, 0.55)' : 'rgba(245, 80, 106, 0.55)';
+                g.beginPath();
+                g.arc(px, py, 3, 0, Math.PI * 2);
+                g.fill();
+            }
+            // 추세선
+            g.globalAlpha = k;
+            g.strokeStyle = 'rgba(244, 244, 245, 0.7)';
+            g.setLineDash([4, 4]);
+            g.lineWidth = 1.5;
             g.beginPath();
-            g.arc(sx(p.lx), sy(p.v), 3, 0, Math.PI * 2);
-            g.fill();
+            g.moveTo(sx(model.x0), sy(model.icpt + model.slope * model.x0));
+            g.lineTo(sx(model.x1), sy(model.icpt + model.slope * model.x1));
+            g.stroke();
+            g.setLineDash([]);
+            drawnRef.current = {box, at};
+        };
+
+        if (!from || !cv.checkVisibility({visibilityProperty: true}) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            draw(1);
+            return;
         }
-        // 추세선
-        g.strokeStyle = 'rgba(244, 244, 245, 0.7)';
-        g.setLineDash([4, 4]);
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.moveTo(sx(model.x0), sy(model.icpt + model.slope * model.x0));
-        g.lineTo(sx(model.x1), sy(model.icpt + model.slope * model.x1));
-        g.stroke();
-        g.setLineDash([]);
+
+        const t0 = performance.now();
+        let raf = 0;
+        const step = (now: number) => {
+            const left = 1 - Math.min(1, Math.max(0, now - t0) / 420);
+            draw(1 - left ** 3);
+            if (left > 0) {
+                raf = requestAnimationFrame(step);
+            }
+        };
+        step(t0);
+
+        return () => cancelAnimationFrame(raf);
     }, [model, w, h]);   // eslint-disable-line react-hooks/exhaustive-deps
 
     const xticks = [
@@ -276,7 +309,7 @@ function Scatter({deals, y: yKey}: { deals: Deal[]; y: YMetric }) {
                 best = p;
             }
         }
-        setHover(best ? {d: best.d, x: sx(best.lx), y: sy(best.v)} : null);
+        setHover(best ? {d: best.d, x: sx(best.lx), y: sy(best.v), mx, my} : null);
     };
 
     const fmtY = (v: number) => (yKey === '순손익' ? fmtMoneyShort(v) : fmtPct(v, false, 0));
@@ -314,7 +347,7 @@ function Scatter({deals, y: yKey}: { deals: Deal[]; y: YMetric }) {
                     {hover && (
                         <>
                             <span className="pa-dot" style={{left: hover.x, top: hover.y}}/>
-                            <ChartTip x={hover.x} y={hover.y} area={{l: 0, t: 0, r: w, b: h}}
+                            <ChartTip key={hover.d.no} x={hover.mx} y={hover.my} area={{l: 0, t: 0, r: w, b: h}}
                                       title={`거래 #${hover.d.no.toLocaleString('en-US')}`} sub={hover.d.symbol}
                                       rows={(() => {
                                           // 세로 값 → 나머지 손익 값(순손익 · 개별 · 전체 순서) → 가로 값(보유 시간) → 나머지

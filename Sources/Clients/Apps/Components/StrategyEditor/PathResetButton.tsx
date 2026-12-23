@@ -1,5 +1,5 @@
-import {useState} from 'react';
-import {VscRefresh} from 'react-icons/vsc';
+import ResetIcon from '@/Components/Common/ResetIcon';
+import {useResetSpin} from '@/Components/Common/useResetSpin';
 import './PathResetButton.css';
 
 interface PathResetButtonProps {
@@ -7,28 +7,17 @@ interface PathResetButtonProps {
 }
 
 export default function PathResetButton({onClick}: PathResetButtonProps) {
-    const [isRotating, setIsRotating] = useState(false);
-
-    const handleClick = () => {
-        if (isRotating) return;
-
-        setIsRotating(true);
-        onClick();
-
-        setTimeout(() => {
-            setIsRotating(false);
-        }, 600);
-    };
+    const [spinning, events] = useResetSpin(onClick);
 
     return (
         <div className="strategy-editor-path-reset-button-container">
             <button
-                onClick={handleClick}
-                className={`strategy-editor-path-reset-button ${isRotating ? 'rotating' : ''}`}
+                {...events}
+                className={`strategy-editor-path-reset-button${spinning ? ' bb-reset-spin' : ''}`}
                 aria-label="경로 초기화"
                 data-tip="기본 경로로 초기화"
             >
-                <VscRefresh size={15} style={{strokeWidth: '0.25'}}/>
+                <ResetIcon size={15}/>
             </button>
         </div>
     );

@@ -217,7 +217,6 @@ function takeChartSnapshot(key: string): ChartSnapshot | null {
 const CHART_FONT = "Geist, Pretendard, 'Noto Sans KR', system-ui, sans-serif";
 const CHART_TEXT = '#9d9da7';
 const CHART_LINE = 'rgba(255, 255, 255, 0.07)';
-const CHART_GRID = 'rgba(255, 255, 255, 0.04)';
 const CHART_CROSSHAIR = 'rgba(255, 255, 255, 0.28)';
 
 const Second = 1000;
@@ -907,7 +906,7 @@ const Chart: React.FC<{
             },
             grid: {
                 vertLines: {visible: false},
-                horzLines: {color: CHART_GRID},
+                horzLines: {visible: false},
             },
             crosshair: {
                 mode: CrosshairMode.Normal,

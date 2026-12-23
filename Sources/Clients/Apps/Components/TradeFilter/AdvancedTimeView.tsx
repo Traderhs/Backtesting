@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useRef} from "react";
 import {X} from "lucide-react";
 import {CheckBox} from "./FilterUI";
+import {useLeave} from "@/Components/Shell/useLeave";
 import {TradeItem} from "./TradeFilterContext";
 import "@/Styles/calendar.css";
 
@@ -149,6 +150,9 @@ const PART: Record<string, (d: Date) => number> = {
 };
 
 export function AdvancedTimeDialog(p: AdvancedTimeDialogProps) {
+    const overlayRef = useRef<HTMLDivElement | null>(null);
+    useLeave(overlayRef, 110);
+
     // 왼쪽: 연도 · 월 · 일 · 요일 · 시간 / 오른쪽: 분 · 초 (좁으면 한 줄로 이어짐)
     const left = p.sections.slice(0, 5);
     const right = p.sections.slice(5);
@@ -178,8 +182,8 @@ export function AdvancedTimeDialog(p: AdvancedTimeDialogProps) {
     }, [trades, timeKey]);
 
     return (
-        <div className="bb-cal-overlay">
-            <div ref={p.modalRef} className="bb-cal tf-advm" role="dialog" aria-label={p.title}>
+        <div ref={overlayRef} className="bb-cal-overlay">
+            <div ref={p.modalRef} className="bb-cal bb-float tf-advm" role="dialog" aria-label={p.title}>
                 <div
                     ref={p.dragRef}
                     className={`bb-cal-head${p.isDragging ? ' dragging' : ''}`}

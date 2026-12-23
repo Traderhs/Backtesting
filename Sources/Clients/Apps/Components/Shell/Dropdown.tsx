@@ -1,6 +1,7 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Check} from 'lucide-react';
 import {scrollListTo} from './scrollList';
+import {useFloat} from './useFloat';
 
 /**
  * 앱 공통 드롭다운 (결과 선택 드롭다운과 같은 동작 · 모양)
@@ -67,6 +68,7 @@ export default function Dropdown<T>({
                                         tip
                                     }: DropdownProps<T>) {
     const [open, setOpen] = useState(false);
+    const {shown, closing} = useFloat(open);
     const [active, setActive] = useState(-1);
     const [up, setUp] = useState(false);   // 위로 열림(열려 있을 땐 실제 방향, 닫혀 있을 땐 열면 갈 방향) → 화살표가 반대로
     const listHRef = useRef(0);            // 지난번에 연 목록 높이 (닫혀 있을 때 방향 예측용)
@@ -119,7 +121,7 @@ export default function Dropdown<T>({
             pop.style.maxHeight = '';
             pop.style.marginLeft = '';
             pop.classList.remove('up');
-            // 여는 애니메이션(위로 3px)에 흔들리지 않게 크기는 offset 값으로
+            // 여는 움직임에 흔들리지 않게 크기는 offset 값으로
             const b = btn.getBoundingClientRect();
             const h = pop.offsetHeight;
             listHRef.current = h;
@@ -287,11 +289,11 @@ export default function Dropdown<T>({
                 {renderTrigger(open)}
             </button>
 
-            {open && (
+            {shown && (
                 <div
                     ref={popRef}
                     id={idRef.current}
-                    className={`bb-pop bb-dd-list${align === 'right' ? ' right' : ''}${listClassName ? ` ${listClassName}` : ''}`}
+                    className={`bb-pop bb-float bb-dd-list${up ? ' up' : ''}${closing ? ' closing' : ''}${align === 'right' ? ' right' : ''}${listClassName ? ` ${listClassName}` : ''}`}
                     role="listbox"
                     aria-label={ariaLabel}
                 >

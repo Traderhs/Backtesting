@@ -1,5 +1,5 @@
 import {SymbolName} from '@/Components/Common/SymbolName';
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {ChevronRight} from 'lucide-react';
 import {NoTradesMessage, useTradeData} from '@/Components/TradeFilter';
 import {smoothWheel} from '@/Components/Common/SmoothScroll';
@@ -40,7 +40,7 @@ type MetricsData = NonNullable<ReturnType<typeof calculatePerformanceMetrics>>;
 
 // 다른 화면으로 이동 (앱 공통 탭 전환 이벤트)
 const openTab = (tab: string, config?: any) => {
-    window.dispatchEvent(new CustomEvent('backboard.selectTab', {detail: {tab, config, direction: 'right'}}));
+    window.dispatchEvent(new CustomEvent('backboard.selectTab', {detail: {tab, config}}));
 };
 
 /* ---------- 핵심 지표 ---------- */
@@ -60,7 +60,7 @@ function Kpi({title, sub, value, compact, valueTone, children, foot}: {
                 <h3>{title}</h3>
                 {sub && <span>{sub}</span>}
             </header>
-            <FitValue className={`ov-kpi-v num${valueTone ? ` ${valueTone}` : ''}`} full={value} compact={compact}/>
+            <FitValue roll className={`ov-kpi-v num${valueTone ? ` ${valueTone}` : ''}`} full={value} compact={compact}/>
             {children && <div className="ov-kpi-viz">{children}</div>}
             {foot && <footer className="ov-kpi-f">{foot}</footer>}
         </section>
@@ -513,6 +513,13 @@ const FilteredEquityCurveWrapper = React.memo(({showMaxBalance, showDrawdown, lo
         return () => cancelAnimationFrame(raf);
     }, [isReady, drawn]);
 
+    // 막이 걷히는 순간 화면의 대기 표시를 뗌 → 그래프 · 막대가 그려지기 시작 (Overview.css '첫 그림')
+    useLayoutEffect(() => {
+        if (!isLoading && (drawn || !isReady)) {
+            wrapRef.current?.closest('.ov-root')?.removeAttribute('data-wait');
+        }
+    }, [isLoading, isReady, drawn]);
+
     // 로딩 중이면 스피너 표시
     if (isLoading) {
         return <LoadingSpinner/>;
@@ -703,7 +710,7 @@ const Overview = React.memo(({}: OverviewProps) => {
     }
 
     return (
-        <div className="ov-root">
+        <div className="ov-root" data-wait="">
             <div className="ov-page">
                 <KpiGrid m={metricsData} x={extras}/>
 

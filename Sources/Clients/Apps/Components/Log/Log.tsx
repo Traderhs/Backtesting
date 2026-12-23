@@ -4,6 +4,8 @@ import {ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronUp, ListFilter, Sear
 import LoadingSpinner from '@/Components/Common/LoadingSpinner';
 import {makeMatcher} from '@/Components/Common/LogLine';
 import Dropdown from '@/Components/Shell/Dropdown';
+import SlideMark from '@/Components/Shell/SlideMark';
+import SwapFade from '@/Components/Shell/SwapFade';
 import {SymbolLogo} from '@/Components/Shell/ScreenTabs';
 import {useResults} from '@/Contexts/ResultsContext';
 import LogView, {LINE_MASK, type LogViewHandle} from './LogView';
@@ -85,6 +87,7 @@ const Log: React.FC = () => {
     const [H, setH] = useState(0);
     const [edge, setEdge] = useState({top: true, end: false});
     const [open, setOpen] = useState({key: 0, start: 0, sep: true, only: ''});  // 열어 둔 보기 (처음 보여 줄 줄 · 구분선 · 거른 검색어)
+    const cardRef = useRef<HTMLElement | null>(null);
 
     // 줄 글자 저장소
     const cache = useRef(new Map<number, string>());
@@ -454,6 +457,7 @@ const Log: React.FC = () => {
             <div className="lg-page">
                 <div className="lg-bar">
                     <nav className="lg-levels" role="tablist" aria-label="로그 레벨">
+                        <SlideMark value={level} className="bb-subtab-mark"/>
                         {LEVELS.map(l => (
                             <button key={l} type="button" role="tab" aria-selected={level === l}
                                     className={`bb-subtab${level === l ? ' on' : ''}`} onClick={() => {
@@ -548,7 +552,10 @@ const Log: React.FC = () => {
                     </label>
                 </div>
 
-                <section className="lg-card">
+                {/* 레벨 · 심볼을 바꿔 목록을 새로 그릴 때 (첫 보기 1은 로딩 막이 걷히며 나타나므로 제외) */}
+                <SwapFade value={Math.max(1, open.key)} cover="var(--bb-card-face)"
+                          box={() => cardRef.current?.querySelector<HTMLElement>('.lg-body')}/>
+                <section ref={cardRef} className="lg-card">
                     {count === 0
                         ? <div className="lg-empty"><span>일치하는 로그가 없습니다</span></div>
                         : <LogView key={open.key} ref={listRef} view={view} sep={open.sep} start={open.start}

@@ -71,19 +71,20 @@
     overflow: hidden;
     border: 1px solid var(--bb-line);
     border-radius: 12px;
-    background: var(--bb-card);
+    background: var(--bb-card-face);
+    box-shadow: var(--bb-card-edge);
     cursor: pointer;
     contain: size layout;
 }
 
 .tl-card:hover {
     border-color: var(--bb-line2);
-    background: linear-gradient(var(--bb-row-hover), var(--bb-row-hover)), var(--bb-card);
+    background-color: #18181b;
 }
 
 .tl-card.sel {
     border-color: var(--bb-sel-line);
-    background: linear-gradient(var(--bb-sel), var(--bb-sel)), var(--bb-card);
+    background: linear-gradient(var(--bb-sel), var(--bb-sel)), var(--bb-card-face);
 }
 
 /* 같은 거래(부분 청산)의 카드는 붙여서 하나로 보이게 */

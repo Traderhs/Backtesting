@@ -14,18 +14,6 @@
     inset: 44px 0 0 var(--bb-side-w);
 }
 
-@keyframes bb-cal-in {
-    from {
-        opacity: 0;
-        transform: translateY(3px);
-    }
-
-    to {
-        opacity: 1;
-        transform: none;
-    }
-}
-
 .bb-cal {
     position: relative;
     display: flex;
@@ -42,7 +30,6 @@
     box-shadow: 0 20px 48px rgb(0 0 0 / 55%), 0 2px 8px rgb(0 0 0 / 30%);
     color: var(--bb-t1);
     font-family: var(--bb-font);
-    animation: bb-cal-in 160ms var(--bb-ease);
     pointer-events: auto;
     user-select: none;
 }
@@ -107,7 +94,6 @@
     border-radius: 7px;
     background: transparent;
     color: var(--bb-t3);
-    transition: background-color 120ms ease, color 120ms ease;
     cursor: pointer;
 }
 
@@ -117,7 +103,7 @@
 }
 
 .bb-cal-ib:active {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
     color: var(--bb-t1);
 }
 
@@ -212,7 +198,6 @@
     border-radius: 6px;
     background: transparent;
     color: var(--bb-t3);
-    transition: background-color 120ms ease, color 120ms ease;
     cursor: pointer;
 }
 
@@ -242,7 +227,6 @@
     max-height: 232px;
     padding: 4px;
     overflow-y: auto;
-    animation: bb-dd-in 140ms var(--bb-ease);
 }
 
 .bb-cal .time-option {
@@ -264,7 +248,7 @@
 }
 
 .bb-cal .time-option:active {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
 }
 
 .bb-cal .time-option.selected {
@@ -308,6 +292,7 @@
     min-height: 0;
     padding: 0 12px 10px;
     overflow-y: auto;
+    background: var(--bb-pop);
 }
 
 .bb-cal-weekdays,
@@ -355,7 +340,7 @@
 }
 
 .bb-cal .calendar-day:active {
-    background: var(--bb-ghost-press);
+    background-image: var(--bb-press);
 }
 
 .bb-cal .calendar-day.prev-month,
@@ -395,7 +380,7 @@
 }
 
 .bb-cal .calendar-day.selected:active {
-    background: var(--bb-sel-press);
+    background-image: var(--bb-press-sel);
 }
 
 /* ---------- 확인 · 취소 ---------- */
@@ -423,7 +408,6 @@
     font-family: var(--bb-font);
     font-size: 13px;
     font-weight: 500;
-    transition: background-color 120ms ease, border-color 120ms ease, transform 80ms ease;
     cursor: pointer;
 }
 

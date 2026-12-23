@@ -1,5 +1,6 @@
-import React, {useLayoutEffect, useRef, useState} from 'react';
+import React from 'react';
 import {FileText, FolderOpen} from 'lucide-react';
+import SlideMark from '@/Components/Shell/SlideMark';
 import PathResetButton from './PathResetButton';
 
 /**
@@ -162,62 +163,9 @@ export function Segmented<T extends string>({value, options, onChange, label}: {
     onChange: (value: T) => void;
     label: string;
 }) {
-    const wrapRef = useRef<HTMLDivElement | null>(null);
-    const [thumb, setThumb] = useState<{ x: number; w: number } | null>(null);
-    const [animate, setAnimate] = useState(false);
-
-    useLayoutEffect(() => {
-        const wrap = wrapRef.current;
-        if (!wrap) {
-            return;
-        }
-
-        const measure = () => {
-            const btn = wrap.querySelector<HTMLElement>('button.on');
-            // 숨은 탭 안에서는 크기가 0이므로 보일 때 다시 잼
-            if (!btn || btn.getBoundingClientRect().width === 0) {
-                setThumb(null);
-                return;
-            }
-
-            // 소수 픽셀까지 맞춤 (offsetLeft/Width는 정수로 반올림됨)
-            const wr = wrap.getBoundingClientRect();
-            const br = btn.getBoundingClientRect();
-            const x = br.left - wr.left - wrap.clientLeft;
-            const w = br.width;
-
-            setThumb(prev => (prev && prev.x === x && prev.w === w) ? prev : {x, w});
-        };
-
-        measure();
-
-        const ro = new ResizeObserver(measure);
-        ro.observe(wrap);
-
-        return () => ro.disconnect();
-    }, [value, options.length]);
-
-    // 처음 그릴 때는 이동 애니메이션 없이
-    useLayoutEffect(() => {
-        if (thumb && !animate) {
-            const id = requestAnimationFrame(() => setAnimate(true));
-            return () => cancelAnimationFrame(id);
-        }
-    }, [thumb, animate]);
-
     return (
-        <div className="se-seg" role="radiogroup" aria-label={label} ref={wrapRef}>
-            {thumb && (
-                <span
-                    className="se-seg-thumb"
-                    aria-hidden="true"
-                    style={{
-                        width: thumb.w,
-                        transform: `translateX(${thumb.x}px)`,
-                        transition: animate ? undefined : 'none'
-                    }}
-                />
-            )}
+        <div className="se-seg" role="radiogroup" aria-label={label}>
+            <SlideMark value={value} className="se-seg-thumb"/>
             {options.map(o => (
                 <button
                     key={o.value}

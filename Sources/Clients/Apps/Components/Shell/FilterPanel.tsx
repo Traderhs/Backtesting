@@ -1,8 +1,6 @@
 import {useMemo} from 'react';
-import {Filter, X} from 'lucide-react';
 import FilterSection from '@/Components/Sidebar/FilterSection';
-import {ResetAllFiltersButton, useTradeData} from '@/Components/TradeFilter';
-import {useFilterActivity} from '@/Components/TradeFilter/FilterActivity';
+import {useTradeData} from '@/Components/TradeFilter';
 import {tip} from '@/Components/Common/Tooltip';
 import {compactUsd, fullUsd, tradeCount} from './nav';
 
@@ -13,11 +11,9 @@ const MDD_TIP = tip({
     n: '자금 재계산을 끄면 원래 백테스팅의 자금 흐름 기준',
 });
 
-// 오른쪽 거래 필터 패널: 머리(이름 · 초기화 · 닫기) + 필터(FilterSection) + 꼬리(결과 건수 · 순손익 · MDD)
-export default function FilterPanel({timeframe, hidden, onClose}: { timeframe?: string, hidden?: boolean, onClose: () => void }) {
+// 오른쪽 거래 필터 패널: 필터(FilterSection) + 꼬리(결과 건수 · 순손익 · MDD). 여닫기는 상단바의 거래 필터 버튼
+export default function FilterPanel({timeframe, hidden}: { timeframe?: string, hidden?: boolean }) {
     const {allTrades, filteredTrades} = useTradeData();
-
-    const {total: activeCount} = useFilterActivity();
 
     const shown = tradeCount(filteredTrades);
     const total = tradeCount(allTrades);
@@ -31,16 +27,6 @@ export default function FilterPanel({timeframe, hidden, onClose}: { timeframe?: 
 
     return (
         <aside className="bb bb-fpanel" aria-label="거래 필터" hidden={hidden} style={hidden ? {display: 'none'} : undefined}>
-            <div className="bb-fpanel-head">
-                <Filter size={15} color="#e9b84e"/>
-                <h2>거래 필터</h2>
-                <span className="bb-sp"/>
-                <ResetAllFiltersButton disabled={activeCount === 0}/>
-                <button type="button" className="bb-ib" aria-label="필터 패널 닫기" data-tip="닫기" onClick={onClose}>
-                    <X size={15}/>
-                </button>
-            </div>
-
             <div className="bb-fpanel-body">
                 <FilterSection timeframe={timeframe} variant="panel"/>
             </div>
@@ -65,8 +51,6 @@ export default function FilterPanel({timeframe, hidden, onClose}: { timeframe?: 
                     <b className={`v bb-num ${!isFinite(mdd) ? '' : mdd > 0 ? 'bb-dn' : 'bb-up'}`}>{isFinite(mdd) ? `${mdd.toFixed(2)}%` : '-'}</b>
                 </div>
             </div>
-            {/* 화면 전환으로 패널이 들어오고 빠질 때 덮는 바탕색 덮개 (App 의 전환 루프가 씀) */}
-            <div className="bb-xfade" aria-hidden="true"/>
         </aside>
     );
 }

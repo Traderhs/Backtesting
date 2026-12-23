@@ -117,38 +117,52 @@
     /* 위 창 제목줄(44px)은 가리지 않음 */
     padding: 52px 20px 20px;
     background: rgb(0 0 0 / 55%);
-    animation: pa-fade 160ms var(--bb-ease);
+    transition: background-color 200ms var(--bb-ease);
     inset: 0;
 }
 
 .pa-max {
     flex: 1;
     min-width: 0;
-    box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
-    animation: pa-rise 160ms var(--bb-ease);
+    box-shadow: var(--bb-card-edge), 0 24px 64px rgb(0 0 0 / 55%);
+    transition: opacity 180ms var(--bb-ease), --bb-y 280ms var(--bb-glide);
+    translate: 0 round(var(--bb-y), 1px);
+}
+
+/* 여닫기: 뒤 화면은 어두워지고 창은 살짝 떠오름. 닫히는 동안 다시 열면 지금 상태에서 되돌아감 */
+@starting-style {
+    .pa-max-back {
+        background: rgb(0 0 0 / 0%);
+    }
+
+    .pa-max {
+        --bb-y: 12px;
+
+        opacity: 0;
+    }
+}
+
+.pa-max-back.closing {
+    background: rgb(0 0 0 / 0%);
+    transition-duration: 140ms;
+    pointer-events: none;
+}
+
+.pa-max-back.closing > .pa-max {
+    --bb-y: 6px;
+
+    opacity: 0;
+    transition-duration: 140ms;
 }
 
 .pa-max > .pa-body {
     flex: 1;
 }
 
-@keyframes pa-fade {
-    from {
-        opacity: 0;
-    }
-}
-
-@keyframes pa-rise {
-    from {
-        opacity: 0;
-        transform: translateY(6px);
-    }
-}
-
 @media (prefers-reduced-motion: reduce) {
     .pa-max-back,
     .pa-max {
-        animation: none;
+        transition: none;
     }
 }
 
@@ -179,6 +193,38 @@
 
 .pa-bar.on .pa-hit {
     fill: rgb(255 255 255 / 3%);
+}
+
+/* 막대는 0(--y0)에서 자라 나오고, 값이 바뀌면 앞 높이에서 이어서 움직임 */
+.pa-v {
+    transition: y 420ms var(--bb-glide), height 420ms var(--bb-glide);
+    pointer-events: none;
+}
+
+@starting-style {
+    .pa-v {
+        height: 0;
+        y: var(--y0);
+    }
+}
+
+/* 첫 그림: 로딩 막이 걷힐 때까지 처음 모습으로 기다림 → 선은 왼쪽부터 그려지고 막대는 자람 (선의 움직임은 Overview.css) */
+.pa-root[data-wait] .pa-v {
+    height: 0;
+    transition: none;
+    y: var(--y0);
+}
+
+.pa-root[data-wait] canvas {
+    --bb-wipe: 0%;
+
+    transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pa-v {
+        transition: none;
+    }
 }
 
 /* 시계열 선 + 범례 */
@@ -268,6 +314,7 @@
 .pa-lw-canvas {
     position: absolute;
     inset: 0;
+    isolation: isolate;
 }
 
 /* 십자선 축 값 (모양은 공용 .bb-axis-tip) */

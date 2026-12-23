@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import {createPortal} from 'react-dom';
 import {ChevronDown, Maximize2, X} from 'lucide-react';
 import {
+    BaselineSeries,
     ColorType,
     createChart,
     CrosshairMode,
@@ -9,13 +10,16 @@ import {
     ISeriesApi,
     LineSeries,
     LineStyle,
+    LineWidth,
     UTCTimestamp,
 } from 'lightweight-charts';
 import {attachPriceAxisShrink, axisLabelTop} from '@/Components/Common/ChartAxis';
+import {swapChart} from '@/Components/Common/ChartSwap';
 import {smoothWheel} from '@/Components/Common/SmoothScroll';
 import Dropdown from '@/Components/Shell/Dropdown';
-import {tip, TipData} from '@/Components/Common/Tooltip';
-import {ChartTip, CtipArea, CtipRow} from '@/Components/Common/ChartTip';
+import {useFloat} from '@/Components/Shell/useFloat';
+import {tip, type TipArea, TipData} from '@/Components/Common/Tooltip';
+import {ChartTip, CtipRow} from '@/Components/Common/ChartTip';
 import {Segmented} from '@/Components/StrategyEditor/EditorUI';
 import '@/Components/StrategyEditor/StrategyEditor.css';
 
@@ -267,6 +271,7 @@ export const PA_CARD_H = 400;
 
 export function PaCard({id, title, tip: tipData, sub, controls, height = PA_CARD_H, className, children}: PaCardProps) {
     const [expanded, setExpanded] = useState(false);
+    const {shown, closing} = useFloat(expanded, 150);
     const {ref, seen} = useInView<HTMLDivElement>();
 
     useEffect(() => {
@@ -286,7 +291,7 @@ export function PaCard({id, title, tip: tipData, sub, controls, height = PA_CARD
         <header className="ov-card-h pa-card-h">
             <div className="ov-card-t">
                 <h3 className={tipData ? 'has-tip' : undefined}
-                    data-tip={tipData ? tip({t: title, ...tipData}) : undefined} data-tip-align="start">{title}</h3>
+                    data-tip={tipData ? tip({t: title, ...tipData}) : undefined}>{title}</h3>
                 {sub && <span className="num">{sub}</span>}
             </div>
             {controls && <div className="pa-ctrl">{controls}</div>}
@@ -308,8 +313,8 @@ export function PaCard({id, title, tip: tipData, sub, controls, height = PA_CARD
             <div ref={ref} className="pa-body" style={{height}}>
                 {seen && !expanded && children({expanded: false})}
             </div>
-            {expanded && createPortal(
-                <div className="pa-max-back" onMouseDown={e => e.target === e.currentTarget && setExpanded(false)}>
+            {shown && createPortal(
+                <div className={`pa-max-back${closing ? ' closing' : ''}`} onMouseDown={e => e.target === e.currentTarget && setExpanded(false)}>
                     <section className={`ov-card pa-card pa-max${className ? ` ${className}` : ''}`} role="dialog" aria-label={title}>
                         {head(true)}
                         <div className="pa-body">{children({expanded: true})}</div>
@@ -474,8 +479,8 @@ export function LwLines({lines, format, axisFormat, expanded, zero = false, base
     const priceLab = useRef<HTMLDivElement | null>(null);
     const timeLab = useRef<HTMLDivElement | null>(null);
     const chartRef = useRef<IChartApi | null>(null);
-    const seriesRef = useRef<ISeriesApi<'Line'>[]>([]);
-    const [hover, setHover] = useState<{ vals: (number | null)[]; time: number; x: number; y: number; area: CtipArea } | null>(null);
+    const seriesRef = useRef<ISeriesApi<'Line' | 'Baseline'>[]>([]);
+    const [hover, setHover] = useState<{ vals: (number | null)[]; time: number; x: number; y: number; area: TipArea } | null>(null);
     const passWheel = usePassWheel(!expanded);
 
     const last = useMemo(() => lines.map(l => (l.data.length ? l.data[l.data.length - 1].value : null)), [lines]);
@@ -510,18 +515,39 @@ export function LwLines({lines, format, axisFormat, expanded, zero = false, base
         });
         chartRef.current = chart;
         attachPriceAxisShrink(chart); // 축 초기화 후 너비 복구 (요소와 함께 해제)
-        seriesRef.current = lines.map(l => {
-            const s = chart.addSeries(LineSeries, {
-                color: l.color,
-                lineWidth: (l.width ?? 2) as 1 | 2 | 3 | 4,
+        // 선 뒤의 옅은 빛: 모든 선보다 먼저 추가해야 뒤에 그려짐
+        lines.forEach((l, i) => !l.dashed && chart.addSeries(LineSeries, {
+            color: `${l.color}20`,
+            lineWidth: 7 as LineWidth,      // 형식은 4까지지만 그리는 폭에는 제한이 없음
+            priceScaleId: 'left',
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+        }).setData(cleaned[i]));
+        seriesRef.current = lines.map((l, i) => {
+            const common = {
+                lineWidth: (l.width ?? 2) as LineWidth,
                 lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid,
                 priceScaleId: 'left',
                 priceLineVisible: false,
                 lastValueVisible: false,
                 crosshairMarkerRadius: 3,
                 crosshairMarkerBorderColor: C.pop,
-            });
-            s.setData(cleaned[lines.indexOf(l)]);
+            };
+            // 기준값이 있는 선 하나: 기준보다 위는 금빛, 아래는 회색으로 채움
+            const s = baseline && isFinite(baseline.value) && lines.length === 1
+                ? chart.addSeries(BaselineSeries, {
+                    ...common,
+                    baseValue: {type: 'price', price: baseline.value},
+                    topLineColor: l.color,
+                    bottomLineColor: l.color,
+                    topFillColor1: 'rgba(233, 184, 78, 0.24)',
+                    topFillColor2: 'rgba(233, 184, 78, 0.03)',
+                    bottomFillColor1: 'rgba(157, 157, 167, 0.02)',
+                    bottomFillColor2: 'rgba(157, 157, 167, 0.16)',
+                })
+                : chart.addSeries(LineSeries, {...common, color: l.color});
+            s.setData(cleaned[i]);
             return s;
         });
         chart.priceScale('left').applyOptions({minimumWidth: axisMinWidth(cleaned.flat().map(p => p.value), fmt)});
@@ -586,6 +612,7 @@ export function LwLines({lines, format, axisFormat, expanded, zero = false, base
         });
 
         return () => {
+            swapChart(el, chart);
             chart.remove();
             chartRef.current = null;
             seriesRef.current = [];
@@ -650,7 +677,16 @@ export function Bars({data, axisFormat}: { data: BarDatum[]; axisFormat: (v: num
         <div ref={ref} className="pa-svg" onMouseLeave={() => setHover(null)}
              onMouseMove={e => !(e.target as Element).classList?.contains('pa-hit') && setHover(null)}>
             {w > 0 && h > 0 && (
-                <svg width={w} height={h} role="img">
+                <svg width={w} height={h} role="img" style={{'--y0': `${Math.round(y(0))}px`} as React.CSSProperties}>
+                    {/* 막대: 0에서 멀수록 진함 */}
+                    <linearGradient id="pa-fill-up" x2="0" y2="1">
+                        <stop offset="0" stopColor={C.up}/>
+                        <stop offset="1" stopColor={C.up} stopOpacity="0.5"/>
+                    </linearGradient>
+                    <linearGradient id="pa-fill-dn" x2="0" y2="1">
+                        <stop offset="0" stopColor={C.dn} stopOpacity="0.5"/>
+                        <stop offset="1" stopColor={C.dn}/>
+                    </linearGradient>
                     {ticks.map(t => (
                         <g key={t}>
                             <line x1={PAD.l} x2={w - PAD.r} y1={Math.round(y(t)) + 0.5} y2={Math.round(y(t)) + 0.5}
@@ -660,8 +696,8 @@ export function Bars({data, axisFormat}: { data: BarDatum[]; axisFormat: (v: num
                     ))}
                     {data.map((d, i) => {
                         const cx = PAD.l + step * (i + 0.5);
-                        const y0 = Math.round(y(0)), y1 = Math.round(y(d.value));
-                        const top = Math.min(y0, y1), bh = Math.max(d.value === 0 ? 0 : 1, Math.abs(y1 - y0));
+                        const y0 = Math.round(y(0));
+                        const bh = d.value === 0 ? 0 : Math.max(1, Math.abs(Math.round(y(d.value)) - y0));
                         return (
                             <g key={d.label} className={`pa-bar${hover?.i === i ? ' on' : ''}`}>
                                 <rect className="pa-hit" x={PAD.l + step * i} y={PAD.t} width={step} height={ih}
@@ -669,8 +705,11 @@ export function Bars({data, axisFormat}: { data: BarDatum[]; axisFormat: (v: num
                                           const r = ref.current!.getBoundingClientRect();
                                           setHover({i, x: e.clientX - r.left, y: e.clientY - r.top});
                                       }}/>
-                                <rect x={cx - bw / 2} y={top} width={bw} height={bh} rx={Math.min(2, bw / 4)}
-                                      fill={d.value >= 0 ? C.up : C.dn} pointerEvents="none"/>
+                                {/* 위 · 아래 막대를 늘 함께 두어, 부호가 바뀌면 한쪽이 0으로 줄고 다른 쪽이 0에서 자람 */}
+                                <rect className="pa-v" x={cx - bw / 2} y={d.value > 0 ? y0 - bh : y0} width={bw}
+                                      height={d.value > 0 ? bh : 0} rx={Math.min(2, bw / 4)} fill="url(#pa-fill-up)"/>
+                                <rect className="pa-v" x={cx - bw / 2} y={y0} width={bw}
+                                      height={d.value < 0 ? bh : 0} rx={Math.min(2, bw / 4)} fill="url(#pa-fill-dn)"/>
                                 {i % every === 0 && (
                                     <text x={cx} y={h - 8} textAnchor="middle" className="pa-ax">{d.label}</text>
                                 )}
