@@ -1,4 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from "react";
+import {flushSync} from "react-dom";
 import {IChartApi, Time} from "lightweight-charts";
 import {nearestIndexByTime} from "./ChartDataClient";
 import "./TimeSlider.css";
@@ -7,6 +8,7 @@ import "./TimeSlider.css";
 //   - 받아 온 구간 안으로 끌면 차트가 바로 따라 움직임
 //   - 구간 밖으로 끌면 날짜만 보여 주고, 놓는 순간 그 시점 주변을 받아 이동 (onJump)
 //   - 레일의 밝은 띠 = 지금 메모리에 있는 구간 (즉시 이동 가능한 범위)
+//     차트에 올린 창(candleDataRef)은 줌할 때마다 늘었다 줄어 띠로 그리면 폭이 깜빡임
 
 interface TimeSliderProps {
     chart: IChartApi | null;
@@ -16,6 +18,7 @@ interface TimeSliderProps {
     isLocked?: boolean;                         // 데이터 로드 중 차트 → 슬라이더 동기화 잠금
     targetTime?: number;                        // 이 시각으로 이동 (달력)
     range?: { from: number; to: number } | null; // 데이터 전체 기간 (초)
+    bankRange?: { from: number; to: number } | null; // 메모리에 받아 둔 기간 (초)
     secondsPerBar: number;
     onJump?: (timestamp: number) => void;       // 받아 온 구간 밖으로 이동
     onDraggingChange?: (dragging: boolean) => void; // 끄는 중 여부 (그동안 차트는 이어 붙이기를 미룸)
@@ -42,6 +45,7 @@ const TimeSlider: React.FC<TimeSliderProps> = ({
                                                    isLocked,
                                                    targetTime,
                                                    range,
+                                                   bankRange,
                                                    secondsPerBar,
                                                    onJump,
                                                    onDraggingChange,
@@ -217,6 +221,24 @@ const TimeSlider: React.FC<TimeSliderProps> = ({
 
         sync();
 
+        // 줌 · 이동은 차트와 같은 프레임에 그림: 창을 옮기는 몇 프레임 동안 React 갱신이 뒤로 밀려 손잡이가 멈췄다 한 번에 넓어짐
+        //   한 번에 알림이 여러 번 와도 (창 교체 · 위치 보정) 다 끝난 뒤 최종 범위로 한 번만
+        let queued = false;
+        let disposed = false;
+        const syncThisFrame = () => {
+            if (queued) {
+                return;
+            }
+
+            queued = true;
+            queueMicrotask(() => {
+                queued = false;
+                if (!disposed) {
+                    flushSync(sync);
+                }
+            });
+        };
+
         const el = chart.chartElement();
         const down = () => {
             userDraggedChartRef.current = true;
@@ -227,13 +249,14 @@ const TimeSlider: React.FC<TimeSliderProps> = ({
 
         el?.addEventListener("mousedown", down);
         document.addEventListener("mouseup", up);
-        chart.timeScale().subscribeVisibleLogicalRangeChange(sync);
+        chart.timeScale().subscribeVisibleLogicalRangeChange(syncThisFrame);
 
         return () => {
+            disposed = true;
             el?.removeEventListener("mousedown", down);
             document.removeEventListener("mouseup", up);
             try {
-                chart.timeScale().unsubscribeVisibleLogicalRangeChange(sync);
+                chart.timeScale().unsubscribeVisibleLogicalRangeChange(syncThisFrame);
             } catch {
                 // 차트 제거 중
             }
@@ -430,8 +453,8 @@ const TimeSlider: React.FC<TimeSliderProps> = ({
     }
 
     const thumbLeft = value !== null ? timeToX(value) - thumbWidth / 2 : 0;
-    const bandLeft = loadedFrom !== null ? clamp(((loadedFrom - domFrom) / domSpan) * trackWidth, 0, trackWidth) : 0;
-    const bandRight = loadedTo !== null ? clamp(((loadedTo - domFrom) / domSpan) * trackWidth, 0, trackWidth) : 0;
+    const bandLeft = bankRange ? clamp(((bankRange.from - domFrom) / domSpan) * trackWidth, 0, trackWidth) : 0;
+    const bandRight = bankRange ? clamp(((bankRange.to - domFrom) / domSpan) * trackWidth, 0, trackWidth) : 0;
 
     return (
         <>
@@ -454,7 +477,7 @@ const TimeSlider: React.FC<TimeSliderProps> = ({
                 onKeyDown={onKeyDown}
             >
                 <div className="ts-track">
-                    {range &&
+                    {range && bankRange &&
                         <div className="ts-band" style={{left: bandLeft, width: Math.max(2, bandRight - bandLeft)}}/>}
                 </div>
                 {value !== null && <div className="ts-thumb" style={{left: thumbLeft, width: thumbWidth}}/>}

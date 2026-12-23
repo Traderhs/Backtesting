@@ -404,9 +404,21 @@ const Chart: React.FC<{
     // 메모리에 받아 둔 전체 (창은 이 안의 연속 구간). 달력은 이 범위 안이면 받지 않고 바로 이동
     const bankRef = useRef<ChartBank>({bars: [], ind: {}});
     const bankBarsRef = useRef<CandleData[]>([]);
+    // 받아 둔 전체의 처음 · 끝 시각 (타임슬라이더의 밝은 띠)
+    const [bankRange, setBankRange] = useState<{ from: number; to: number } | null>(null);
     const setBank = (bank: ChartBank) => {
         bankRef.current = bank;
         bankBarsRef.current = bank.bars;
+
+        const from = bank.bars.length > 0 ? Number(bank.bars[0].time) : null;
+        const to = bank.bars.length > 0 ? Number(bank.bars[bank.bars.length - 1].time) : null;
+        setBankRange(prev => {
+            if (from === null || to === null) {
+                return null;
+            }
+
+            return prev && prev.from === from && prev.to === to ? prev : {from, to};
+        });
     };
     // 보관해 둔 구간으로 되살릴 때 쓸 메모리 (처음 로딩 응답 처리에서 적용)
     const restoreBankRef = useRef<ChartBank | null>(null);
@@ -880,6 +892,7 @@ const Chart: React.FC<{
         indicatorCacheRef.current = {};
         metaRef.current = null;
         setChartMeta(null);
+        setBankRange(null);
         suppressEdgeRef.current = false;
         setCandleStickData([]);
         setIndicatorDataMap({});
@@ -2453,6 +2466,7 @@ const Chart: React.FC<{
                                 isLocked={isTimeSliderLocked}
                                 targetTime={targetTime}
                                 range={chartMeta}
+                                bankRange={bankRange}
                                 secondsPerBar={secondsPerBar}
                                 onJump={jumpToTime}
                                 onDraggingChange={handleSliderDragging}
