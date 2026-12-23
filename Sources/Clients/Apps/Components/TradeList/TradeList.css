@@ -203,6 +203,39 @@
     font-weight: 500;
 }
 
+/* 거래 차트에서 보기: 제목 줄 오른쪽 끝 (줄 높이는 그대로, 누르는 자리만 22px) */
+.tl-go {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    width: 22px;
+    height: 22px;
+    margin: -4px -5px -4px auto;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--bb-t3);
+    transition: background-color var(--bb-hover-out) ease, color var(--bb-hover-out) ease;
+    cursor: pointer;
+}
+
+.tl-go:hover {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t1);
+    transition-duration: var(--bb-hover-in);
+}
+
+.tl-go:active {
+    background: var(--bb-tog-hover);
+}
+
+.tl-go:focus-visible {
+    outline: 2px solid var(--bb-focus);
+    outline-offset: -1px;
+}
+
 .tl-idt > b {
     color: var(--bb-t2);
     font-weight: 600;

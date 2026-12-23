@@ -1,4 +1,4 @@
-import {lazy, Suspense, useEffect, useLayoutEffect, useRef, useState} from "react";
+import {lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {useWebSocket, WebSocketProvider} from '@/Components/Server/WebSocketContext';
 import ServerAlert from "@/Components/Server/ServerAlert.tsx";
 import {installSmoothScroll} from "@/Components/Common/SmoothScroll";
@@ -8,7 +8,9 @@ import {ResultsProvider, useResults} from '@/Contexts/ResultsContext';
 import Sidebar from "@/Components/Sidebar/Sidebar";
 import TitleBar from "@/Components/Window/TitleBar";
 import FilterPanel from "@/Components/Shell/FilterPanel";
-import type {SymbolConfig} from '@/Components/Shell/ScreenTabs';
+import {type SymbolConfig, symbolChartConfig} from '@/Components/Shell/ScreenTabs';
+import type {TradeSpot} from '@/Components/Common/TradeLink';
+import TradeMenuLayer from '@/Components/Common/TradeMenu';
 import {FILTER_TABS, tradeCount} from "@/Components/Shell/nav";
 import {fadeOut, TAB_MS} from '@/Components/Shell/fadeOut';
 import {TradeDataScope, useTradeData, useTradeFilterPanel} from "@/Components/TradeFilter";
@@ -96,7 +98,10 @@ function AppContent() {
     } | null>(null);
     const [isChartLoading, setIsChartLoading] = useState(false);
     const [config, setConfig] = useState<any>(null);
-    const [pickedTrade, setPickedTrade] = useState<{ no: number } | null>(null);   // 오버뷰에서 고르고 넘어온 거래
+    // 거래 메뉴로 고르고 넘어온 거래 (그 화면이 옮기고 나면 비움)
+    const [picked, setPicked] = useState<{ Chart?: TradeSpot; TradeList?: TradeSpot }>({});
+    const arriveChart = useCallback(() => setPicked(p => ({...p, Chart: undefined})), []);
+    const arriveList = useCallback(() => setPicked(p => ({...p, TradeList: undefined})), []);
     const [configResult, setConfigResult] = useState<string | null>(null);
 
     // StrategyEditor가 내부 준비 되었는지 여부
@@ -121,15 +126,22 @@ function AppContent() {
     // 탭 전환 함수
     const handleSelectTab = (
         tabName: string,
-        configParam?: {
+        request?: {
             symbol?: string;
             timeframe?: string;
             priceStep?: number;
             pricePrecision?: number;
             plotType?: string;
-            tradeNo?: number;
+            trade?: TradeSpot;
         }
     ) => {
+        // 고른 거래를 차트에서: 그 심볼의 차트 설정을 붙임
+        const trade = request?.trade;
+        const tradeSymbol = trade && tabName === "Chart"
+            ? config?.["심볼"]?.find((s: SymbolConfig) => s["심볼 이름"] === trade.symbol)
+            : undefined;
+        const configParam = tradeSymbol ? {...request, ...symbolChartConfig(tradeSymbol)} : request;
+
         // 같은 탭을 클릭했고, 설정 변경이 없는 경우 무시
         if (tabName === tab && !configParam) {
             return;
@@ -236,9 +248,11 @@ function AppContent() {
                 setChartConfig(newChartConfig);
             }
 
-            // 거래 내역: 고를 거래 (같은 거래를 다시 눌러도 그 자리로 가게 매번 새 값)
-            if (tabName === "TradeList" && configParam?.tradeNo !== undefined) {
-                setPickedTrade({no: configParam.tradeNo});
+            // 고른 거래 (거래 없이 다른 심볼로 넘기면 옮기다 만 거래는 버림)
+            if (tabName === "TradeList" && trade) {
+                setPicked(p => ({...p, TradeList: trade}));
+            } else if (tabName === "Chart" && configParam) {
+                setPicked(p => ({...p, Chart: trade}));
             }
 
             // 성과 분석(Plot) 관련 설정 업데이트
@@ -645,6 +659,8 @@ function AppContent() {
                                         result={selectedResult || ''}
                                         resultVersion={selectedResultVersion}
                                         onChartLoaded={handleChartLoaded}
+                                        picked={picked.Chart}
+                                        onArrive={arriveChart}
                                     />
                                 </Suspense>
                             </TradeDataScope>
@@ -672,7 +688,7 @@ function AppContent() {
                         {visitedTabs["TradeList"] && (
                             <TradeDataScope deferred={tab !== "TradeList"}>
                                 <Suspense fallback={<LoadingSpinner/>}>
-                                    <TradeList config={config || {}} picked={pickedTrade}/>
+                                    <TradeList config={config || {}} picked={picked.TradeList} onArrive={arriveList}/>
                                 </Suspense>
                             </TradeDataScope>
                         )}
@@ -727,6 +743,7 @@ function App() {
                         <AppContent/>
                         <TooltipLayer/>
                         <ValueCopyLayer/>
+                        <TradeMenuLayer/>
                     </LogoProvider>
                 </TradeFilterProvider>
             </ResultsProvider>

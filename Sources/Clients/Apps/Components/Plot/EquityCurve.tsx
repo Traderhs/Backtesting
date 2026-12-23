@@ -21,6 +21,7 @@ import {attachPriceAxisShrink, axisLabelTop} from '@/Components/Common/ChartAxis
 import {swapChart} from '@/Components/Common/ChartSwap';
 import {NoTradesMessage, useTradeData} from '@/Components/TradeFilter';
 import {placeTip} from '@/Components/Common/Tooltip';
+import {onStillClick, openTradeMenu} from '@/Components/Common/TradeLink';
 import {axisMinWidth} from './PlotParts';
 
 // 가격 축 눈금: 큰 금액은 줄여서 ($250M · $12.5K)
@@ -89,6 +90,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
     const timeAxisLabelRef = useRef<HTMLDivElement | null>(null);
     const priceAxisLabelRef = useRef<HTMLDivElement | null>(null);
     const tooltipRef = useRef<HTMLDivElement | null>(null); // 마우스 툴팁을 위한 ref
+    const tipTradeRef = useRef(0); // 툴팁에 떠 있는 거래 번호 (없으면 0)
     const scaleButtonRef = useRef<HTMLDivElement | null>(null); // 로그 스케일 버튼 ref
     const yearGridContainerRef = useRef<HTMLDivElement | null>(null); // 년도 그리드 컨테이너 ref
     const isComponentMounted = useRef(true);
@@ -298,6 +300,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
         priceAxisLabel.style.display = 'none';
         // 차트 값 툴팁은 바로 숨김 (모든 차트 같은 규칙)
         tooltip.style.display = 'none';
+        tipTradeRef.current = 0;
     }, []);
 
     // 년도 세로 그리드를 그리는 함수
@@ -859,6 +862,8 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
 
         // 마우스를 따라다니는 툴팁 업데이트
         if (tooltip && pointData.tradeNum) {
+            tipTradeRef.current = Number(pointData.tradeNum) || 0;
+
             // 최고 자금 정보 생성 (showMaxBalance가 true일 때만)
             const maxBalanceHtml = showMaxBalance ? `<div class="bb-ctip-r"><span>최고 자금</span><strong style="color: ${C_MAX};">${'$' + (pointData.maxBalance || pointData.value).toLocaleString(undefined, {
                 minimumFractionDigits: 2,
@@ -887,7 +892,8 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2
                 })}</strong></div>`
-                + `${maxBalanceHtml}${dividerHtml}${drawdownHtml}${maxDrawdownHtml}</div>`;
+                + `${maxBalanceHtml}${dividerHtml}${drawdownHtml}${maxDrawdownHtml}</div>`
+                + (tipTradeRef.current ? '<div class="bb-ctip-go">클릭해서 이동</div>' : '');
 
             // 자리: 모든 툴팁 같은 규칙 (마우스 오른쪽 아래, 넘치면 왼쪽 · 위로)
             const leftPriceScaleWidth = chartRef.current?.priceScale('left').width() || 0;
@@ -1275,6 +1281,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
 
             // 12. 이벤트 구독
             chart.subscribeCrosshairMove(handleCrosshairMove);
+            const offClick = onStillClick(container, e => tipTradeRef.current && openTradeMenu(tipTradeRef.current, e.clientX, e.clientY));
 
             // timeScale visible range 변경 감지 (줌/팬 시 그리드 업데이트)
             chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
@@ -1317,6 +1324,7 @@ const EquityCurve: React.FC<EquityCurveProps> = ({
             // 13. 정리 함수 반환
             return () => {
                 isComponentMounted.current = false;
+                offClick();
 
                 // 이벤트 핸들러 등록 해제를 가장 먼저
                 if (chartRef.current) {

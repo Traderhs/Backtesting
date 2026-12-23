@@ -28,6 +28,7 @@ import {
 import LoadingSpinner from '@/Components/Common/LoadingSpinner';
 import {NoTradesMessage, useTradeData} from '@/Components/TradeFilter';
 import {calculatePerformanceMetrics, PerformanceMetrics} from './Report';
+import {type MaxRateResult} from './MaxProfitLossRateMetrics';
 import {calculateStreaks} from './Streaks';
 import {formatDuration, parseDate} from './Utils';
 import {FitValue, fmtDate, fmtPct as fmtPctBase, pct, SplitBar, tone} from '@/Components/Overview/OverviewParts';
@@ -83,6 +84,7 @@ interface Trough {
     peakTime: string;
     low: number;
     lowTime: string;
+    lowNo: number;      // 저점을 만든 거래 번호
 }
 
 interface ViewData {
@@ -229,10 +231,12 @@ function BalanceCard({m}: { m: PerformanceMetrics }) {
                 {
                     k: '최고 자금', v: money(b.highestBalanceValue), c: moneyShort(b.highestBalanceValue),
                     w: balanceWhen(b.highestBalancePercentage, b.highestBalanceTime, 'up'),
+                    no: b.highestBalanceNo,
                 },
                 {
                     k: '최저 자금', v: money(b.lowestBalanceValue), c: moneyShort(b.lowestBalanceValue),
                     w: balanceWhen(b.lowestBalancePercentage, b.lowestBalanceTime, lowT),
+                    no: b.lowestBalanceNo,
                 },
             ]}/>
         </Card>
@@ -260,6 +264,7 @@ function DrawdownCard({data}: { data: ViewData }) {
                     v: isFinite(mdd) ? fmtPct(mdd) : '-',
                     t: !isFinite(mdd) ? '' : mdd > 0 ? 'dn' : 'up',
                     w: when(at?.lowTime)?.v ?? '-',
+                    no: at?.lowNo,
                     tip: at ? {...DRAWDOWN_TIPS['MDD'], n: troughNote(at)} : undefined,
                 },
                 {
@@ -268,6 +273,7 @@ function DrawdownCard({data}: { data: ViewData }) {
                     c: moneyShort(amount),
                     t: amount > 0 ? 'dn' : 'up',
                     w: when(fall?.lowTime)?.v ?? '-',
+                    no: fall?.lowNo,
                     tip: fall ? {...DRAWDOWN_TIPS['최대 낙폭 금액'], n: troughNote(fall)} : undefined,
                 },
             ]}/>
@@ -465,9 +471,9 @@ function HoldCard({sides}: { sides: SideData[] }) {
                 row('평균 보유 시간', sides, s => textCell(s.hold.avgHoldingTime)),
                 row('수익 거래', sides, s => textCell(s.hold.profitAvgHoldingTime), {sub: true}),
                 row('손실 거래', sides, s => textCell(s.hold.lossAvgHoldingTime), {sub: true}),
-                row('최대 보유 시간', sides, s => textCell(s.maxHold)),
-                row('수익 거래', sides, s => textCell(s.hold.maxProfitHoldingTime), {sub: true}),
-                row('손실 거래', sides, s => textCell(s.hold.maxLossHoldingTime), {sub: true}),
+                row('최대 보유 시간', sides, s => ({...textCell(s.maxHold), no: s.maxHoldNo})),
+                row('수익 거래', sides, s => ({...textCell(s.hold.maxProfitHoldingTime), no: s.hold.maxProfitHoldingNo}), {sub: true}),
+                row('손실 거래', sides, s => ({...textCell(s.hold.maxLossHoldingTime), no: s.hold.maxLossHoldingNo}), {sub: true}),
             ]}/>
         </Card>
     );
@@ -486,17 +492,17 @@ function SymbolCountCard({sides}: { sides: SideData[] }) {
 }
 
 function MaxCard({sides}: { sides: SideData[] }) {
-    const r = (v: string, time: string, t: string): Cell => ({...pctCell(v === '-' ? undefined : v, t), w: when(time)});
+    const r = (x: MaxRateResult, t: string): Cell => ({...pctCell(x.value === '-' ? undefined : x.value, t), w: when(x.time), no: x.no});
 
     return (
         <Card title="최대 손익" tips={MAX_TIPS}>
             <SideTable tips={MAX_TIPS} rows={[
-                row('최대 순수익', sides, s => ({...moneyCell(s.max.maxProfit, 'up'), w: when(s.max.maxProfitTime)})),
-                row('최대 순손실', sides, s => ({...moneyCell(s.max.maxLoss, 'dn'), w: when(s.max.maxLossTime)})),
-                row('최대 개별 순수익률', sides, s => r(s.maxRate.maxIndividualProfitRate.value, s.maxRate.maxIndividualProfitRate.time, 'up')),
-                row('최대 전체 순수익률', sides, s => r(s.maxRate.maxTotalProfitRate.value, s.maxRate.maxTotalProfitRate.time, 'up')),
-                row('최대 개별 순손실률', sides, s => r(s.maxRate.maxIndividualLossRate.value, s.maxRate.maxIndividualLossRate.time, 'dn')),
-                row('최대 전체 순손실률', sides, s => r(s.maxRate.maxTotalLossRate.value, s.maxRate.maxTotalLossRate.time, 'dn')),
+                row('최대 순수익', sides, s => ({...moneyCell(s.max.maxProfit, 'up'), w: when(s.max.maxProfitTime), no: s.max.maxProfitNo})),
+                row('최대 순손실', sides, s => ({...moneyCell(s.max.maxLoss, 'dn'), w: when(s.max.maxLossTime), no: s.max.maxLossNo})),
+                row('최대 개별 순수익률', sides, s => r(s.maxRate.maxIndividualProfitRate, 'up')),
+                row('최대 전체 순수익률', sides, s => r(s.maxRate.maxTotalProfitRate, 'up')),
+                row('최대 개별 순손실률', sides, s => r(s.maxRate.maxIndividualLossRate, 'dn')),
+                row('최대 전체 순손실률', sides, s => r(s.maxRate.maxTotalLossRate, 'dn')),
             ]}/>
         </Card>
     );
@@ -520,8 +526,8 @@ function LeverageCard({sides}: { sides: SideData[] }) {
         <Card title="레버리지" tips={LEVERAGE_TIPS}>
             <SideTable tips={LEVERAGE_TIPS} rows={[
                 row('평균', sides, s => ({v: lev(s.leverage.average)})),
-                row('최대', sides, s => ({v: lev(s.leverage.max), w: when(s.leverage.maxTime)})),
-                row('최소', sides, s => ({v: lev(s.leverage.min), w: when(s.leverage.minTime)})),
+                row('최대', sides, s => ({v: lev(s.leverage.max), w: when(s.leverage.maxTime), no: s.leverage.maxNo})),
+                row('최소', sides, s => ({v: lev(s.leverage.min), w: when(s.leverage.minTime), no: s.leverage.minNo})),
             ]}/>
         </Card>
     );
@@ -672,7 +678,7 @@ const worstFalls = (actual: any[], initial: number): { mdd: Trough | null; fall:
             peakTime = time;
             continue;
         }
-        const at = {peak, peakTime, low: bal, lowTime: time};
+        const at = {peak, peakTime, low: bal, lowTime: time, lowNo: Number(t['거래 번호'])};
         if (peak > 0 && 1 - bal / peak > rate) {
             rate = 1 - bal / peak;
             mdd = at;

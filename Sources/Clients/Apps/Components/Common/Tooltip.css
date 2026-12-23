@@ -212,6 +212,15 @@
     background: var(--bb-line);
 }
 
+/* 차트 값 툴팁 맨 아래: 누를 수 있다는 안내 */
+.bb-ctip-go {
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px solid var(--bb-line);
+    color: var(--bb-t3);
+    font-size: 12px;
+}
+
 /* 단계표: 지금 값에 해당하는 줄만 밝게 */
 .bb-ctip-r.off > * {
     opacity: 0.45;

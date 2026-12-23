@@ -353,6 +353,10 @@
     pointer-events: none;
 }
 
+.pa-scatter.hit {
+    cursor: pointer;
+}
+
 .pa-dot {
     position: absolute;
     width: 9px;

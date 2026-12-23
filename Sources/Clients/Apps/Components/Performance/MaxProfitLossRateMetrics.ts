@@ -5,6 +5,7 @@ export interface MaxRateResult {
     value: string;
     pnl: string;
     time: string;
+    no?: number;    // 그 거래 번호
 }
 
 export interface MaxProfitLossRateMetricsResult {
@@ -47,6 +48,7 @@ export const calculateMaxProfitLossRateMetrics = (
                 value: `${found[key].toFixed(2)}%`,
                 pnl: found.pnl.toLocaleString(),
                 time: formatDateTimeWithWeekday(found.lastExitTime),
+                no: found.no,
             }
             : {...NONE};
     };

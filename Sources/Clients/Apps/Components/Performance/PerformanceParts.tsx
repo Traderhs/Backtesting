@@ -18,6 +18,7 @@ import {calculateSymbolCountMetrics} from './SymbolCountMetrics';
 import {calculateStreaks} from './Streaks';
 import {FitValue, fmtNum, fmtPct, MINUS, pct, tone} from '@/Components/Overview/OverviewParts';
 import {parseHoldingTime} from '@/Components/TradeFilter/ParseHoldingTime';
+import {tradeLink} from '@/Components/Common/TradeLink';
 
 /**
  * 성과 지표 화면 조각 · 계산 도우미
@@ -58,6 +59,7 @@ export interface SideData {
     maxRate: ReturnType<typeof calculateMaxProfitLossRateMetrics>;
     hold: ReturnType<typeof calculateHoldingTimeMetrics>;
     maxHold: string;            // 수익 · 손실 거래 중 더 긴 최대 보유 시간
+    maxHoldNo?: number;         // 그 거래 번호
     avgEntryGap: string;        // 평균 진입 간격 (거래 번호별 첫 진입 시각 사이)
     maxIdle: string;            // 최장 공백 기간 (백테스팅 기간 중 포지션이 하나도 없던 가장 긴 구간)
     fee: ReturnType<typeof calculateFeeMetrics>;
@@ -119,6 +121,7 @@ export const computeSide = (
     const pw = parseHoldingTime(hold.maxProfitHoldingTime) ?? -1;
     const pl = parseHoldingTime(hold.maxLossHoldingTime) ?? -1;
     const maxHold = pw < 0 && pl < 0 ? '-' : (pw >= pl ? hold.maxProfitHoldingTime : hold.maxLossHoldingTime);
+    const maxHoldNo = pw >= pl ? hold.maxProfitHoldingNo : hold.maxLossHoldingNo;
 
     // 평균 진입 간격 · 최장 공백 기간
     const span = (ms: number) => (isFinite(ms) && ms >= 0 ? formatDuration(new Date(0), new Date(ms)) : '-');
@@ -176,6 +179,7 @@ export const computeSide = (
         maxRate: calculateMaxProfitLossRateMetrics(trades),
         hold,
         maxHold,
+        maxHoldNo,
         avgEntryGap,
         maxIdle,
         fee: calculateFeeMetrics(trades),
@@ -466,6 +470,7 @@ export interface Cell {
     c?: string;         // 좁을 때 쓰는 줄인 값
     t?: string;         // 색 (up · dn)
     w?: { v: string; c?: string };  // 아래 줄
+    no?: number;        // 이 값이 거래 하나를 뜻하면 그 번호 (누르면 거래 메뉴)
 }
 
 export interface SideRow {
@@ -567,14 +572,14 @@ const Text = ({className, full, short, use}: { className: string; full: string; 
 
 const CellView = ({cell, compact}: { cell: Cell; compact: boolean }) => {
     const main = <Text className={`pf-c num${cell.t ? ` ${cell.t}` : ''}`} full={cell.v} short={cell.c} use={compact}/>;
-    if (!cell.w) {
+    if (!cell.w && !cell.no) {
         return main;
     }
 
     return (
-        <div className="pf-c2">
+        <div {...tradeLink(cell.no, 'pf-c2')}>
             {main}
-            <Text className="pf-w num" full={cell.w.v} short={cell.w.c} use={compact}/>
+            {cell.w && <Text className="pf-w num" full={cell.w.v} short={cell.w.c} use={compact}/>}
         </div>
     );
 };
@@ -615,6 +620,7 @@ export interface KvRow {
     t?: string;
     w?: React.ReactNode;
     wt?: string;
+    no?: number;        // 거래 하나를 뜻하면 그 번호 (누르면 거래 메뉴)
 }
 
 export function KvList({rows, tips}: { rows: KvRow[]; tips?: Tips }) {
@@ -622,7 +628,7 @@ export function KvList({rows, tips}: { rows: KvRow[]; tips?: Tips }) {
     return (
         <div className="pf-kvs" style={{flexGrow: rows.length}}>
             {rows.map((r, n) => (
-                <div key={r.k} className={`pf-kv${r.w !== undefined ? ' two' : ''}${r.sub ? ' sub' : ''}`}>
+                <div key={r.k} {...tradeLink(r.no, `pf-kv${r.w !== undefined ? ' two' : ''}${r.sub ? ' sub' : ''}${r.no ? ' line' : ''}`)}>
                     <Key k={r.k} name={names[n]} tips={tips} extra={r.tip}/>
                     <div className="pf-kv-v">
                         <FitValue className={`pf-c num${r.t ? ` ${r.t}` : ''}`} full={r.v} compact={r.c}/>
@@ -642,6 +648,7 @@ export interface StripItem {
     t?: string;
     w?: string;
     tip?: TipData;
+    no?: number;        // 거래 하나를 뜻하면 그 번호 (누르면 거래 메뉴)
 }
 
 export function Strip({items, tips}: { items: StripItem[]; tips?: Tips }) {
@@ -649,9 +656,11 @@ export function Strip({items, tips}: { items: StripItem[]; tips?: Tips }) {
         <div className="pf-strip" style={{'--n': items.length} as React.CSSProperties}>
             {items.map(i => (
                 <div key={i.k} className="pf-strip-i">
-                    <Key k={i.k} name={i.k} tips={tips} extra={i.tip}/>
-                    <FitValue className={`pf-strip-v num${i.t ? ` ${i.t}` : ''}`} full={i.v} compact={i.c}/>
-                    {i.w && <div className="pf-w num"><span>{i.w}</span></div>}
+                    <div {...tradeLink(i.no)}>
+                        <Key k={i.k} name={i.k} tips={tips} extra={i.tip}/>
+                        <FitValue className={`pf-strip-v num${i.t ? ` ${i.t}` : ''}`} full={i.v} compact={i.c}/>
+                        {i.w && <div className="pf-w num"><span>{i.w}</span></div>}
+                    </div>
                 </div>
             ))}
         </div>

@@ -10,6 +10,8 @@ export interface BalanceMetricsResult {
     lowestBalanceValue: number;
     lowestBalanceTime: string;
     lowestBalancePercentage: string;
+    highestBalanceNo?: number;      // 그 자금이 된 거래 번호 (시작 시점이면 없음)
+    lowestBalanceNo?: number;
 }
 
 export const calculateBalanceMetrics = (
@@ -71,6 +73,8 @@ export const calculateBalanceMetrics = (
         highestBalancePercentage,
         lowestBalanceValue,
         lowestBalanceTime,
-        lowestBalancePercentage
+        lowestBalancePercentage,
+        highestBalanceNo: Number(highestBalanceTrade?.["거래 번호"]) || undefined,
+        lowestBalanceNo: Number(lowestBalanceTrade?.["거래 번호"]) || undefined
     };
 };

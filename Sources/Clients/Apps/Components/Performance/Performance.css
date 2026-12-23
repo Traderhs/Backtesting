@@ -807,6 +807,17 @@
     top: 0;
 }
 
+/* 거래 하나를 뜻하는 줄 (누르면 거래 메뉴) */
+.pf-kv.line:active::before {
+    background-image: var(--bb-press-row);
+}
+
+.pf-kv.line:focus-visible {
+    border-radius: 6px;
+    outline: 2px solid var(--bb-focus);
+    outline-offset: 2px;
+}
+
 /* 전환 버튼(34px)이 머리 높이(28px)를 늘리지 않게 위아래 3px씩 겹침
    → 제목이 옆 카드 제목과 같은 높이, 버튼은 제목과 같은 가운데 */
 .pf-dist .ov-card-h .se-seg {

@@ -6,10 +6,12 @@ export interface MaxProfitLossMetricsResult {
     maxProfitIndividualRate: string;
     maxProfitTotalRate: string;
     maxProfitTime: string;
+    maxProfitNo?: number;       // 그 거래 번호
     maxLoss: number | string;
     maxLossIndividualRate: string;
     maxLossTotalRate: string;
     maxLossTime: string;
+    maxLossNo?: number;
 }
 
 /**
@@ -45,9 +47,11 @@ export const calculateMaxProfitLossMetrics = (
         maxProfitIndividualRate: best ? rate(best.individualRate) : '-',
         maxProfitTotalRate: best ? rate(best.totalRate) : '-',
         maxProfitTime: best ? formatDateTimeWithWeekday(best.lastExitTime) : '-',
+        maxProfitNo: best?.no,
         maxLoss: worst ? worst.pnl : '-',
         maxLossIndividualRate: worst ? rate(worst.individualRate) : '-',
         maxLossTotalRate: worst ? rate(worst.totalRate) : '-',
         maxLossTime: worst ? formatDateTimeWithWeekday(worst.lastExitTime) : '-',
+        maxLossNo: worst?.no,
     };
 };

@@ -17,7 +17,7 @@ export interface CtipRow {
  * area 를 주면 차트 상자 좌표(그림 영역 안에 머묾), 주지 않으면 창 좌표(clientX · clientY)
  * - 창 좌표일 때 within(카드 등)을 주면 그 상자 안쪽에 머묾: 가장자리에 닿으면 반대쪽으로 꺾임 (성과 분석 차트와 같음)
  */
-export function ChartTip({x, y, area, within, title, sub, rows}: {
+export function ChartTip({x, y, area, within, title, sub, rows, foot}: {
     x: number;
     y: number;
     area?: TipArea;
@@ -25,6 +25,7 @@ export function ChartTip({x, y, area, within, title, sub, rows}: {
     title: string;
     sub?: string;
     rows: CtipRow[];
+    foot?: string;      // 맨 아래 안내 (누를 수 있는 것)
 }) {
     const ref = useRef<HTMLDivElement | null>(null);
     useLayoutEffect(() => {
@@ -52,6 +53,7 @@ export function ChartTip({x, y, area, within, title, sub, rows}: {
                     </React.Fragment>
                 ))}
             </div>
+            {foot && <div className="bb-ctip-go">{foot}</div>}
         </div>
     );
 

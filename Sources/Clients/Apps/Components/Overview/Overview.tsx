@@ -31,6 +31,7 @@ import {
 } from './OverviewParts';
 import {parseDate, safeNumber} from '@/Components/Performance/Utils';
 import {parseHoldingTime} from '@/Components/TradeFilter/ParseHoldingTime';
+import {tradeLink} from '@/Components/Common/TradeLink';
 import './Overview.css';
 
 /**
@@ -97,9 +98,10 @@ function Kpi({title, tips, sub, value, compact, valueTone, children, foot}: {
 
 // 아래쪽 '이름 값' 한 쌍
 // full: 줄여 보인 값의 전체 값 (다르면 툴팁)
-const Pair = ({k, v, t, full, tips}: { k: string; v: React.ReactNode; t?: string; full?: string; tips?: TipData }) => (
-    <span className="ov-pair"><i {...nameTip(k, tips)}>{k}</i><b className={`num${t ? ` ${t}` : ''}`} data-full={full}
-                                           data-tip={full !== undefined && full !== v ? full : undefined}>{v}</b></span>
+// no: 거래 하나를 뜻하는 값이면 그 번호 (누르면 거래 메뉴)
+const Pair = ({k, v, t, full, tips, no}: { k: string; v: React.ReactNode; t?: string; full?: string; tips?: TipData; no?: number }) => (
+    <span className="ov-pair"><i {...nameTip(k, tips)}>{k}</i><b data-full={full} data-tip={full !== undefined && full !== v ? full : undefined}
+                                                                  {...tradeLink(no, `num${t ? ` ${t}` : ''}`)}>{v}</b></span>
 );
 
 function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }) {
@@ -125,11 +127,10 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
 
     const years = (x?.years ?? []).slice(-8);
     // 수익 · 손실 거래 최장 보유 시간 중 긴 쪽
-    const longestHold = (a: string, b: string) => {
-        const sa = parseHoldingTime(String(a || '')) ?? -1;
-        const sb = parseHoldingTime(String(b || '')) ?? -1;
-        return (sa >= sb ? a : b) || '-';
-    };
+    const holdSec = (s: string) => parseHoldingTime(String(s || '')) ?? -1;
+    const longest = holdSec(ht.maxProfitHoldingTime) >= holdSec(ht.maxLossHoldingTime)
+        ? {v: ht.maxProfitHoldingTime, no: ht.maxProfitHoldingNo}
+        : {v: ht.maxLossHoldingTime, no: ht.maxLossHoldingNo};
     const perCount = (v: string) => (/^[\d.,]+$/.test(String(v)) ? `${v}회` : String(v));
     const num = (v: number, d = 2) => (isFinite(v) ? v.toLocaleString('en-US', {
         minimumFractionDigits: d,
@@ -222,7 +223,7 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
                 compact={isFinite(mdd) ? `${Math.round(mdd)}%` : undefined}
                 valueTone={!isFinite(mdd) ? '' : mdd > 0 ? 'dn' : 'up'}
                 foot={<>
-                    <Pair k="저점" v={fmtDate(x?.mddTrough ?? null)}/>
+                    <Pair k="저점" v={fmtDate(x?.mddTrough ?? null)} no={x?.mddNo}/>
                     <Pair k="회복" v={x?.mddTrough ? (x.mddRecovery ? fmtDate(x.mddRecovery) : '미회복') : '-'}/>
                 </>}
             >
@@ -262,7 +263,7 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
             <Kpi
                 title="보유 시간" sub="거래당 평균" tips={HOLD_TIPS['평균 보유 시간']}
                 value={ht.avgHoldingTime || '-'}
-                foot={<Pair k="최장 보유" v={longestHold(ht.maxProfitHoldingTime, ht.maxLossHoldingTime)}/>}
+                foot={<Pair k="최장 보유" v={longest.v || '-'} no={longest.no}/>}
             >
                 <CompareBars rows={[
                     {k: '수익 거래', v: ht.profitAvgHoldingTime || '-', n: x?.holdWin ?? 0, t: 'up', tip: holdTip(ht.profitAvgHoldingTime, ht.maxProfitHoldingTime)},
@@ -279,8 +280,8 @@ function KpiGrid({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras> }
 const shortTime = (s: string) => (s && s !== '-' ? s.slice(0, 16) : '시작 시점');
 
 // 아래쪽 통계 칸: 이름 / 값 / 시점
-const Stat = ({k, v, t, when}: { k: string; v: React.ReactNode; t?: string; when?: React.ReactNode }) => (
-    <div className="ov-stat">
+const Stat = ({k, v, t, when, no}: { k: string; v: React.ReactNode; t?: string; when?: React.ReactNode; no?: number }) => (
+    <div {...tradeLink(no, 'ov-stat')}>
         <i><span>{k}</span></i>
         <b className={`num${t ? ` ${t}` : ''}`}><span>{v}</span></b>
         {when !== undefined && <em className="num"><span>{when}</span></em>}
@@ -315,8 +316,8 @@ function EquityCard({m, x}: { m: MetricsData; x: ReturnType<typeof computeExtras
             </div>
             <footer className="ov-equity-f">
                 <Stat k="종료 자금" v={fmtMoney(b.endingBalance)} when={fmtDateTime(m.endDate)}/>
-                <Stat k="최고 자금" v={fmtMoney(b.highestBalanceValue)} when={shortTime(b.highestBalanceTime)}/>
-                <Stat k="최저 자금" v={fmtMoney(b.lowestBalanceValue)} when={shortTime(b.lowestBalanceTime)}/>
+                <Stat k="최고 자금" v={fmtMoney(b.highestBalanceValue)} when={shortTime(b.highestBalanceTime)} no={b.highestBalanceNo}/>
+                <Stat k="최저 자금" v={fmtMoney(b.lowestBalanceValue)} when={shortTime(b.lowestBalanceTime)} no={b.lowestBalanceNo}/>
                 <Stat
                     k="최장 하락 기간" v={m.drawdownMetrics.maxDownsideDuration || '-'}
                     when={x?.longestDown ? `${fmtDate(x.longestDown.start)} ~ ${fmtDate(x.longestDown.end)}` : '-'}
@@ -395,8 +396,7 @@ function RecentCard({x}: { x: NonNullable<ReturnType<typeof computeExtras>> }) {
                     const long = String(t["진입 방향"]) === '매수';
 
                     return (
-                        <li key={`${t["거래 번호"]}-${i}`} className="ov-trade ov-go" data-tip="거래 내역에서 보기"
-                            {...goRow(() => openTab('TradeList', {tradeNo: safeNumber(t["거래 번호"])}))}>
+                        <li key={`${t["거래 번호"]}-${i}`} {...tradeLink(safeNumber(t["거래 번호"]), 'ov-trade ov-go line')}>
                             <SymbolLogo symbol={String(t["심볼 이름"])}/>
                             <div className="ov-trade-n">
                                 <div className="ov-trade-t">

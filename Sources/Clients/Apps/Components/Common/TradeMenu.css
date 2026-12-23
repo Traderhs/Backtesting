@@ -1,0 +1,74 @@
+/* 거래 메뉴 (거래를 누르면): 오른쪽 클릭 메뉴(.bb-cmenu)와 같은 바탕 · 항목. 맨 위에 어느 거래인지 한 줄 */
+.bb-tmenu {
+    min-width: 176px;
+}
+
+.bb-tmenu-h {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    height: 30px;
+    margin-bottom: 4px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--bb-line);
+    color: var(--bb-t3);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.bb-tmenu-h > * {
+    text-box: trim-both cap alphabetic;
+}
+
+.bb-tmenu-h > b {
+    color: var(--bb-t2);
+    font-weight: 500;
+}
+
+.bb-cmenu.bb-tmenu .bb-opt {
+    justify-content: flex-start;
+    gap: 10px;
+}
+
+.bb-tmenu .bb-opt > svg {
+    flex: none;
+    color: var(--bb-t3);
+}
+
+.bb-tmenu .bb-opt:hover > svg {
+    color: var(--bb-t1);
+}
+
+.bb-tmenu .bb-opt:focus-visible {
+    outline: 2px solid var(--bb-focus);
+    outline-offset: -2px;
+}
+
+/* 메뉴가 떠 있는 동안에는 같은 자리에 떠 있던 툴팁을 가림 */
+:root[data-trade-menu] :is(.bb-tip, .bb-ctip) {
+    visibility: hidden !important;
+}
+
+/* 거래 하나를 뜻하는 값: 누르면 거래 메뉴. 올리면 옅은 바탕 (바깥으로 6px 넓혀 그림 → 자리는 그대로)
+   줄 전체가 누르는 자리면(.line) 그 줄이 원래 쓰던 바탕을 그대로 씀 */
+.bb-go {
+    border-radius: 2px;
+    cursor: pointer;
+    outline: none;
+}
+
+.bb-go:not(.line):hover {
+    background: var(--bb-ghost-hover);
+    box-shadow: 0 0 0 6px var(--bb-ghost-hover);
+}
+
+.bb-go:not(.line):active {
+    background: var(--bb-tog-hover);
+    box-shadow: 0 0 0 6px var(--bb-tog-hover);
+}
+
+.bb-go:not(.line):focus-visible {
+    outline: 2px solid var(--bb-focus);
+    outline-offset: 5px;
+}

@@ -11,6 +11,7 @@ import TradeMarkers from "./TradeMarkers";
 import CandleStickRenderer, {CandleData} from './CandleStickRenderer';
 import Calendar from './Calendar';
 import LoadingSpinner from '@/Components/Common/LoadingSpinner';
+import type {TradeSpot} from '@/Components/Common/TradeLink';
 import NoDataMessage from '@/Components/Common/NoDataMessage';
 import '@/Components/Common/LoadingSpinner.css';
 import {ChartDataResponse, ChartMeta, fetchChartData, fetchChartMeta} from './ChartDataClient';
@@ -39,6 +40,13 @@ type IndicatorDataMap = Record<string, IndicatorDataPoint[]>;
 function candleTime(candle: CandleData): number {
     return Number(candle.time);
 }
+
+// 그리기 n번 뒤
+const frames = async (n: number) => {
+    for (let i = 0; i < n; i++) {
+        await new Promise(requestAnimationFrame);
+    }
+};
 
 function isStrictlyIncreasing(data: { time: any }[]): boolean {
     for (let i = 1; i < data.length; i++) {
@@ -272,7 +280,9 @@ const Chart: React.FC<{
     config: any;
     result: string;
     resultVersion: number;
-    onChartLoaded?: () => void
+    onChartLoaded?: () => void;
+    picked?: TradeSpot | null;      // 다른 화면에서 고르고 넘어온 거래
+    onArrive?: () => void;          // 그 거래로 옮겼음
 }> = ({
           symbol,
           timeframe,
@@ -281,7 +291,9 @@ const Chart: React.FC<{
           config,
           result,
           resultVersion,
-          onChartLoaded
+          onChartLoaded,
+          picked,
+          onArrive
       }) => {
     const chartContainerRef = useRef<HTMLDivElement>(null);
     const chartRef = useRef<IChartApi | null>(null);
@@ -2086,6 +2098,60 @@ const Chart: React.FC<{
         };
     }, [isLoading, onChartLoaded, applyInitialVisibleRange, instantRestore]);
 
+    // 다른 화면에서 고르고 넘어온 거래: 차트가 준비되면 그 자리로 옮기고 표시
+    //   처음 여는 차트면 옮길 때까지 스피너로 덮음 (첫 화면이 잠깐 보였다 건너뛰지 않게)
+    const target = picked?.symbol === symbol ? picked : null;
+    const [firstArrival, setFirstArrival] = useState(target !== null);
+    const arriving = firstArrival && target !== null;
+    const [marked, setMarked] = useState<number | null>(null);
+    const unmark = useCallback(() => setMarked(null), []);
+    const targetRef = useRef<TradeSpot | null>(null);
+    const showTrade = async (trade: TradeSpot) => {
+        // 스피너가 걷힌 뒤 두 프레임에 걸쳐 첫 화면 위치를 잡으므로 그 뒤에. 다른 구간을 받는 중이면 끝날 때까지 기다림
+        await frames(3);
+        for (let i = 0; i < 600 && !isUnmountingRef.current && (jumpInFlightRef.current || isLoadingRef.current); i++) {
+            await frames(1);
+        }
+
+        const timeScale = chartRef.current?.timeScale();
+        if (isUnmountingRef.current || !timeScale) {
+            return;
+        }
+
+        // 진입과 청산이 한 화면에 들어가면 가운데를, 너무 길면(봉 간격 2px 미만) 진입 봉을 가운데로
+        const need = (trade.exit - trade.entry) / secondsPerBar * 1.5;
+        const fits = need <= timeScale.width() / 2;
+        window.mainSeries?.priceScale().applyOptions({autoScale: true});
+        await jumpToTime(fits ? (trade.entry + trade.exit) / 2 : trade.entry);
+        await frames(2);
+        if (isUnmountingRef.current) {
+            return;
+        }
+
+        const lr = timeScale.getVisibleLogicalRange();
+        const a = timeToLogical(trade.entry), b = timeToLogical(trade.exit);
+        if (fits && lr && a !== null && b !== null && need > lr.to - lr.from) {
+            timeScale.setVisibleLogicalRange({from: (a + b - need) / 2, to: (a + b + need) / 2});
+            await frames(1);
+        }
+    };
+    const showTradeRef = useRef(showTrade);
+    showTradeRef.current = showTrade;
+    useEffect(() => {
+        if (!target || targetRef.current === target || isLoading || showSpinner || !isChartInitialized) {
+            return;
+        }
+
+        targetRef.current = target;
+        setMarked(target.no);
+        void showTradeRef.current(target).finally(() => {
+            if (!isUnmountingRef.current) {
+                setFirstArrival(false);
+                onArrive?.();
+            }
+        });
+    }, [target, isLoading, showSpinner, isChartInitialized, onArrive]);
+
     // 지표 로딩 완료 감지해서 isLoading 상태 업데이트
     useEffect(() => {
         const checkLoadingStatus = () => {
@@ -2304,10 +2370,10 @@ const Chart: React.FC<{
         // isolation: 차트 안의 높은 z-index(범례 · 툴팁)가 화면 위 심볼 드롭다운 목록을 덮지 않도록 차트 안에 가둠
         <div style={{position: "relative", width: "100%", height: "100%", overflow: "hidden", isolation: "isolate"}}>
             {/* 로딩 중일 때 스피너 표시 (showSpinner 상태 사용) */}
-            {showSpinner && !instantRestore && <LoadingSpinner/>}
+            {(arriving || (showSpinner && !instantRestore)) && <LoadingSpinner/>}
 
             {/* 캘린더 로딩 중일 때 블러 처리된 오버레이와 스피너 */}
-            {isCalendarLoading && (
+            {isCalendarLoading && !arriving && (
                 <div style={{
                     position: "absolute",
                     top: 0,
@@ -2336,8 +2402,8 @@ const Chart: React.FC<{
                     width: "100%",
                     height: "100%",
                     // showSpinner 상태에 따라 opacity 및 pointerEvents 조절
-                    opacity: showSpinner ? 0 : 1,
-                    pointerEvents: showSpinner ? "none" : "auto",
+                    opacity: showSpinner || arriving ? 0 : 1,
+                    pointerEvents: showSpinner || arriving ? "none" : "auto",
                     transition: instantRestore ? "none" : "opacity 0.3s ease"
                 }}
                 onContextMenu={handleContextMenu}
@@ -2425,6 +2491,8 @@ const Chart: React.FC<{
                                 candleInterval={secondsPerBar}
                                 viewSettlingRef={viewSettlingRef}
                                 timeToLogical={timeToLogical}
+                                marked={marked}
+                                onUnmark={unmark}
                             />
                         </>
                     );

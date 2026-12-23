@@ -30,3 +30,8 @@
 .bb-ctip-h > .tm-dir.dn {
     color: var(--bb-dn);
 }
+
+/* 거래 선 위: 누르면 거래 메뉴 */
+.on-trade canvas {
+    cursor: pointer !important;
+}

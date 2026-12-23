@@ -6,6 +6,8 @@ interface HoldingTimeMetrics {
     lossAvgHoldingTime: string;
     maxProfitHoldingTime: string;
     maxLossHoldingTime: string;
+    maxProfitHoldingNo?: number;    // 그 거래 번호
+    maxLossHoldingNo?: number;
     totalHoldingTime: string;
     profitTotalHoldingTime: string;
     lossTotalHoldingTime: string;
@@ -140,20 +142,19 @@ export const calculateHoldingTimeMetrics = (trades: any[], config?: any): Holdin
     };
 
     // 최대값 계산 함수
-    const calculateMaximum = (tradeArray: any[]): string => {
-        if (tradeArray.length === 0) return "-";
-
+    const calculateMaximum = (tradeArray: any[]): { time: string; no?: number } => {
         let maxSeconds = 0;
+        let no: number | undefined;
 
         tradeArray.forEach(trade => {
             const seconds = holdSecondsOf(trade);
             if (seconds !== null && seconds > maxSeconds) {
                 maxSeconds = seconds;
+                no = Number(trade["거래 번호"]);
             }
         });
 
-        if (maxSeconds === 0) return "-";
-        return secondsToTime(maxSeconds);
+        return {time: secondsToTime(maxSeconds), no};
     };
 
     // 시간 범위 병합을 이용한 합계 계산 함수 (밀리초 반환)
@@ -214,12 +215,17 @@ export const calculateHoldingTimeMetrics = (trades: any[], config?: any): Holdin
         return rate.toFixed(2) + "%";
     };
 
+    const longestProfit = calculateMaximum(profitTrades);
+    const longestLoss = calculateMaximum(lossTrades);
+
     return {
         avgHoldingTime: calculateAverage(allValidTrades),
         profitAvgHoldingTime: calculateAverage(profitTrades),
         lossAvgHoldingTime: calculateAverage(lossTrades),
-        maxProfitHoldingTime: calculateMaximum(profitTrades),
-        maxLossHoldingTime: calculateMaximum(lossTrades),
+        maxProfitHoldingTime: longestProfit.time,
+        maxLossHoldingTime: longestLoss.time,
+        maxProfitHoldingNo: longestProfit.no,
+        maxLossHoldingNo: longestLoss.no,
         totalHoldingTime: calculateTotalWithMerge(allRows),
         profitTotalHoldingTime: calculateTotalWithMerge(profitRows),
         lossTotalHoldingTime: calculateTotalWithMerge(lossRows),

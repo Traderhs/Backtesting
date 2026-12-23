@@ -5,6 +5,7 @@ import {useTradeData} from "@/Components/TradeFilter/UseTradeFilter.ts";
 import NoTradesMessage from "@/Components/TradeFilter/NoTradesMessage";
 import {commas, fmt, fullValue, lineText, lineTone, SECTIONS, TradeItem} from "./TradeListParts";
 import {useLogo} from "@/Contexts/LogoContext";
+import {goTrade} from '@/Components/Common/TradeLink';
 import "./TradeList.css";
 
 /* =================================================================
@@ -20,7 +21,8 @@ import "./TradeList.css";
 
 interface TradeListProps {
     config: any;
-    picked?: { no: number } | null;     // 다른 화면에서 고르고 넘어온 거래 번호
+    picked?: { no: number } | null;     // 다른 화면에서 고르고 넘어온 거래
+    onArrive?: () => void;              // 그 거래로 옮겼음
 }
 
 // 카드 치수 (CSS 와 같음)
@@ -57,6 +59,7 @@ const innerWidth = (el: HTMLElement) => {
 //  2) 거래 정보도 첫 칸으로 함께 줄바꿈: 4칸 두 줄(빈 칸 없음) → 3칸 세 줄 → 2칸 네 줄 → 1칸 (그래도 좁으면 가로 스크롤)
 //     (거래 정보를 세로로 걸친 4칸 두 줄은 아래 줄 끝이 비어 선이 끊겨 보여서 뺌)
 // 어느 배치든 읽는 순서(왼쪽 → 오른쪽, 위 → 아래)는 데이터 항목 순서
+const GO_W = 8 + 17;           // '거래 차트에서 보기' 버튼 (CSS .tl-go: 앞 여백 8 + 22 − 오른쪽으로 5 나감)
 const ID_LINES = 3;             // 심볼 · 방향 배지 · 보유 시간
 const ID_EXTRA = 4 + 8;         // 심볼 → 배지 사이 +4, 배지 → 보유 시간 사이 +8 (CSS .tl-dir · .tl-hold)
 const STEPS: { k: number; span: boolean }[] = [
@@ -183,6 +186,11 @@ interface HtmlCtx {
     getLogoUrl: (name: string) => string;
 }
 
+// 거래 차트에서 보기 (사이드바 거래 차트와 같은 아이콘)
+const GO_BTN = '<button type="button" class="tl-go" aria-label="거래 차트에서 보기" data-tip="거래 차트에서 보기">'
+    + '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M9 5v4"/><rect width="4" height="6" x="7" y="9" rx="1"/><path d="M9 15v2"/><path d="M17 3v2"/><rect width="4" height="8" x="15" y="5" rx="1"/><path d="M17 13v3"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/></svg></button>';
+
 const cardHtml = (row: TradeItem, firstOfTrade: boolean, c: HtmlCtx): string => {
     const {layout, config, initialBalance} = c;
     const no = Number(row["거래 번호"]);
@@ -194,6 +202,9 @@ const cardHtml = (row: TradeItem, firstOfTrade: boolean, c: HtmlCtx): string => 
     h.push('<div class="tl-id"><div class="tl-st tl-idt num"><b>#', esc(commas(no)), '</b>');
     if (!isStart) {
         h.push('<span>', esc(firstOfTrade ? String(row["전략 이름"]) : '이어서'), '</span>');
+        if (firstOfTrade) {
+            h.push(GO_BTN);
+        }
     }
     h.push('</div><div class="tl-kv tl-symline">');
     if (isStart) {
@@ -257,10 +268,11 @@ interface CardProps {
 }
 
 const Card = memo(({no, top, height, html, cls, onPick}: CardProps) => (
-    <div className={cls} style={{top, height}} onClick={() => onPick(no)} dangerouslySetInnerHTML={{__html: html}}/>
+    <div className={cls} style={{top, height}} onClick={e => ((e.target as Element).closest('.tl-go') ? goTrade(no, 'Chart') : onPick(no))}
+         dangerouslySetInnerHTML={{__html: html}}/>
 ));
 
-export default function TradeList({config, picked}: TradeListProps) {
+export default function TradeList({config, picked, onArrive}: TradeListProps) {
     const {filteredTrades, allTrades, recalculateBalance, hasBankruptcy} = useTradeData()
 
     // 데이터 준비 (예전과 같음): 자금 재계산 중 파산이면 맨 끝에 파산 행
@@ -452,7 +464,7 @@ export default function TradeList({config, picked}: TradeListProps) {
             sec[s.id] = Math.ceil(Math.max(a.title, a.label + KV_GAP + a.value, pair) + PAD_X * 2 + 1);
         }
         const id = Math.ceil(Math.max(
-            acc['id'].line + ID_GAP + acc['id-strat'].line,
+            acc['id'].line + ID_GAP + acc['id-strat'].line + GO_W,
             acc['id-sym'].line + LOGO_W,
             acc['id-badge'].line + BADGE_GAP + acc['id-lev'].line + BADGE_PAD,
             acc['id-hold'].label + ID_GAP + acc['id-hold'].value,
@@ -661,8 +673,9 @@ export default function TradeList({config, picked}: TradeListProps) {
         if (arriveNoRef.current !== null) {
             setSelected(arriveNoRef.current);
             arriveNoRef.current = null;
+            onArrive?.();
         }
-    }, [picked, layout, geo, trades, visibleTick]);
+    }, [picked, layout, geo, trades, visibleTick, onArrive]);
 
     useEffect(() => {
         if (selected === null) {

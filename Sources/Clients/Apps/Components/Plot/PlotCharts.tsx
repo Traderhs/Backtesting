@@ -20,6 +20,7 @@ import {
     withDow,
 } from './PlotParts';
 import {ChartTip, CtipRow} from '@/Components/Common/ChartTip';
+import {openTradeMenu} from '@/Components/Common/TradeLink';
 import {Acc, accAdd, emptyAcc, METRICS, metricAxisFormat, metricFormat, ROLL_METRICS} from './PlotMetrics';
 import {TIPS} from './PlotTips';
 import {formatDuration} from '@/Components/Performance/Utils';
@@ -328,7 +329,8 @@ function Scatter({deals, y: yKey}: { deals: Deal[]; y: YMetric }) {
 
     return (
         <PaStack legend={legend}>
-        <div ref={ref} className="pa-svg pa-scatter" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+        <div ref={ref} className={`pa-svg pa-scatter${hover ? ' hit' : ''}`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}
+             onClick={e => hover && openTradeMenu(hover.d.no, e.clientX, e.clientY)}>
             {w > 0 && h > 0 && (
                 <>
                     <svg width={w} height={h} className="pa-scatter-ax">
@@ -348,7 +350,7 @@ function Scatter({deals, y: yKey}: { deals: Deal[]; y: YMetric }) {
                         <>
                             <span className="pa-dot" style={{left: hover.x, top: hover.y}}/>
                             <ChartTip key={hover.d.no} x={hover.mx} y={hover.my} area={{l: 0, t: 0, r: w, b: h}}
-                                      title={`거래 #${hover.d.no.toLocaleString('en-US')}`} sub={hover.d.symbol}
+                                      title={`거래 #${hover.d.no.toLocaleString('en-US')}`} sub={hover.d.symbol} foot="클릭해서 이동"
                                       rows={(() => {
                                           // 세로 값 → 나머지 손익 값(순손익 · 개별 · 전체 순서) → 가로 값(보유 시간) → 나머지
                                           const vals = (['순손익', '개별 순손익률', '전체 순손익률'] as YMetric[]).map(k => {

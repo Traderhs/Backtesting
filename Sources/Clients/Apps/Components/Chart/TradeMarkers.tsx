@@ -3,11 +3,13 @@ import {IChartApi, ISeriesApi, Logical, SeriesType, Time} from 'lightweight-char
 import {CandleData} from './CandleStickRenderer';
 import {useTradeData} from '@/Components/TradeFilter';
 import {placeTip} from '@/Components/Common/Tooltip';
+import {onStillClick, openTradeMenu} from '@/Components/Common/TradeLink';
 import './TradeMarkers.css';
 
 // 마커 · 연결선 색 (앱 공통 상승 · 하락 토큰)
 const C_UP = "#2fcb8c";
 const C_DN = "#f5506a";
+const C_MARK = "#f8d987";     // 고르고 넘어온 거래
 
 // 툴팁에서 구분선을 긋는 항목 (이 항목 뒤)
 const TIP_DIVIDER_KEYS = new Set(["청산 이름", "보유 시간", "레버리지", "진입 수량", "청산 수량", "강제 청산 가격", "펀딩비 수령", "강제 청산 수수료", "순손익", "전체 순손익률", "최고 자금", "최고 드로우다운", "누적 손익률"]);
@@ -114,6 +116,8 @@ interface TradeMarkersProps {
     viewSettlingRef?: { current: { until: number } | null };
     // 시각 → 차트 봉 번호 (차트에 올린 창 밖이어도 창과 무관하게 같은 자리). 거래 선 끝점에 씀
     timeToLogical?: (time: number) => number | null;
+    marked: number | null;      // 다른 화면에서 고르고 넘어온 거래 번호 (눈에 띄게 표시)
+    onUnmark: () => void;       // 빈 곳을 눌러 표시 해제
 }
 
 // 심볼별 수량 precision 정보를 가져오는 함수
@@ -256,7 +260,9 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                                                        config,
                                                        candleInterval,
                                                        viewSettlingRef,
-                                                       timeToLogical
+                                                       timeToLogical,
+                                                       marked,
+                                                       onUnmark
                                                    }) => {
     const candleStickData = candleDataRef.current || [];
     const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -276,6 +282,13 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
 
     // 툴팁 참조 추가
     const tooltipRef = useRef<HTMLDivElement>(null);
+
+    // 고르고 넘어온 거래 번호 (그리기 함수가 최신 값을 읽음)
+    const markedRef = useRef<number | null>(null);
+    useEffect(() => {
+        markedRef.current = marked;
+        canvasNeedsUpdateRef.current = true;
+    }, [marked]);
 
     // 미리 가공된 데이터를 캐싱하기 위한 ref 타입 정의 수정
     const processedDataRef = useRef<{
@@ -724,6 +737,18 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             }
         }
 
+        // 선 끝점 x: 차트가 주는 봉 번호로 (창 밖 시각이어도 창을 옮길 때마다 바뀌지 않는 같은 자리)
+        //   봉 번호를 못 얻으면 예전처럼 창 안 가장 가까운 봉
+        const lineX = (time: number): number | null => {
+            const logical = timeToLogical?.(time);
+            if (logical !== null && logical !== undefined) {
+                return timeScale.logicalToCoordinate(logical as Logical);
+            }
+
+            const candle = findNearestCandleUsingLightweightAPI(time);
+            return candle ? timeScale.timeToCoordinate(candle.time as Time) : null;
+        };
+
         // === 텍스트 및 연결선 조건부 렌더링 ===
         if (!drawOnlyTriangles) {
             // === 모든 텍스트를 하나로 통합해서 처리 (위/아래 스택 2개만 사용) ===
@@ -820,18 +845,6 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             const profitLines: { x1: number, y1: number, x2: number, y2: number }[] = [];
             const lossLines: { x1: number, y1: number, x2: number, y2: number }[] = [];
 
-            // 선 끝점 x: 차트가 주는 봉 번호로 (창 밖 시각이어도 창을 옮길 때마다 바뀌지 않는 같은 자리)
-            //   봉 번호를 못 얻으면 예전처럼 창 안 가장 가까운 봉
-            const lineX = (time: number): number | null => {
-                const logical = timeToLogical?.(time);
-                if (logical !== null && logical !== undefined) {
-                    return timeScale.logicalToCoordinate(logical as Logical);
-                }
-
-                const candle = findNearestCandleUsingLightweightAPI(time);
-                return candle ? timeScale.timeToCoordinate(candle.time as Time) : null;
-            };
-
             for (let i = 0; i < tradeLines.length; i++) {
                 const line = tradeLines[i];
                 const trade = line.trade;
@@ -916,6 +929,40 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
         triangleMarkersToRender.forEach(marker => {
             drawTriangleMarker(ctx, marker.x, marker.y, marker.color, marker.isEntry);
         });
+
+        // === 다른 화면에서 고르고 넘어온 거래: 굵은 실선 + 진입 · 청산 자리의 고리 (분할 청산은 줄마다) ===
+        for (const line of tradeLines) {
+            if (Number(line.trade["거래 번호"]) !== markedRef.current) {
+                continue;
+            }
+
+            const x1 = lineX(line.entryTime), y1 = mainSeries.priceToCoordinate(line.entryPrice);
+            const x2 = lineX(line.exitTime), y2 = mainSeries.priceToCoordinate(line.exitPrice);
+            if (x1 === null || y1 === null || x2 === null || y2 === null) {
+                continue;
+            }
+
+            ctx.lineCap = 'round';
+            ctx.setLineDash([]);
+            for (const [width, color] of [[9, 'rgba(233, 184, 78, 0.18)'], [2.5, C_MARK]] as [number, string][]) {
+                ctx.lineWidth = width;
+                ctx.strokeStyle = color;
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            }
+            for (const [x, y] of [[x1, y1], [x2, y2]]) {
+                ctx.lineWidth = 9;
+                ctx.strokeStyle = 'rgba(233, 184, 78, 0.18)';
+                ctx.beginPath();
+                ctx.arc(x, y, 13, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = C_MARK;
+                ctx.stroke();
+            }
+        }
 
         // 클리핑 컨텍스트 복원
         ctx.restore();
@@ -1057,6 +1104,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                 return;
             }
             hoveredTradeRef.current = trade;
+            container.classList.toggle('on-trade', !!trade);
             setHoveredTrade(trade ? {trade, x: hoverPosRef.current.x, y: hoverPosRef.current.y} : null);
         };
 
@@ -1112,14 +1160,27 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
 
         container.addEventListener('mousemove', handleMouseMove);
         container.addEventListener('mouseleave', handleMouseLeave);
+
+        // 거래 선을 누르면 거래 메뉴, 빈 곳을 누르면 표시 해제
+        const offClick = onStillClick(container, event => {
+            const trade = hoveredTradeRef.current;
+            if (trade) {
+                openTradeMenu(Number(trade["거래 번호"]), event.clientX, event.clientY, 'Chart');
+            } else {
+                onUnmark();
+            }
+        });
+
         return () => {
+            offClick();
+            container.classList.remove('on-trade');
             container.removeEventListener('mousemove', handleMouseMove);
             container.removeEventListener('mouseleave', handleMouseLeave);
             if (frame) {
                 cancelAnimationFrame(frame);
             }
         };
-    }, [containerRef, placeTooltip]);
+    }, [containerRef, placeTooltip, onUnmark]);
 
     // 거래가 바뀌면 그리기 전에(같은 프레임) 크기를 재서 위치 잡음
     useLayoutEffect(() => {
@@ -1234,6 +1295,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                             <div className="tm-col-sep"/>
                             <div className="bb-ctip-b">{renderColumn(entries.slice(mid))}</div>
                         </div>
+                        <div className="bb-ctip-go">클릭해서 이동</div>
                     </div>
                 );
             })()}

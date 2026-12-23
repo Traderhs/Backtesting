@@ -95,6 +95,7 @@ export interface OverviewExtras {
     holdWin: number;             // 수익 거래 평균 보유 시간 (초)
     holdLoss: number;            // 손실 거래 평균 보유 시간 (초)
     mddTrough: Date | null;      // 최대 낙폭 저점
+    mddNo?: number;              // 저점을 만든 거래 번호
     mddRecovery: Date | null;    // 저점 이후 회복 시점 (없으면 null)
     months: { year: number; month: number; n: number }[];   // 월별 진입 횟수
     symbols: { name: string; count: number; wins: number; net: number }[];
@@ -345,6 +346,7 @@ export const computeExtras = (trades: any[]): OverviewExtras | null => {
         holdWin: hold.win[1] ? hold.win[0] / hold.win[1] : 0,
         holdLoss: hold.loss[1] ? hold.loss[0] / hold.loss[1] : 0,
         mddTrough,
+        mddNo: troughIdx >= 0 ? safeNumber(actual[troughIdx]["거래 번호"]) : undefined,
         mddRecovery,
         months,
         symbols: [...symMap.values()].sort((a, b) => b.net - a.net),

@@ -7,6 +7,8 @@ export interface LeverageMetricsResult {
     min: string;
     maxTime: string;    // 최대 · 최소 레버리지로 처음 진입한 시각 (없으면 '-')
     minTime: string;
+    maxNo?: number;     // 그 거래 번호
+    minNo?: number;
 }
 
 export const calculateLeverageMetrics = (
@@ -49,22 +51,28 @@ export const calculateLeverageMetrics = (
     const min = Math.min(...leverages);
 
     // 같은 레버리지가 여러 번이면 가장 이른 진입 (시각은 'YYYY-MM-DD HH:MM:SS' 라 글자 순 = 시간 순)
-    const firstTimeOf = (target: number) => {
+    const firstOf = (target: number) => {
         let first = '-';
+        let firstNo: number | undefined;
         uniqueTradeLeverages.forEach((leverage, no) => {
             const time = entryTimes.get(no);
             if (leverage === target && time && (first === '-' || time < first)) {
                 first = time;
+                firstNo = no;
             }
         });
-        return first;
+        return {time: first, no: firstNo};
     };
+    const atMax = firstOf(max);
+    const atMin = firstOf(min);
 
     return {
         average: (Math.round(average * 100) / 100).toString(),
         max: Math.round(max).toString(),
         min: Math.round(min).toString(),
-        maxTime: firstTimeOf(max),
-        minTime: firstTimeOf(min)
+        maxTime: atMax.time,
+        minTime: atMin.time,
+        maxNo: atMax.no,
+        minNo: atMin.no
     };
 };
