@@ -2577,10 +2577,10 @@ optional<FillInfo> OrderHandler::CheckPendingLitExit(
       const auto& symbol_info = symbol_info_[symbol_idx];
       LogFormattedInfo(INFO_L,
                        format("LIT [{}] 주문 (주문가 {} | 주문량 {})",
-                              lit_exit->GetEntryName(),
-                              ToFixedString(lit_exit->GetEntryOrderPrice(),
+                              lit_exit->GetExitName(),
+                              ToFixedString(lit_exit->GetExitOrderPrice(),
                                             symbol_info.GetPricePrecision()),
-                              ToFixedString(lit_exit->GetEntryOrderSize(),
+                              ToFixedString(lit_exit->GetExitOrderSize(),
                                             symbol_info.GetQtyPrecision())),
                        __FILE__, __LINE__);
     }
