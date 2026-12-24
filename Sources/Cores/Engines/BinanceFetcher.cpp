@@ -614,6 +614,8 @@ void BinanceFetcher::FetchFundingRates(
   const auto& funding_rates =
       FetchContinuousFundingRates(funding_rates_url_, params).get();
 
+  RET_IF_STOP_REQUESTED()
+
   // 펀딩 비율 데이터가 비어있으면 처리 중단
   if (funding_rates.empty()) {
     logger_->Log(ERROR_L, "펀딩 비율 데이터가 비어있습니다. 처리를 중단합니다.",
