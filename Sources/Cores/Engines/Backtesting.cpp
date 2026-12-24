@@ -181,6 +181,13 @@ void Backtesting::RunServer() {
         getline(iss, json_str);
 
         RunSingleBacktesting(json_str);
+
+        // 실행 준비 중에 중지되면 바로 반환되므로,
+        // 펀딩 비율과 로그가 다음 실행에 남지 않도록 엔진 코어 초기화
+        // (추가한 바 데이터는 유지)
+        if (IsStopRequested()) {
+          ResetCores();
+        }
       } else if (cmd == "fetchOrUpdateBarData") {
         string json_str;
         getline(iss, json_str);
