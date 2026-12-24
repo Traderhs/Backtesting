@@ -222,6 +222,13 @@ void Backtesting::RunSingleBacktesting(const string& json_str) {
 
     const json& json_config = json::parse(json_str);
 
+    // 바 데이터 초기화 및 추가 요청은 설정이 바뀐 실행에만 전달되므로,
+    // 먼저 중지되거나 오류가 발생해도 바 데이터를 모두 추가할 때까지 유지
+    static bool clear_and_add_bar_data = false;
+    if (json_config.at("clearAndAddBarData").get<bool>()) {
+      clear_and_add_bar_data = true;
+    }
+
     // 백테스팅 시작 시각 설정
     const int64_t start_ms =
         json_config.at("backtestingStartTime").get<int64_t>();
@@ -405,8 +412,8 @@ void Backtesting::RunSingleBacktesting(const string& json_str) {
     // 서버에서 바 데이터 초기화 및 추가를 요청하거나,
     // 이전 바 데이터 추가 중 오류 발생 시 바 데이터를 초기화하고 다시 추가
     // 초기 추가는 무조건 바 데이터 추가
-    if (json_config.at("clearAndAddBarData").get<bool>() ||
-        bar_data_adding_error_occurred || is_first_adding) {
+    if (clear_and_add_bar_data || bar_data_adding_error_occurred ||
+        is_first_adding) {
       // 초기 추가가 아닐 때만 바 데이터 초기화
       if (!is_first_adding) {
         if (!bar_data_adding_error_occurred) {
@@ -477,6 +484,8 @@ void Backtesting::RunSingleBacktesting(const string& json_str) {
             return;
           }
         }
+
+        clear_and_add_bar_data = false;
       } catch (const std::exception& e) {
         // 바 데이터 추가 중 발생한 오류는 다음 실행 때
         // 바 데이터를 강제로 초기화하도록 설정
