@@ -116,12 +116,14 @@ void Analyzer::AddTrade(Trade& new_trade, const int exit_count) {
   } else {
     // 두 번째 분할 청산 거래부터는 첫 분할 청산 거래의 진입 거래 번호가
     // 거래 번호가 됨
+    //
+    // 같은 심볼에서 같은 이름의 진입은 동시에 하나만 보유할 수 있으므로,
+    // 심볼과 진입 이름이 같은 마지막 거래가 같은 진입의 거래
+    // (진입 가격은 다른 진입과 합쳐지면 바뀌므로 비교하지 않음)
     int trade_num = 1;
     for (const auto& trade : ranges::reverse_view(trade_list_)) {
-      if (trade.GetEntryName() == new_trade.GetEntryName() &&
-          IsEqual(trade.GetLeverage(), new_trade.GetLeverage()) &&
-          IsEqual(trade.GetEntryPrice(), new_trade.GetEntryPrice()) &&
-          IsEqual(trade.GetEntrySize(), new_trade.GetEntrySize())) {
+      if (trade.GetSymbolName() == new_trade.GetSymbolName() &&
+          trade.GetEntryName() == new_trade.GetEntryName()) {
         trade_num = trade.GetTradeNumber();
         break;
       }
