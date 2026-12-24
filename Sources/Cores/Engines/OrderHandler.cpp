@@ -2138,7 +2138,12 @@ void OrderHandler::ExecuteExit(const shared_ptr<Order>& exit_order,
   // 사용 가능 자금이 없는 상태에서 펀딩비로 할당 마진까지 모두 소진하면
   // 지갑 자금이 $0이므로, 수수료를 먼저 차감하면 수익 중인 포지션인데도
   // 지갑 자금 부족 예외로 백테스팅이 중단됨
-  const auto exit_fee = exit_order->GetExitFee();
+  //
+  // 파산 포지션은 마진을 모두 잃어 수수료를 낼 마진이 없으므로,
+  // 다른 포지션의 마진을 침범하지 않도록 사용 가능 자금까지만 차감
+  const auto exit_fee = min(exit_order->GetExitFee(),
+                            max(engine_->GetAvailableBalance(), 0.0));
+  exit_order->SetExitFee(exit_fee);
   engine_->DecreaseWalletBalance(exit_fee);
 
   // 수수료 차감 로그
@@ -2155,9 +2160,11 @@ void OrderHandler::ExecuteExit(const shared_ptr<Order>& exit_order,
     // 파산 포지션이거나, 잔여 마진 + 실현 손익이 0 이하인 경우에는
     // 강제 청산 수수료는 보험 기금에서 충당
     // -> PnL이 양수여도 펀딩비 부족으로 강제 청산 당할 수 있음
-    if (!is_bankruptcy_position && IsGreater(left_margin + realized_pnl, 0.0)) {
+    const double left_margin_after_exit =
+        min(left_margin + realized_pnl, engine_->GetAvailableBalance());
+
+    if (!is_bankruptcy_position && IsGreater(left_margin_after_exit, 0.0)) {
       double real_liquidation_fee;
-      const double left_margin_after_exit = left_margin + realized_pnl;
 
       if (IsGreaterOrEqual(liquidation_fee, left_margin_after_exit)) {
         // 계산된 강제 청산 수수료가 PnL 정산 후 잔여 마진보다 많다면 잔여
