@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from "react";
-import {IChartApi} from "lightweight-charts";
+import {flushSync} from "react-dom";
+import type {IChartApi, MouseEventParams} from "lightweight-charts";
 import "./PriceAxisTooltip.css";
 import {axisLabelTop} from "@/Components/Common/ChartAxis";
 
@@ -7,13 +8,15 @@ interface PriceAxisTooltipProps {
     chart: IChartApi | null;
     containerRef: React.RefObject<HTMLDivElement | null>;
     pricePrecision: number;
+    timeframe: string; // 차트에 올려 둔 봉의 타임프레임
 }
 
-const PriceAxisTooltip: React.FC<PriceAxisTooltipProps> = ({chart, containerRef, pricePrecision}) => {
+const PriceAxisTooltip: React.FC<PriceAxisTooltipProps> = ({chart, containerRef, pricePrecision, timeframe}) => {
     const tooltipRef = useRef<HTMLDivElement>(null);
     const [visible, setVisible] = useState<boolean>(false);
     const [tooltipText, setTooltipText] = useState<string>("");
     const [tooltipPosition, setTooltipPosition] = useState({top: 0, left: 0});
+    const rereadRef = useRef<(() => void) | null>(null); // 마지막 십자선 자리의 가격을 다시 읽음
 
     useEffect(() => {
         if (!chart || !containerRef.current) {
@@ -27,7 +30,9 @@ const PriceAxisTooltip: React.FC<PriceAxisTooltipProps> = ({chart, containerRef,
         }
 
         // crosshair 이벤트
+        let last: MouseEventParams | null = null;
         const onCrosshairMove = (param: any) => {
+            last = param;
             if (!tooltipRef.current || !containerRef.current) {
                 console.warn("[PriceAxisTooltip] 툴팁 또는 컨테이너 참조 없음");
                 return;
@@ -200,12 +205,22 @@ const PriceAxisTooltip: React.FC<PriceAxisTooltipProps> = ({chart, containerRef,
             }
         };
 
+        rereadRef.current = () => last && onCrosshairMove(last);
         chart.subscribeCrosshairMove(onCrosshairMove);
 
         return () => {
+            rereadRef.current = null;
             chart.unsubscribeCrosshairMove(onCrosshairMove);
         };
     }, [chart, containerRef, pricePrecision]);
+
+    // 타임프레임이 바뀌면 가격 축 범위도 바뀜: 차트가 새 범위로 그린 바로 뒤에 같은 자리의 가격으로
+    //   (마우스가 차트 위에 멈춰 있으면 십자선 알림이 오지 않음)
+    useEffect(() => {
+        const frame = requestAnimationFrame(() => flushSync(() => rereadRef.current?.()));
+
+        return () => cancelAnimationFrame(frame);
+    }, [timeframe]);
 
     return (
         <div

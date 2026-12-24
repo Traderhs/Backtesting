@@ -18,6 +18,8 @@ export interface ChartDataResponse {
     result?: string;
     resultVersion?: number;
     error?: string;
+    atStart?: boolean;  // 전체 기간의 처음 · 끝까지 담았는지 (전략의 타임프레임이 아닌 봉만)
+    atEnd?: boolean;
     candleData: CandleData[];
     indicatorResults: ChartIndicatorResult[];
 }
@@ -86,8 +88,19 @@ export function decodeChartData(buffer: ArrayBuffer): ChartDataResponse {
         result: header.result,
         resultVersion: header.resultVersion,
         error: header.error,
+        atStart: header.atStart,
+        atEnd: header.atEnd,
         candleData,
         indicatorResults
+    };
+}
+
+// 전체 기간의 처음 · 끝까지 받았으면 기간을 실제 첫 봉 · 마지막 봉의 시각으로 (상장 첫날은 첫 봉 시각이 타임프레임마다 다름)
+export function withEnds(meta: ChartMeta | null, {atStart, atEnd}: ChartDataResponse, bars: CandleData[]): ChartMeta | null {
+    return !meta || bars.length === 0 ? meta : {
+        ...meta,
+        from: atStart ? Number(bars[0].time) : meta.from,
+        to: atEnd ? Number(bars[bars.length - 1].time) : meta.to
     };
 }
 
@@ -106,9 +119,9 @@ export async function fetchChartData(payload: any, signal?: AbortSignal): Promis
     return decodeChartData(await res.arrayBuffer());
 }
 
-export async function fetchChartMeta(symbol: string, result: string, resultVersion: number): Promise<ChartMeta | null> {
+export async function fetchChartMeta(symbol: string, timeframe: string, result: string, resultVersion: number): Promise<ChartMeta | null> {
     try {
-        const qs = new URLSearchParams({symbol, result, resultVersion: String(resultVersion)});
+        const qs = new URLSearchParams({symbol, timeframe, result, resultVersion: String(resultVersion)});
         const res = await fetch(`/api/chart-meta?${qs}`);
         if (!res.ok) {
             return null;

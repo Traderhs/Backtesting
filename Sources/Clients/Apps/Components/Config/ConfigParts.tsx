@@ -1,4 +1,5 @@
 import {SymbolName} from '@/Components/Common/SymbolName';
+import {timeframeText} from '@/Components/Common/Timeframe';
 import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import type {KeyboardEvent, ReactNode, RefObject} from 'react';
 import {PrismLight as SyntaxHighlighter} from 'react-syntax-highlighter';
@@ -84,12 +85,6 @@ export const fmtMoney = (v: number) => `$${fmtNum(v)}`;
 export const fmtRate = (v: number) => `${fmtNum(v * 100)}%`;
 export const fmtCount = (v: number) => v.toLocaleString('en-US');
 
-// 타임프레임: 전략 에디터와 같은 한국어 단위 ('1m' → '1분', '1h' → '1시간', '1M' → '1개월'). 모르는 형식은 그대로
-const TF_UNIT: Record<string, string> = {s: '초', m: '분', h: '시간', d: '일', w: '주', M: '개월', y: '년'};
-export const fmtTf = (tf: string) => {
-    const m = /^(\d+)\s*([smhdwMy])$/.exec(tf.trim());
-    return m ? `${m[1]}${TF_UNIT[m[2]]}` : tf;
-};
 const TF_MS: Record<string, number> = {s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5};
 const tfMs = (tf: string) => {
     const m = /^(\d+)\s*([smhdw])$/.exec(tf.trim());
@@ -432,7 +427,7 @@ function BarRows({b, root, ranges, isOpen, toggle}: {
         <>
             <tr className={isOpen ? 'open' : undefined}>
                 <td><div className="cf-cell" data-copy=""><span>{b.kind}</span></div></td>
-                <td><div className="cf-cell"><Chip>{fmtTf(b.timeframe)}</Chip></div></td>
+                <td><div className="cf-cell"><Chip>{timeframeText(b.timeframe)}</Chip></div></td>
                 <td><div className="cf-cell"><Period start={b.start} end={b.end}/></div></td>
                 <td className="r"><div className="cf-cell"><span className="num">{fmtCount(b.count)}개</span></div></td>
                 <td className="r"><div className="cf-cell">
@@ -934,7 +929,7 @@ export const CodePage = memo(function CodePage({strategy, items, sel, onSel, roo
     const t = q.trim().toLowerCase();
     const match = (name: string, cls?: string, ...tf: string[]) => !t || `${name} ${cls ?? ''} ${tf.join(' ')}`.toLowerCase().includes(t);
     const showStrategy = !!strategy && match(strategy.name, strategy.className, '전략');
-    const shown = useMemo(() => items.filter(i => match(i.name, i.className, i.timeframe, fmtTf(i.timeframe))), [items, t]); // eslint-disable-line react-hooks/exhaustive-deps
+    const shown = useMemo(() => items.filter(i => match(i.name, i.className, i.timeframe, timeframeText(i.timeframe))), [items, t]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const keys = [...(showStrategy ? [STRATEGY_KEY] : []), ...shown.map(i => i.name)];
     const isStrategy = sel === STRATEGY_KEY && !!strategy;
@@ -973,7 +968,7 @@ export const CodePage = memo(function CodePage({strategy, items, sel, onSel, roo
                     {shown.map((it, i) => item(it.name, i + (showStrategy ? 1 : 0), <>
                         <span className="cf-nav-n"><span>{it.name}</span></span>
                         {it.plotted && <Chip tone="gold" tip="차트에 그림">플롯</Chip>}
-                        <Chip>{fmtTf(it.timeframe)}</Chip>
+                        <Chip>{timeframeText(it.timeframe)}</Chip>
                     </>))}
                 </div>
             </section>
@@ -986,7 +981,7 @@ export const CodePage = memo(function CodePage({strategy, items, sel, onSel, roo
                         <div className="cf-rows">
                             <Row label="지표 이름"><span>{ind.name}</span></Row>
                             <Row label="클래스 이름"><span className="cf-mono">{ind.className ?? '-'}</span></Row>
-                            <Row label="타임프레임"><span className="num">{fmtTf(ind.timeframe)}</span></Row>
+                            <Row label="타임프레임"><span className="num">{timeframeText(ind.timeframe)}</span></Row>
                             <PathRow label="데이터 파일" path={ind.dataPath} root={root}/>
                             <PathRow label="헤더 파일" path={ind.headerPath} root={root}/>
                             <PathRow label="소스 파일" path={ind.sourcePath} root={root}/>

@@ -803,8 +803,8 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             allTexts.sort((a, b) => a.tradeNumber - b.tradeNumber);
             // 캔들별 위/아래 스택 관리
             const candleStacks = new Map<string, { top: number; bottom: number }>();
-            // 각 텍스트의 최종 위치 계산 및 그리기
-            allTexts.forEach(textInfo => {
+            // 각 텍스트의 최종 위치 계산
+            const stackedTexts = allTexts.map(textInfo => {
                 const candleKey = `${textInfo.candleTime}`;
                 if (!candleStacks.has(candleKey)) {
                     candleStacks.set(candleKey, {top: 0, bottom: 0});
@@ -818,11 +818,23 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                     finalY = textInfo.y + 15 + (stack.bottom * 20);
                     stack.bottom++;
                 }
-                // 텍스트 그리기
-                if (isInClipArea(textInfo.x, finalY)) {
-                    ctx.font = '500 11px Geist, Pretendard, "Noto Sans KR", sans-serif';
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'middle';
+                return {...textInfo, finalY};
+            });
+
+            // 텍스트 그리기: 이미 그린 이름과 겹쳐 읽을 수 없는 이름은 뺌 (긴 타임프레임에서는 거래가 몰림)
+            //   고르고 넘어온 거래의 이름을 먼저 그림
+            const drawnTexts: Array<{ x: number; y: number; width: number }> = [];
+            const isMarked = (tradeNumber: number) => Number(tradeNumber === markedRef.current);
+            stackedTexts.sort((a, b) => isMarked(b.tradeNumber) - isMarked(a.tradeNumber));
+            ctx.font = '500 11px Geist, Pretendard, "Noto Sans KR", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            stackedTexts.forEach(({finalY, ...textInfo}) => {
+                const width = ctx.measureText(textInfo.text).width;
+                const isCovered = drawnTexts.some(drawn =>
+                    Math.abs(drawn.x - textInfo.x) < (drawn.width + width) / 2 && Math.abs(drawn.y - finalY) < 12);
+                if (!isCovered && isInClipArea(textInfo.x, finalY)) {
+                    drawnTexts.push({x: textInfo.x, y: finalY, width});
                     ctx.fillStyle = 'rgba(7, 7, 8, 0.9)';
                     ctx.fillText(textInfo.text, textInfo.x - 1, finalY - 1);
                     ctx.fillText(textInfo.text, textInfo.x + 1, finalY - 1);
@@ -1188,6 +1200,13 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
             placeTooltip();
         }
     }, [hoveredTrade, placeTooltip]);
+
+    // 타임프레임이 바뀌면 거래 선이 옮겨 가므로 떠 있던 툴팁을 거둠 (마우스를 움직이면 다시 찾음)
+    useLayoutEffect(() => {
+        hoveredTradeRef.current = null;
+        containerRef.current?.classList.remove('on-trade');
+        setHoveredTrade(null);
+    }, [candleInterval, containerRef]);
 
     // 컴포넌트 정의 시 초기화 코드 추가
     useEffect(() => {

@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from "react";
 import {flushSync} from "react-dom";
 import {IChartApi, Time} from "lightweight-charts";
-import {nearestIndexByTime} from "./ChartDataClient";
+import {lowerIndexByTime, nearestIndexByTime} from "./ChartDataClient";
 import "./TimeSlider.css";
 
 // 타임슬라이더: 받아 온 구간이 아니라 데이터 전체 기간을 가리킴
@@ -332,7 +332,7 @@ const TimeSlider: React.FC<TimeSliderProps> = ({
             return;
         }
 
-        const idx = nearestIndexByTime(data, targetTime);
+        const idx = lowerIndexByTime(data, targetTime);
         setValue(Number(data[idx].time));
         centerChartOn(Number(data[idx].time));
     }, [targetTime]);

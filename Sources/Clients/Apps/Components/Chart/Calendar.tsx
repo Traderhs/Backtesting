@@ -199,8 +199,14 @@ const Calendar: React.FC<CalendarProps> = ({
             return '00:00';
         }
 
-        return lastSelectedTime || initialTimeData.timeStr;
+        // 다른 타임프레임에서 고른 시각이면 지금 타임프레임에 있는 바로 앞 시각으로
+        const time = lastSelectedTime || initialTimeData.timeStr;
+
+        return timeOptions.filter(option => option <= time).pop() ?? time;
     };
+
+    // 시각 옵션 생성
+    const timeOptions = generateTimeOptions(timeframe);
 
     // 초기값 설정 (콘솔에 로깅)
     const initialDate = getInitialDate();
@@ -208,9 +214,6 @@ const Calendar: React.FC<CalendarProps> = ({
 
     // 타임프레임이 1d 이상인지 확인
     const isDailyOrHigher = isDailyOrHigherTimeframe(timeframe);
-
-    // 시각 옵션 생성
-    const timeOptions = generateTimeOptions(timeframe);
 
     // 상태 초기화
     const [currentMonth, setCurrentMonth] = useState<number>(initialDate.getMonth());

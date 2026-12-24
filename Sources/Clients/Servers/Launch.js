@@ -288,10 +288,10 @@ async function resolveResultBackboardPath(resultName, relativePath = '') {
 // 거래 차트: 심볼 캔들 데이터의 전체 기간
 app.get('/api/chart-meta', async (req, res) => {
     try {
-        const {symbol, result} = req.query;
+        const {symbol, timeframe, result} = req.query;
         const resultVersion = req.query.resultVersion === undefined ? undefined : Number(req.query.resultVersion);
 
-        res.json(await getChartMeta({symbol, result, resultVersion}));
+        res.json(await getChartMeta({symbol, timeframe, result, resultVersion}));
     } catch (e) {
         res.status(500).json({error: e.message});
     }

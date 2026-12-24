@@ -1,0 +1,167 @@
+/* 차트 타임프레임: 즐겨찾기 버튼 줄 + 전체 목록. 타이틀바의 옆 버튼과 같은 크기로, 바깥 상자 없이 고른 것만 바탕을 깖 */
+.tfp {
+    display: flex;
+    gap: 2px;
+}
+
+.tfp-bar {
+    position: relative;
+    display: flex;
+    gap: 2px;
+    anchor-scope: --bb-on;
+}
+
+.tfp-more {
+    display: flex;          /* 버튼이 글줄 높이에 밀리지 않게 */
+}
+
+/* 고른 것 표시: 버튼 사이를 미끄러져 이동 */
+.tfp-mark {
+    border-radius: 6px;
+    background: linear-gradient(180deg, #2c2c33, #242429);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 7%), inset 0 1px 0 rgb(255 255 255 / 5%);
+}
+
+.tfp-mark[data-slide] {
+    transition: left 240ms var(--bb-glide), width 240ms var(--bb-glide);
+}
+
+.tfp-bar button,
+.tfp-more > button {
+    position: relative;     /* 표시 위에 그림 */
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--bb-t3);
+    font-family: var(--bb-font);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.tfp-more > button {
+    width: 28px;
+    padding: 0;
+}
+
+/* 자리가 모자라 숨긴 것 (폭만 잼) */
+.tfp-bar button.off {
+    position: absolute;
+    visibility: hidden;
+}
+
+.tfp-bar button > span,
+.tfp-list .nm > span {
+    text-box: trim-both cap alphabetic;
+}
+
+.tfp-bar button:hover,
+.tfp-more > button:hover,
+.tfp-more > button[aria-expanded='true'] {
+    background: var(--bb-ghost-hover);
+    color: var(--bb-t1);
+}
+
+.tfp-bar button:active,
+.tfp-more > button:active {
+    background-image: var(--bb-press);
+}
+
+.tfp-bar button.on {
+    background: transparent;
+    color: var(--bb-t1);
+}
+
+.tfp-bar button:focus-visible,
+.tfp-more > button:focus-visible {
+    outline: 2px solid var(--bb-focus);
+    outline-offset: 1px;
+}
+
+/* 받는 중: 잠깐이면 보이지 않게 조금 있다가 나타남 */
+.tfp-ring {
+    box-sizing: border-box;
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgb(255 255 255 / 12%);
+    border-radius: 50%;
+    animation: spin 1s linear infinite, tfp-ring-in 150ms 250ms both;
+    border-top-color: var(--bb-gold);
+}
+
+@keyframes tfp-ring-in {
+    from {
+        opacity: 0;
+    }
+}
+
+/* 전체 목록 */
+.bb-dd-list.tfp-list {
+    min-width: 172px;
+    max-height: 680px;      /* 전체가 스크롤 없이 들어가는 높이 */
+}
+
+.tfp-list .bb-opt {
+    height: 30px;
+    padding-right: 8px;
+}
+
+.tfp-list .bb-opt .nm {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+}
+
+.tfp-own {
+    margin-bottom: 1px;
+    color: var(--bb-t3);
+    font-size: 11.5px;
+    font-weight: 400;
+}
+
+.tfp-star {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    align-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--bb-t4);
+    cursor: pointer;
+}
+
+.tfp-star:hover {
+    background: var(--bb-ghost-hover);
+}
+
+.tfp-star:active {
+    background-image: var(--bb-press);
+}
+
+.bb-opt.active .tfp-star {
+    color: var(--bb-t3);
+}
+
+.bb-opt.active .tfp-star:hover {
+    color: var(--bb-t1);
+}
+
+.tfp-list .bb-opt .tfp-star[aria-pressed='true'] {
+    color: var(--bb-gold);
+}
+
+.tfp-star[aria-pressed='true'] svg {
+    fill: currentcolor;
+}

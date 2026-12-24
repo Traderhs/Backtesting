@@ -1,5 +1,5 @@
 import {SymbolName} from '@/Components/Common/SymbolName';
-import React, {useEffect, useRef, useState} from "react";
+import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {IChartApi} from "lightweight-charts";
 import {useLogo} from "@/Contexts/LogoContext";
 import "./TopInfo.css";
@@ -26,24 +26,23 @@ interface TopInfoProps {
     symbol: string;
     chart: IChartApi | null;
     candleDataRef: React.RefObject<CandleData[]>; // 받아 온 캔들 구간 (참조)
-    candleVersion: number;
     pricePrecision: number;
     containerRef: React.RefObject<HTMLDivElement | null>;
     config: any;
     busy?: boolean; // 차트 로딩 중: 심볼 선택 막음
+    timeframe: string; // 차트에 올려 둔 봉의 타임프레임
 }
 
 const TopInfo: React.FC<TopInfoProps> = ({
                                              symbol,
                                              chart,
                                              candleDataRef,
-                                             candleVersion,
                                              pricePrecision,
                                              containerRef,
                                              config,
-                                             busy
+                                             busy,
+                                             timeframe
                                          }) => {
-    const candleStickData = candleDataRef.current || [];
     // 가격 및 지표 정보를 업데이트하기 위한 상태
     const [priceInfo, setPriceInfo] = useState<string>("");
     const [indicatorInfo, setIndicatorInfo] = useState<string>("");
@@ -305,6 +304,10 @@ const TopInfo: React.FC<TopInfoProps> = ({
         };
     }, [chart]);
 
+    // 십자선이 마지막으로 가리킨 가로 자리 · 그 봉의 정보를 보여 주는 함수
+    const hoverXRef = useRef<number | null>(null);
+    const showBarRef = useRef<((time: number) => void) | null>(null);
+
     // 차트의 crosshair 이벤트에 구독하여 현재 캔들 데이터를 기반으로 정보를 업데이트
     useEffect(() => {
         if (!chart) return;
@@ -315,13 +318,21 @@ const TopInfo: React.FC<TopInfoProps> = ({
                 return;
             }
 
+            hoverXRef.current = param.point.x;
+            showBar(Number(param.time));
+        };
+
+        // 그 봉의 가격 · 지표 값 표시
+        const showBar = (time: number) => {
+            const candleStickData = candleDataRef.current || [];
+
             // 캔들 데이터가 비어있는지 확인
             if (candleStickData.length === 0) {
                 return;
             }
 
             // crosshair의 time과 일치하는 캔들 인덱스 찾기 (없으면 마지막 캔들 사용) — 이진 탐색
-            let currentIndex = indexOfTime(candleStickData, Number(param.time));
+            let currentIndex = indexOfTime(candleStickData, time);
             if (currentIndex === -1) {
                 currentIndex = candleStickData.length - 1;
             }
@@ -417,7 +428,7 @@ const TopInfo: React.FC<TopInfoProps> = ({
                     let valueColor = C_TEXT; // 기본
 
                     // 현재 커서의 time에 해당하는 데이터를 찾음 (이진 탐색)
-                    const hit = indexOfTime(dataArr, Number(param.time));
+                    const hit = indexOfTime(dataArr, time);
                     if (hit >= 0) {
                         const i = hit;
 
@@ -520,8 +531,10 @@ const TopInfo: React.FC<TopInfoProps> = ({
             }
         };
 
+        showBarRef.current = showBar;
         chart.subscribeCrosshairMove(onCrosshairMove);
         return () => {
+            showBarRef.current = null;
             chart.unsubscribeCrosshairMove(onCrosshairMove);
 
             // 페인 인디케이터 DIV 정리
@@ -532,7 +545,16 @@ const TopInfo: React.FC<TopInfoProps> = ({
             });
             window.paneIndicatorDivs = {};
         };
-    }, [chart, candleVersion, pricePrecision, containerRef]);
+    }, [chart, pricePrecision, containerRef]);
+
+    // 타임프레임이 바뀌면 마지막으로 가리킨 자리에 새로 온 봉으로 (고르는 동안 마우스가 차트 밖에 있어 십자선 알림이 오지 않음)
+    useLayoutEffect(() => {
+        const bars = candleDataRef.current || [];
+        const index = chart && hoverXRef.current !== null ? chart.timeScale().coordinateToLogical(hoverXRef.current) : null;
+        if (index !== null && bars.length > 0) {
+            showBarRef.current?.(Number(bars[Math.max(0, Math.min(bars.length - 1, Math.round(index)))].time));
+        }
+    }, [timeframe]);
 
     return (
         <div className="top-info">

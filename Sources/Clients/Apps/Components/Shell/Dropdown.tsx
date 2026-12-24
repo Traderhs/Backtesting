@@ -1,4 +1,4 @@
-import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import React, {Fragment, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Check} from 'lucide-react';
 import {scrollListTo} from './scrollList';
 import {useFloat} from './useFloat';
@@ -21,11 +21,20 @@ function opensUp(b: { top: number, bottom: number }, h: number) {
     return h > below && below < Math.min(h, DD_MIN) && above > below;
 }
 
+// 배치 기준 상자 안에서의 자리 (소수점까지, 스크롤과 무관)
+function spotOf(el: HTMLElement) {
+    const r = el.getBoundingClientRect();
+    const base = el.offsetParent;
+    const b = base?.getBoundingClientRect();
+    return {x: r.left - (b?.left ?? 0) + (base?.scrollLeft ?? 0), y: r.top - (b?.top ?? 0) + (base?.scrollTop ?? 0)};
+}
+
 export interface DropdownOption<T> {
     value: T;
     label: React.ReactNode;
     disabled?: boolean;
     extra?: React.ReactNode; // 항목 오른쪽 부가 버튼 (예: 삭제)
+    head?: string; // 이 항목부터 시작하는 묶음의 이름
 }
 
 export interface DropdownProps<T> {
@@ -76,6 +85,7 @@ export default function Dropdown<T>({
     const btnRef = useRef<HTMLButtonElement | null>(null);
     const listRef = useRef<HTMLDivElement | null>(null);
     const popRef = useRef<HTMLDivElement | null>(null);
+    const spotRef = useRef({x: 0, y: 0, dx: 0});    // 연 순간의 버튼 자리 · 목록을 창 안으로 당긴 거리
     const hoverRef = useRef(false); // 마지막 강조 변경이 마우스에서 왔는지
     const idRef = useRef(`bb-dd-${Math.random().toString(36).slice(2, 9)}`);
 
@@ -111,15 +121,17 @@ export default function Dropdown<T>({
 
     // 열 때: 창 아래로 넘치면 남은 높이까지만 (아래가 너무 좁고 위가 더 넓으면 위로 엶), 옆으로 넘치면 안으로 당김
     useLayoutEffect(() => {
+        const wrap = wrapRef.current;
         const pop = popRef.current;
         const btn = btnRef.current;
-        if (!open || !pop || !btn) {
+        if (!open || !wrap || !pop || !btn) {
             return;
         }
 
         const fit = () => {
             pop.style.maxHeight = '';
             pop.style.marginLeft = '';
+            pop.style.marginTop = '';
             pop.classList.remove('up');
             // 여는 움직임에 흔들리지 않게 크기는 offset 값으로
             const b = btn.getBoundingClientRect();
@@ -136,12 +148,28 @@ export default function Dropdown<T>({
             const r = pop.getBoundingClientRect();
             const dx = r.right > window.innerWidth - DD_PAD ? window.innerWidth - DD_PAD - r.right : 0;
             pop.style.marginLeft = dx ? `${dx}px` : '';
+            spotRef.current = {...spotOf(wrap), dx};
         };
         fit();
         window.addEventListener('resize', fit);
 
         return () => window.removeEventListener('resize', fit);
     }, [open, options.length, loading]);
+
+    // 떠 있는 동안 옆 버튼이 늘거나 줄어 누른 버튼이 밀려도 목록은 연 자리에 그대로 (예: 목록의 별로 즐겨찾기를 켬)
+    useLayoutEffect(() => {
+        const wrap = wrapRef.current;
+        const pop = popRef.current;
+        if (!shown || !wrap || !pop) {
+            return;
+        }
+
+        const now = spotOf(wrap);
+        const left = Math.round((spotRef.current.dx + spotRef.current.x - now.x) * 100) / 100;
+        const top = Math.round((spotRef.current.y - now.y) * 100) / 100;
+        pop.style.marginLeft = left ? `${left}px` : '';
+        pop.style.marginTop = top ? `${top}px` : '';
+    });
 
     // 닫혀 있을 때: 열면 위로 갈지 미리 알아 화살표 방향을 맞춤
     //   (스크롤 · 창 크기마다 재지 않고, 아래 남은 자리 경계를 넘을 때만 IntersectionObserver 가 알려 줌)
@@ -306,27 +334,29 @@ export default function Dropdown<T>({
                             const selected = i === selectedIndex;
 
                             return (
-                                <div
-                                    key={String(o.value)}
-                                    id={`${idRef.current}-${i}`}
-                                    data-idx={i}
-                                    role="option"
-                                    aria-selected={selected}
-                                    aria-disabled={o.disabled || undefined}
-                                    className={`bb-opt${i === active ? ' active' : ''}${selected ? ' selected' : ''}${o.disabled ? ' disabled' : ''}`}
-                                    onMouseMove={() => {
-                                        if (i !== active && !o.disabled) {
-                                            hoverRef.current = true;
-                                            setActive(i);
-                                        }
-                                    }}
-                                    onMouseDown={(e) => e.preventDefault()}
-                                    onClick={() => pick(i)}
-                                >
-                                    <span className="nm">{o.label}</span>
-                                    {o.extra}
-                                    <Check size={14} className="ck" aria-hidden="true"/>
-                                </div>
+                                <Fragment key={String(o.value)}>
+                                    {o.head && <div className="bb-opt-head"><span>{o.head}</span></div>}
+                                    <div
+                                        id={`${idRef.current}-${i}`}
+                                        data-idx={i}
+                                        role="option"
+                                        aria-selected={selected}
+                                        aria-disabled={o.disabled || undefined}
+                                        className={`bb-opt${i === active ? ' active' : ''}${selected ? ' selected' : ''}${o.disabled ? ' disabled' : ''}`}
+                                        onMouseMove={() => {
+                                            if (i !== active && !o.disabled) {
+                                                hoverRef.current = true;
+                                                setActive(i);
+                                            }
+                                        }}
+                                        onMouseDown={(e) => e.preventDefault()}
+                                        onClick={() => pick(i)}
+                                    >
+                                        <span className="nm">{o.label}</span>
+                                        {o.extra}
+                                        <Check size={14} className="ck" aria-hidden="true"/>
+                                    </div>
+                                </Fragment>
                             );
                         })}
                     </div>

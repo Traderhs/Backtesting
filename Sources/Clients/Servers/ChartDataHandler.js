@@ -1,7 +1,8 @@
 const fsPromises = require("fs").promises;
 const path = require("path");
-const zlib = require("zlib");
 const axios = require('axios');
+const {readColumns, getFileInfos, clearParquetCaches} = require("./ParquetReader");
+const {getBars, getBarsMeta, getBarsIndicator} = require("./ChartBars");
 
 // =====================================================================================================================
 // 로고 관련
@@ -322,101 +323,6 @@ async function initializeFallbackImage(iconDir) {
 // 캔들 및 지표 데이터 로드
 // =====================================================================================================================
 
-// 열 단위 parquet 읽기 (hyparquet, ESM 전용이라 동적 import)
-//   필요한 열만 읽어 Float64Array로 디코딩하고, 파일별 결과를 LRU로 캐시
-let hyparquetPromise = null;
-const loadHyparquet = () => hyparquetPromise ??= import("hyparquet");
-
-// hyparquet 기본 지원은 SNAPPY 뿐이라 엔진이 쓰는 나머지 압축은 Node 내장 zlib 으로 풂
-const toBytes = (buf) => new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-const PARQUET_COMPRESSORS = {
-    BROTLI: (input) => toBytes(zlib.brotliDecompressSync(input)),
-    GZIP: (input) => toBytes(zlib.gunzipSync(input)),
-    ...(typeof zlib.zstdDecompressSync === "function" ? {ZSTD: (input) => toBytes(zlib.zstdDecompressSync(input))} : {})
-};
-
-const COLUMN_CACHE_MAX = 160;              // 1분봉 파일 하나(1만 행 × 6열) ≈ 0.5MB → 최대 ≈ 80MB
-const columnCache = new Map();             // key: `${filePath}|${columns}` → {rows, cols}
-const fileInfoCache = {};
-
-function toSeconds(v) {
-    let t = Number(v);
-    if (t > 1e10) {
-        t = Math.floor(t / 1000);
-    }
-
-    return t;
-}
-
-// 열 이름 → Float64Array (null · 문자열 'NaN' → NaN, 시각 열은 초 단위)
-async function readColumns(filePath, columns, timeColumn) {
-    const key = `${filePath}|${columns.join(",")}`;
-    const cached = columnCache.get(key);
-    if (cached) {
-        columnCache.delete(key);
-        columnCache.set(key, cached);
-
-        return cached;
-    }
-
-    const {parquetRead, parquetMetadata} = await loadHyparquet();
-    const buf = await fsPromises.readFile(filePath);
-    const file = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    const metadata = parquetMetadata(file);
-    const rows = Number(metadata.num_rows);
-
-    const available = new Set(metadata.schema.map(s => s.name));
-    const missing = columns.filter(c => !available.has(c));
-    if (missing.length > 0) {
-        throw new Error(`열 없음: ${missing.join(", ")}`);
-    }
-
-    const cols = {};
-    columns.forEach(c => {
-        cols[c] = new Float64Array(rows).fill(NaN);
-    });
-
-    await parquetRead({
-        file, metadata, columns, utf8: false, compressors: PARQUET_COMPRESSORS,
-        onChunk: ({columnName, columnData, rowStart}) => {
-            const out = cols[columnName];
-            if (!out) {
-                return;
-            }
-
-            const isTime = columnName === timeColumn;
-            for (let i = 0; i < columnData.length; i++) {
-                const v = columnData[i];
-                if (v === null || v === undefined) {
-                    continue;
-                }
-
-                out[rowStart + i] = isTime ? toSeconds(v) : (typeof v === "string" ? parseFloat(v) : Number(v));
-            }
-        }
-    });
-
-    const entry = {rows, cols};
-    columnCache.set(key, entry);
-    while (columnCache.size > COLUMN_CACHE_MAX) {
-        columnCache.delete(columnCache.keys().next().value);
-    }
-
-    return entry;
-}
-
-async function clearChartDataCaches() {
-    columnCache.clear();
-
-    Object.keys(fileInfoCache).forEach(key => {
-        delete fileInfoCache[key];
-    });
-}
-
-function sortFileInfos(fileInfos) {
-    return fileInfos.sort((a, b) => a.start - b.start || a.end - b.end || a.file.localeCompare(b.file));
-}
-
 function normalizeTimeSeries(data) {
     // 파일이 시간 순이라 대부분 이미 정렬 · 중복 없음 → 확인만 하고 통과
     let sorted = true;
@@ -446,30 +352,6 @@ function normalizeTimeSeries(data) {
     });
 
     return deduped;
-}
-
-async function getFileInfos(directory) {
-    const cacheKey = path.resolve(directory);
-    if (fileInfoCache[cacheKey]) {
-        return fileInfoCache[cacheKey];
-    }
-
-    try {
-        let files = await fsPromises.readdir(directory);
-        const dirName = path.basename(directory);
-
-        files = files.filter((file) => file.endsWith(".parquet") && file !== `${dirName}.parquet`);
-        const fileInfos = files.map(file => {
-            const parts = file.slice(0, -8).split("_");
-            return {file, start: Number(parts[0]), end: Number(parts[1])};
-        }).filter(info => !isNaN(info.start) && !isNaN(info.end));
-        sortFileInfos(fileInfos);
-        fileInfoCache[cacheKey] = fileInfos;
-
-        return fileInfos;
-    } catch (err) {
-        return null;
-    }
 }
 
 // 기준 시각이 든 파일 (없으면 그 이전의 마지막 파일, 그것도 없으면 첫 파일)
@@ -597,14 +479,21 @@ async function getIndicatorDataByTimeRange(directory, timeRange, symbol) {
 
 // 심볼 캔들 데이터의 전체 기간 (타임슬라이더가 전체 기간을 가리키도록)
 async function handleLoadChartMeta(ws, msg) {
-    const {symbol, result, resultVersion} = msg;
+    const {symbol, timeframe, result, resultVersion} = msg;
     const reply = (extra) => ws.send(JSON.stringify({
-        action: "loadChartMetaResponse", requestId: msg.requestId, symbol, result, resultVersion, ...extra
+        action: "loadChartMetaResponse", requestId: msg.requestId, symbol, timeframe, result, resultVersion, ...extra
     }));
 
     const rp = await loadPathsForResult(result, resultVersion);
     if (!rp || !rp.dataPaths || !rp.dataPaths[symbol]) {
         reply({error: "캔들 데이터 경로 없음"});
+        return;
+    }
+
+    // 전략의 트레이딩 바와 다른 타임프레임
+    if (timeframe !== rp.timeframes[symbol]) {
+        const meta = await getBarsMeta(symbol, rp.dataPaths[symbol], rp.timeframes[symbol], timeframe);
+        reply(meta ?? {error: "캔들 데이터 파일 없음"});
         return;
     }
 
@@ -615,14 +504,14 @@ async function handleLoadChartMeta(ws, msg) {
     }
 
     reply({
-        from: toSeconds(fileInfos[0].start),
-        to: toSeconds(fileInfos[fileInfos.length - 1].end),
+        from: fileInfos[0].start,
+        to: fileInfos[fileInfos.length - 1].end,
         fileCount: fileInfos.length
     });
 }
 
 // Result 기반의 경로 로딩 캐시
-const resultConfigCache = {}; // { [resultName]: { ts: number, resultVersion?: number, cfgPath: string, configMtimeMs: number, configSize: number, dataPaths: {}, indicatorPaths: {} } }
+const resultConfigCache = {}; // { [resultName]: { ts: number, resultVersion?: number, cfgPath: string, configMtimeMs: number, configSize: number, dataPaths: {}, timeframes: {}, indicatorPaths: {} } }
 const RESULT_CACHE_TTL = 60 * 1000; // 1분
 
 async function loadPathsForResult(resultName, resultVersion) {
@@ -674,7 +563,7 @@ async function loadPathsForResult(resultName, resultVersion) {
         }
 
         if (configChanged) {
-            await clearChartDataCaches();
+            clearParquetCaches();
         }
 
         const _raw = await fsPromises.readFile(cfgPath, 'utf8');
@@ -686,6 +575,7 @@ async function loadPathsForResult(resultName, resultVersion) {
         const json = JSON.parse(txt);
 
         const dataPaths = {};
+        const timeframes = {};      // 트레이딩 바 타임프레임
         if (Array.isArray(json['심볼'])) {
             json['심볼'].forEach((symbol) => {
                 try {
@@ -695,6 +585,7 @@ async function loadPathsForResult(resultName, resultVersion) {
                         const posixPath = rawPath.replace(/\\/g, '/');
 
                         dataPaths[name] = posixPath.replace(/\/[^\/]*$/, '');
+                        timeframes[name] = symbol['트레이딩 바 데이터']['타임프레임'];
                     }
                 } catch (_) {
                     // 무시
@@ -726,6 +617,7 @@ async function loadPathsForResult(resultName, resultVersion) {
             configMtimeMs: cfgStat.mtimeMs,
             configSize: cfgStat.size,
             dataPaths,
+            timeframes,
             indicatorPaths
         };
         resultConfigCache[resultName] = entry;
@@ -737,7 +629,7 @@ async function loadPathsForResult(resultName, resultVersion) {
 }
 
 async function collectChartData(msg) {
-    const {symbol, indicators, fileRequest, result, resultVersion} = msg;
+    const {symbol, timeframe, indicators, fileRequest, result, resultVersion} = msg;
 
     // Result 기반 경로를 미리 캐시
     let resultPaths = null;
@@ -764,6 +656,8 @@ async function collectChartData(msg) {
     }
 
     const candleDirectory = rp.dataPaths[symbol];
+    const trading = rp.timeframes[symbol];
+    const isTrading = timeframe === trading;    // 아니면 가진 봉으로 만들거나 받아서 씀
 
     let candleDataPromise;
     if (!candleDirectory) {
@@ -771,10 +665,11 @@ async function collectChartData(msg) {
     } else if (!fileRequest || !fileRequest.type) {
         candleDataPromise = Promise.resolve({error: "캔들스틱 요청 파라미터 오류 (fileRequest)", data: []});
     } else {
-        candleDataPromise = getCandleDataByFiles(candleDirectory, fileRequest)
-            .then(data => ({data}))
+        candleDataPromise = (isTrading
+            ? getCandleDataByFiles(candleDirectory, fileRequest).then(data => ({data}))
+            : getBars(symbol, candleDirectory, trading, timeframe, fileRequest))
             .catch(err => ({
-                error: `캔들스틱 데이터(file, ${fileRequest.type}) 처리 오류: ${err && err.message ? err.message : err}`, data: []
+                error: err && err.message ? err.message : String(err), data: []
             }));
     }
 
@@ -803,7 +698,9 @@ async function collectChartData(msg) {
                 };
             }
 
-            const data = await getIndicatorDataByTimeRange(indicatorDir, indicatorTimeRange, symbol);
+            const data = isTrading
+                ? await getIndicatorDataByTimeRange(indicatorDir, indicatorTimeRange, symbol)
+                : await getBarsIndicator(symbol, indicatorDir, trading, timeframe, candleResult.data);
 
             return {indicatorName, data};
         } catch (err) {
@@ -824,6 +721,9 @@ async function collectChartData(msg) {
             symbol,
             result,
             resultVersion,
+            error: candleResult.error,
+            atStart: candleResult.atStart,
+            atEnd: candleResult.atEnd,
             candleData: candleResult.data || [],
             indicatorResults: filteredIndicatorResults,
         };
@@ -895,6 +795,8 @@ async function buildChartDataBinary(msg) {
         result: response.result,
         resultVersion: response.resultVersion,
         error: response.error,
+        atStart: response.atStart,
+        atEnd: response.atEnd,
         n,
         indicators: indicatorHeaders
     }), "utf8");

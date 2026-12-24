@@ -1,4 +1,4 @@
-import {lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
+import {lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {useWebSocket, WebSocketProvider} from '@/Components/Server/WebSocketContext';
 import ServerAlert from "@/Components/Server/ServerAlert.tsx";
 import {installSmoothScroll} from "@/Components/Common/SmoothScroll";
@@ -7,6 +7,7 @@ import {LogoProvider, useLogo} from "@/Contexts/LogoContext";
 import {ResultsProvider, useResults} from '@/Contexts/ResultsContext';
 import Sidebar from "@/Components/Sidebar/Sidebar";
 import TitleBar from "@/Components/Window/TitleBar";
+import TimeframePicker from "@/Components/Chart/TimeframePicker";
 import FilterPanel from "@/Components/Shell/FilterPanel";
 import {type SymbolConfig, symbolChartConfig} from '@/Components/Shell/ScreenTabs';
 import type {TradeSpot} from '@/Components/Common/TradeLink';
@@ -62,6 +63,7 @@ function FilterTitleBar(props: {
     showFilterButton: boolean;
     filterOpen: boolean;
     onToggleFilter: () => void;
+    children?: ReactNode;
 }) {
     const {allTrades, filteredTrades} = useTradeData();
 
@@ -97,6 +99,12 @@ function AppContent() {
         pricePrecision: number;
     } | null>(null);
     const [isChartLoading, setIsChartLoading] = useState(false);
+    // 차트에서 고른 타임프레임: 심볼을 바꿔도 그대로, 다른 결과를 열면 다시 전략의 타임프레임
+    const chartResult = `${selectedResult || 'no-result'}::${selectedResultVersion}`;
+    const [chartView, setChartView] = useState<{ result: string; timeframe: string } | null>(null);
+    const chartTimeframe = (chartView?.result === chartResult ? chartView.timeframe : chartConfig?.timeframe) ?? '';
+    const pickTimeframe = (timeframe: string) => setChartView({result: chartResult, timeframe});
+    const [isTimeframeLoading, setIsTimeframeLoading] = useState(false); // 고른 타임프레임의 봉을 받는 중
     const [config, setConfig] = useState<any>(null);
     // 거래 메뉴로 고르고 넘어온 거래 (그 화면이 옮기고 나면 비움)
     const [picked, setPicked] = useState<{ Chart?: TradeSpot; TradeList?: TradeSpot }>({});
@@ -386,6 +394,14 @@ function AppContent() {
                     // 성공 시 상태 업데이트
                     setConfig(data);
                     setConfigResult(selectedResult);
+                    // 열어 둔 차트는 같은 심볼을 새 결과의 설정으로 (없는 심볼이면 첫 심볼)
+                    setChartConfig(prev => {
+                        const symbols: SymbolConfig[] = data['심볼'] ?? [];
+                        const symbol = prev && (symbols.find(s => s['심볼 이름'] === prev.symbol) ?? symbols[0]);
+                        const next = symbol && symbolChartConfig(symbol);
+
+                        return next && JSON.stringify(next) !== JSON.stringify(prev) ? next : prev;
+                    });
 
                     // config 로딩 후 window.indicatorPaths 전역 공유
                     (window as any).indicatorPaths = {};
@@ -567,7 +583,16 @@ function AppContent() {
                     showFilterButton={Boolean(selectedResult) && FILTER_TABS.includes(tab)}
                     filterOpen={filterPanelOpen}
                     onToggleFilter={() => setFilterExpanded(v => !v)}
-                />
+                >
+                    {tab === "Chart" && selectedResult && chartConfig && (
+                        <TimeframePicker
+                            value={chartTimeframe}
+                            own={chartConfig.timeframe}
+                            loading={isTimeframeLoading}
+                            onPick={pickTimeframe}
+                        />
+                    )}
+                </FilterTitleBar>
 
                 <div className="bb-body">
             <main
@@ -650,9 +675,12 @@ function AppContent() {
                             <TradeDataScope deferred={tab !== "Chart"}>
                                 <Suspense fallback={<LoadingSpinner/>}>
                                     <Chart
-                                        key={`${chartConfig.symbol}::${chartConfig.timeframe}::${selectedResult || 'no-result'}::${selectedResultVersion}`}
+                                        key={`${chartConfig.symbol}::${chartResult}`}
                                         symbol={chartConfig.symbol}
-                                        timeframe={chartConfig.timeframe}
+                                        timeframe={chartTimeframe}
+                                        tradingTimeframe={chartConfig.timeframe}
+                                        onTimeframeChange={pickTimeframe}
+                                        onTimeframeLoading={setIsTimeframeLoading}
                                         priceStep={chartConfig.priceStep}
                                         pricePrecision={chartConfig.pricePrecision}
                                         config={config}

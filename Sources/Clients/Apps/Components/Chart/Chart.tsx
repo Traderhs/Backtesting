@@ -1,5 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {flushSync} from 'react-dom';
 import {useWebSocket} from '../Server/WebSocketContext';
+import ServerAlert from '../Server/ServerAlert';
 import {createChart, CrosshairMode, IChartApi, LineStyle, MismatchDirection} from 'lightweight-charts';
 import {attachPriceAxisShrink} from '@/Components/Common/ChartAxis';
 import IndicatorSeriesContainer from './IndicatorSeriesContainer';
@@ -10,11 +12,13 @@ import PriceAxisTooltip from "./PriceAxisTooltip";
 import TradeMarkers from "./TradeMarkers";
 import CandleStickRenderer, {CandleData} from './CandleStickRenderer';
 import Calendar from './Calendar';
+import {type BarRange, type ChartPlace, fills, overrun, placeOf, rangeOf, timeAt} from './ChartPlace';
+import {timeframeSeconds} from '@/Components/Common/Timeframe';
 import LoadingSpinner from '@/Components/Common/LoadingSpinner';
 import type {TradeSpot} from '@/Components/Common/TradeLink';
 import NoDataMessage from '@/Components/Common/NoDataMessage';
 import '@/Components/Common/LoadingSpinner.css';
-import {ChartDataResponse, ChartMeta, fetchChartData, fetchChartMeta} from './ChartDataClient';
+import {ChartDataResponse, ChartMeta, fetchChartData, fetchChartMeta, lowerIndexByTime, withEnds} from './ChartDataClient';
 
 // 메인 차트 stretchFactor 계산 (페인 개수에 따라 변화)
 // 페인 1개: 메인 75%, 페인 25% -> stretchFactor 비율 3:1
@@ -155,6 +159,20 @@ const EXTEND_BARS = 10000 * EXTEND_FILES;
 // 처음 · 점프 로딩 파일 수: 처음은 앞 3개, 점프는 목표 파일 + 앞뒤 1개씩
 const WINDOW_LOAD_FILES = 3;
 
+// 이동: 전략의 타임프레임은 목표 시각이 든 파일 + 앞뒤 1개씩, 그 밖에는 목표 시각의 양쪽으로 bars개씩 (도착 후 양쪽으로 바로 스크롤 가능)
+const JUMP_BARS = 5000;
+const requestAround = (time: number, bars: number) => ({
+    type: 'around',
+    referenceTime: Math.round(time),
+    before: (WINDOW_LOAD_FILES - 1) / 2,
+    after: (WINDOW_LOAD_FILES - 1) / 2,
+    bars
+});
+
+// 앞뒤로 더 받지 못했을 때 다시 받아 보기까지 · 이어진 실패로 보고 다시 알리지 않는 사이 (ms)
+const RETRY_MS = 10000;
+const FAILING_MS = 60000;
+
 // 시간축 맨 끝 번호를 찾을 때 쓰는 먼 미래 시각 (가장 가까운 번호 = 마지막 번호)
 const FAR_FUTURE_TIME = 4e9;
 
@@ -168,12 +186,21 @@ interface ChartBank {
     ind: IndicatorDataMap;
 }
 
-interface ChartSnapshot {
-    candles: CandleData[]; // 차트에 올라가 있던 창
-    indicators: IndicatorDataMap;
+interface OpenedBars {
     bank: ChartBank; // 메모리에 받아 둔 전체
     meta: ChartMeta | null;
-    range: { from: number; to: number } | null;
+}
+
+interface ChartSnapshot extends OpenedBars {
+    candles: CandleData[]; // 차트에 올라가 있던 창
+    indicators: IndicatorDataMap;
+    range: BarRange | null;
+}
+
+// 자리를 잡아 연 창
+interface ChartView extends ChartSnapshot {
+    range: BarRange;
+    asked: ChartPlace;      // 보려던 자리 (데이터가 짧으면 range는 거기서 밀림)
 }
 
 const chartSnapshots = new Map<string, ChartSnapshot>();
@@ -198,14 +225,14 @@ function saveChartSnapshot(key: string, snap: ChartSnapshot) {
     }
 }
 
+// 차트에 그리는 지표 이름
+const plottedIndicators = (config: any): string[] => (config?.['지표'] || [])
+    .filter((i: any) => i['플롯']?.['플롯 종류'] !== '비활성화' && i['데이터 경로'])
+    .map((i: any) => i['지표 이름']);
+
 // 보관 키: 결과 · 버전 · 심볼 · 타임프레임 · 켜진 지표 목록
 function chartSnapshotKey(result: string, resultVersion: number, symbol: string, timeframe: string, config: any): string {
-    const indicatorKey = (config?.['지표'] || [])
-        .filter((i: any) => i['플롯']?.['플롯 종류'] !== '비활성화' && i['데이터 경로'])
-        .map((i: any) => i['지표 이름'])
-        .join(',');
-
-    return `${result}|${resultVersion}|${symbol}|${timeframe}|${indicatorKey}`;
+    return `${result}|${resultVersion}|${symbol}|${timeframe}|${plottedIndicators(config).join(',')}`;
 }
 
 function takeChartSnapshot(key: string): ChartSnapshot | null {
@@ -221,60 +248,65 @@ function takeChartSnapshot(key: string): ChartSnapshot | null {
     return snap;
 }
 
+// 지표를 봉과 같은 시각 범위로 자름
+function clipIndicators(ind: IndicatorDataMap, bars: CandleData[]): IndicatorDataMap {
+    const out: IndicatorDataMap = {};
+    if (bars.length === 0) {
+        return out;
+    }
+
+    const from = candleTime(bars[0]);
+    const to = candleTime(bars[bars.length - 1]);
+    Object.entries(ind).forEach(([name, data]) => {
+        out[name] = clipByTime(data, from, to);
+    });
+
+    return out;
+}
+
+// 받아 둔 봉에서 보던 자리를 여는 창 · 화면 범위. 화면을 채우지 못하면 null (loose: 그래도 엶)
+function openAt({bank, meta}: OpenedBars, timeframe: string, place: ChartPlace, loose = false): ChartView | null {
+    const range = rangeOf(bank.bars, meta, timeframeSeconds(timeframe), place);
+    if (!loose && !fills(bank.bars, meta, range)) {
+        return null;
+    }
+
+    const margin = Math.round(Math.max(MIN_REACH_BARS, place.bars) * 1.5);
+    const start = Math.max(0, Math.min(bank.bars.length - 1, Math.floor(range.from) - margin));
+    const candles = bank.bars.slice(start, Math.max(start + 1, Math.ceil(range.to) + margin));
+
+    return {
+        bank, meta, candles, indicators: clipIndicators(bank.ind, candles),
+        range: {from: range.from - start, to: range.to - start},
+        asked: place
+    };
+}
+
+// 심볼마다 마지막으로 보던 타임프레임 · 자리: 다른 심볼에서 타임프레임을 바꾸고 돌아와도 보던 곳을 엶
+const lastViews = new Map<string, { timeframe: string; asked: ChartPlace }>();
+
+const chartViewKey = (result: string, resultVersion: number, symbol: string) => `${result}|${resultVersion}|${symbol}`;
+
+// 받지 않고 바로 열 수 있는 창 · 위치 (보관해 둔 구간이 없거나 마지막으로 보던 자리가 그 구간 밖이면 null)
+function takeOpenable(key: string, viewKey: string, timeframe: string): ChartSnapshot | null {
+    const snap = takeChartSnapshot(key);
+    const last = lastViews.get(viewKey);
+
+    return !snap || !last || last.timeframe === timeframe ? snap : openAt(snap, timeframe, last.asked);
+}
+
 // 차트 글꼴 · 색 (앱 공통 토큰과 같은 값, 자금 곡선과 동일)
 const CHART_FONT = "Geist, Pretendard, 'Noto Sans KR', system-ui, sans-serif";
 const CHART_TEXT = '#9d9da7';
 const CHART_LINE = 'rgba(255, 255, 255, 0.07)';
 const CHART_CROSSHAIR = 'rgba(255, 255, 255, 0.28)';
 
-const Second = 1000;
-const Minute = 60 * Second;
-const Hour = 60 * Minute;
-const Day = 24 * Hour;
-const Week = 7 * Day;
-const Month = 30 * Day;
-
-function parseTimeframe(timeframe: string): number {
-    // 'ms' (밀리초)는 두 글자 단위이므로 우선 처리
-    let unit: string;
-    let valueStr: string;
-
-    if (timeframe.endsWith('ms')) {
-        unit = 'ms';
-        valueStr = timeframe.slice(0, -2);
-    } else {
-        unit = timeframe.slice(-1);
-        valueStr = timeframe.slice(0, -1);
-    }
-
-    const value = parseInt(valueStr);
-    if (isNaN(value)) {
-        return Minute / 1000;
-    }
-
-    switch (unit) {
-        case 'ms':
-            return (value) / 1000; // ms -> seconds
-        case 's':
-            return (value * Second) / 1000;
-        case 'm':
-            return (value * Minute) / 1000;
-        case 'h':
-            return (value * Hour) / 1000;
-        case 'd':
-            return (value * Day) / 1000;
-        case 'w':
-            return (value * Week) / 1000;
-        case 'M':
-            return (value * Month) / 1000;
-        default:
-            return Minute / 1000;
-    }
-}
-
 const Chart: React.FC<{
     symbol: string;
-    timeframe: string;
+    timeframe: string;              // 고른 타임프레임
+    tradingTimeframe: string;       // 전략의 타임프레임 (트레이딩 바)
+    onTimeframeChange: (timeframe: string) => void;
+    onTimeframeLoading: (loading: boolean) => void;
     priceStep: number;
     pricePrecision: number;
     config: any;
@@ -286,6 +318,9 @@ const Chart: React.FC<{
 }> = ({
           symbol,
           timeframe,
+          tradingTimeframe,
+          onTimeframeChange,
+          onTimeframeLoading,
           priceStep,
           pricePrecision,
           config,
@@ -299,7 +334,11 @@ const Chart: React.FC<{
     const chartRef = useRef<IChartApi | null>(null);
     const candleStickRendererRef = useRef<CandleStickRenderer | null>(null);
     const {ws} = useWebSocket();
-    const secondsPerBar = parseTimeframe(timeframe);
+
+    // 차트에 올려 둔 봉의 타임프레임. 다른 것을 고르면 다 받을 때까지 그대로 두었다가 한 번에 바꿈 ('타임프레임 바꾸기' 참고)
+    const [shown, setShown] = useState(timeframe);
+    const shownRef = useRef(shown);
+    const secondsPerBar = timeframeSeconds(shown);
 
     // 심볼 탭 전환 관련 언마운트 플래그 추가
     const isUnmountingRef = useRef<boolean>(false);
@@ -340,7 +379,9 @@ const Chart: React.FC<{
     const [hasError, setHasError] = useState(false);
     const [showSpinner, setShowSpinner] = useState(true);
     // 받아 둔 구간으로 다시 여는 경우: 스피너 · 대기 · 페이드 없이 준비되는 즉시 표시
-    const [instantRestore] = useState(() => chartSnapshots.has(chartSnapshotKey(result, resultVersion, symbol, timeframe, config)));
+    const [instantRestore] = useState(() => takeOpenable(
+        chartSnapshotKey(result, resultVersion, symbol, timeframe, config), chartViewKey(result, resultVersion, symbol), timeframe
+    ) !== null);
     const [isCandleReady, setIsCandleReady] = useState(false);
     const [chartVisible, setChartVisible] = useState(true);
     const [showNoDataMessage, setShowNoDataMessage] = useState(false);
@@ -356,9 +397,15 @@ const Chart: React.FC<{
     const requestFailCountRef = useRef<number>(0);
     const MAX_RETRY_COUNT = 3;
 
-    // 타임아웃 처리를 위한 타이머
+    // 타임아웃 처리를 위한 타이머 (전략의 타임프레임이 아니면 바이낸스 요청 한도가 풀리기를 1분까지 기다릴 수 있음)
     const timeoutTimerRef = useRef<NodeJS.Timeout | null>(null);
-    const TIMEOUT_DURATION = 30000; // 30초 타임아웃
+    const timeoutOf = (name: string) => name === tradingTimeframe ? 30000 : 90000;
+
+    // 시세를 받지 못한 이유 알림 (다시 뜰 때마다 id가 바뀜)
+    const [notice, setNotice] = useState({id: 0, text: '', on: false});
+    const notify = (text: string) => setNotice(prev => ({id: prev.id + 1, text, on: true}));
+    // 앞뒤로 더 받기에 마지막으로 실패한 시각: 잠시 뒤에 스스로 다시 받음 (이어서 실패해도 알림은 처음 한 번만)
+    const failedAtRef = useRef(-Infinity);
 
     // 지표 요청 중인지 추적하는 플래그 추가
     const indicatorRequestInProgressRef = useRef<boolean>(false);
@@ -432,22 +479,16 @@ const Chart: React.FC<{
     // 화면 위치를 그 자리에서 bars만큼 옮김 (초기화 useEffect 안에서 정의). 끄는 중 등 못 옮기면 false
     const shiftViewNowRef = useRef<((bars: number) => boolean) | null>(null);
     const shiftViewNow = useCallback((bars: number) => shiftViewNowRef.current?.(bars) ?? false, []);
-    // 시각 → 차트 봉 번호 (정수). 차트에 올린 창 밖 시각이어도 창이 바뀌는 것과 무관하게 같은 시각은 같은 자리
-    //   (거래 선 끝점이 창 밖이면 창 끝 봉에 붙여 그려, 창을 옮길 때마다 같은 선의 기울기 · 위치가 바뀌던 문제)
-    //   창 밖이지만 메모리에 있으면 그 사이 봉 수로 정확히, 메모리 밖이면 봉 간격으로 늘려 잡음
-    //   봉 안의 시각은 그 봉 (시작 시각이 그 시각 이하인 마지막 봉)
-    const timeToLogical = useCallback((t: number): number | null => {
+    // 차트 봉 번호 − 메모리 봉 번호: 차트 캔들 시리즈에 지금 올라가 있는 첫 봉 (없으면 마지막 봉)이 차트 몇 번 · 메모리 몇 번인지
+    //   창을 옮길 때 캔들 시리즈가 먼저 바뀌고 창 기록(dataCacheRef)은 몇 프레임 뒤에 바뀜 → 차트에 실제로 있는 봉으로 잡음
+    const bankOffset = useCallback((): number | null => {
         const chart = chartRef.current;
         const series = window.mainSeries;
         const bank = bankRef.current.bars;
-        if (!chart || !series || bank.length === 0 || !Number.isFinite(t)) {
+        if (!chart || !series || bank.length === 0) {
             return null;
         }
 
-        // 기준: 차트 캔들 시리즈에 지금 올라가 있는 첫 봉 (없으면 마지막 봉)이 차트 몇 번 · 메모리 몇 번인지
-        //   창을 옮길 때 캔들 시리즈가 먼저 바뀌고 창 기록(dataCacheRef)은 몇 프레임 뒤에 바뀜 → 차트에 실제로 있는 봉으로 잡음
-        let offset: number | null = null;
-        let ws = -1;
         for (const direction of [MismatchDirection.NearestRight, MismatchDirection.NearestLeft]) {
             const bar = series.dataByIndex(direction === MismatchDirection.NearestRight ? -1e9 : 1e9, direction);
             if (!bar) {
@@ -458,11 +499,20 @@ const Chart: React.FC<{
             const index = chart.timeScale().timeToIndex(bar.time, false);
             const at = lowerBoundTime(bank, time);
             if (index !== null && at < bank.length && Number(bank[at].time) === time) {
-                offset = Number(index);
-                ws = at;
-                break;
+                return Number(index) - at;
             }
         }
+
+        return null;
+    }, []);
+
+    // 시각 → 차트 봉 번호 (정수). 차트에 올린 창 밖 시각이어도 창이 바뀌는 것과 무관하게 같은 시각은 같은 자리
+    //   (거래 선 끝점이 창 밖이면 창 끝 봉에 붙여 그려, 창을 옮길 때마다 같은 선의 기울기 · 위치가 바뀌던 문제)
+    //   창 밖이지만 메모리에 있으면 그 사이 봉 수로 정확히, 메모리 밖이면 봉 간격으로 늘려 잡음
+    //   봉 안의 시각은 그 봉 (시작 시각이 그 시각 이하인 마지막 봉)
+    const timeToLogical = useCallback((t: number): number | null => {
+        const bank = bankRef.current.bars;
+        const offset = Number.isFinite(t) ? bankOffset() : null;
         if (offset === null) {
             return null;
         }
@@ -481,18 +531,54 @@ const Chart: React.FC<{
             }
         }
 
-        return Number(offset) + index - ws;
-    }, [secondsPerBar]);
+        return offset + index;
+    }, [secondsPerBar, bankOffset]);
 
-    // 응답 처리 함수 (초기화 useEffect 안에서 정의 — 심볼 · 결과에 묶임)
+    // 화면에 잡은 자리: 보려던 자리 · 그때의 오른쪽 끝 시각 · 보인 봉 수 · 차트 너비
+    const settledRef = useRef<{ asked: ChartPlace; right: number; bars: number; width: number } | null>(null);
+    const settle = useCallback((asked: ChartPlace | null, bars: CandleData[], range: BarRange) => {
+        settledRef.current = asked && {
+            asked,
+            right: timeAt(bars, timeframeSeconds(shownRef.current), range.to),
+            bars: range.to - range.from,
+            width: chartRef.current?.timeScale().width() ?? 0
+        };
+    }, []);
+
+    // 지금 보는 자리 (seen). 자리를 잡은 뒤로 화면을 움직이지 않았으면 asked는 그때 보려던 자리 그대로
+    //   (1시간 → 1개월 → 1시간처럼 데이터가 짧아 밀렸다가 돌아와도 제자리)
+    //   차트 너비(가격 축 · 창 크기)가 달라지면 보이는 봉 수 · 가운데가 바뀌므로 오른쪽 끝 · 봉 간격으로 견줌
+    const placeNow = (): { seen: ChartPlace; asked: ChartPlace } | null => {
+        const timeScale = chartRef.current?.timeScale();
+        const lr = timeScale?.getVisibleLogicalRange();
+        const offset = bankOffset();
+        if (!timeScale || !lr || offset === null) {
+            return null;
+        }
+
+        const bars = bankRef.current.bars;
+        const step = timeframeSeconds(shownRef.current);
+        const range = {from: lr.from - offset, to: lr.to - offset};
+        const seen = placeOf(bars, metaRef.current, step, range);
+        const settled = settledRef.current;
+        const wider = settled ? timeScale.width() / settled.width : 1;
+        const still = settled && Math.abs(timeAt(bars, step, range.to) - settled.right) < step &&
+            Math.abs(settled.bars * wider / seen.bars - 1) < 0.02;
+
+        return {seen, asked: still ? {...settled.asked, bars: settled.asked.bars * wider} : seen};
+    };
+
+    // 응답 처리 · 타임프레임 바꾸기 함수 (초기화 useEffect 안에서 정의 — 심볼 · 결과에 묶임)
     const processResponseRef = useRef<((msg: ChartDataResponse) => void) | null>(null);
+    const swapBarsRef = useRef<((name: string, view: ChartView) => void) | null>(null);
 
     // 구간을 이어 붙이는 동안 가장자리 감지가 중간 상태를 보고 다시 요청하지 않도록
     const suppressEdgeRef = useRef<boolean>(false);
 
     // 보관해 둔 구간으로 되살릴 때 보던 위치 (첫 화면 위치 대신 적용)
     const removeInteractionRef = useRef<(() => void) | null>(null);
-    const restoreRangeRef = useRef<{ from: number; to: number } | null>(null);
+    const restoreRangeRef = useRef<BarRange | null>(null);
+    const restorePlaceRef = useRef<ChartPlace | null>(null);
 
     // 에러 상태 (정리 시 보관 여부 판단용)
     const hasErrorRef = useRef<boolean>(false);
@@ -522,14 +608,22 @@ const Chart: React.FC<{
         setShowCalendar(true);
     }, []);
 
+    // 다른 구간을 받아 옮기는 중 · 가격 축이나 페인 경계를 끄는 중인지 (그동안은 타임프레임을 바꾸지 않음)
+    const movingRef = useRef(false);
+    const resizingRef = useRef(false);
+
     // 캘린더 로딩 상태 제어 콜백
     const handleCalendarLoadingStart = useCallback(() => {
+        movingRef.current = true;
         setIsCalendarLoading(true);
     }, []);
 
     const handleCalendarLoadingEnd = useCallback(() => {
+        movingRef.current = false;
         setIsCalendarLoading(false);
-    }, []);
+        // 옮기는 중에는 끝 근처 확인을 건너뛰었으므로 목표 위치에서 한 번 확인
+        scheduleEdgeCheck();
+    }, [scheduleEdgeCheck]);
 
     const applyInitialVisibleRange = useCallback(() => {
         if (!chartRef.current || dataCacheRef.current.length === 0) {
@@ -539,6 +633,7 @@ const Chart: React.FC<{
         // 보관해 둔 구간으로 되살린 경우: 첫 화면 대신 보던 위치
         if (restoreRangeRef.current) {
             chartRef.current.timeScale().setVisibleLogicalRange(restoreRangeRef.current);
+            settle(restorePlaceRef.current, dataCacheRef.current, restoreRangeRef.current);
             return;
         }
 
@@ -549,7 +644,7 @@ const Chart: React.FC<{
             from: firstPointIndex - Math.floor(visibleBars / 2),
             to: firstPointIndex + Math.floor(visibleBars / 2)
         });
-    }, []);
+    }, [settle]);
 
     const finishChartLoading = useCallback(() => {
         if (isLoadingRef.current) {
@@ -626,26 +721,15 @@ const Chart: React.FC<{
         // 달력 이동 시작 플래그 설정
         calendarMoveCompletedRef.current = false;
 
-        // 차트는 여기서 바로 목표 봉을 가운데로 (보이는 폭 유지). 슬라이더도 아래 targetTime으로 같은 자리에 맞춤
+        // 차트는 여기서 바로 그 시각이 든 봉을 가운데로 (보이는 폭 유지). 슬라이더도 아래 targetTime으로 같은 자리에 맞춤
         //   점프 직후 화면이 구간 맨 앞에 머무는 동안 끝 근처 확인이 쓸데없이 앞뒤를 받지 않게
         const data = dataCacheRef.current;
-        let lo = 0, hi = data.length - 1;
-        while (lo < hi) {
-            const mid = (lo + hi) >> 1;
-            if (Number(data[mid].time) < timestamp) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        if (lo > 0 && Math.abs(Number(data[lo - 1].time) - timestamp) <= Math.abs(Number(data[lo].time) - timestamp)) {
-            lo--;
-        }
+        const at = lowerIndexByTime(data, timestamp);
         const timeScale = chartRef.current.timeScale();
         const lr = timeScale.getVisibleLogicalRange();
         // 차트 시간축 번호로 (이어 붙이기 반영 중에는 배열 번호와 다를 수 있음)
-        const chartIndex = timeScale.timeToIndex(data[lo].time as any, true);
-        const center = chartIndex === null ? lo : Number(chartIndex);
+        const chartIndex = timeScale.timeToIndex(data[at].time as any, true);
+        const center = chartIndex === null ? at : Number(chartIndex);
         if (lr) {
             const half = (lr.to - lr.from) / 2;
             // 바로 옮김 (다음 그리기 때 적용하면 그사이 마커 오버레이가 바뀐 데이터 · 옛 위치로 한 번 그림). 못 옮기면 다음 그리기 때
@@ -712,19 +796,14 @@ const Chart: React.FC<{
             pendingRequestRef.current = true; // 요청 시작 플래그
         }
 
-        const indicatorsToLoad = config?.['지표']
-            ? config['지표']
-                .filter((i: any) => i['플롯']?.['플롯 종류'] !== '비활성화' && i['데이터 경로'])
-                .map((i: any) => i['지표 이름'])
-            : [];
-
         const requestPayload: any = {
             action: "loadChartData",
             symbol,
+            timeframe: shownRef.current,
             result,
             resultVersion,
             requestId: requestIdRef.current + 1,
-            indicators: indicatorsToLoad,
+            indicators: plottedIndicators(config),
             fileRequest: {} // 파일 요청 객체 초기화
         };
         requestIdRef.current = requestPayload.requestId;
@@ -755,13 +834,7 @@ const Chart: React.FC<{
             };
             currentRequestTypeRef.current = "initial";
         } else if (isJump) {
-            // 이동: 목표 시각이 든 파일 + 앞뒤 1개씩 (도착 후 양쪽으로 바로 스크롤 가능)
-            requestPayload.fileRequest = {
-                type: "around",
-                referenceTime: params.jumpTime,
-                before: (WINDOW_LOAD_FILES - 1) / 2,
-                after: (WINDOW_LOAD_FILES - 1) / 2
-            };
+            requestPayload.fileRequest = requestAround(params.jumpTime!, JUMP_BARS);
             currentRequestTypeRef.current = "around";
         } else if (params.referenceTime !== undefined) {
             // 추가 로딩 (오른쪽: newer, 왼쪽: older)
@@ -798,7 +871,7 @@ const Chart: React.FC<{
             isLoadingRef.current = false;
             setShowSpinner(false);
             pendingRequestRef.current = false;
-        }, TIMEOUT_DURATION);
+        }, timeoutOf(shownRef.current));
 
         // HTTP 바이너리로 받아 응답 처리 (예전 WebSocket JSON보다 작고 파싱 비용 없음)
         return fetchChartData(requestPayload)
@@ -830,13 +903,37 @@ const Chart: React.FC<{
             });
     };
 
+    // 고른 타임프레임의 봉 · 지표 · 전체 기간 (place: 보던 자리 주변, 없으면 데이터의 처음부터). 받지 못하면 이유를 던짐
+    const requestBars = async (name: string, place: ChartPlace | null, signal: AbortSignal): Promise<OpenedBars> => {
+        const bars = place ? Math.ceil(place.bars / 2 + Math.max(MIN_REACH_BARS, place.bars) * 1.5) : 0;
+        const [meta, msg] = await Promise.all([
+            fetchChartMeta(symbol, name, result, resultVersion),
+            fetchChartData({
+                action: "loadChartData", symbol, timeframe: name, result, resultVersion, indicators: plottedIndicators(config),
+                fileRequest: place ? requestAround(place.time, bars) : {type: 'initial', count: 1}
+            }, AbortSignal.any([signal, AbortSignal.timeout(timeoutOf(name))])).catch(() => null)
+        ]);
+        if (!msg || msg.error || msg.candleData.length === 0) {
+            throw new Error(msg?.error || '시세를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.');
+        }
+
+        return {
+            meta: withEnds(meta, msg, msg.candleData),
+            bank: {
+                bars: normalizeCandleData(msg.candleData),
+                ind: Object.fromEntries(msg.indicatorResults.map(({indicatorName, data}) => [indicatorName, data]))
+            }
+        };
+    };
+
     // 타임슬라이더로 받아 온 구간 밖 시점에 놓았을 때: 그 주변 구간을 받아 교체 후 이동
     //   달력 이동과 같은 순서 · 타이밍 (흐림 + 스피너 → 교체 완료 신호 → 100ms 뒤 이동)
     const jumpInFlightRef = useRef<boolean>(false);
     const jumpToTime = async (timestamp: number) => {
         // 메모리에 있는 구간이면 받지 않고 바로 (창 밖이면 이동하면서 창을 바꿈)
         const bank = bankRef.current.bars;
-        if (bank.length > 0 && timestamp >= Number(bank[0].time) && timestamp <= Number(bank[bank.length - 1].time)) {
+        const step = timeframeSeconds(shownRef.current);
+        if (bank.length > 0 && timestamp >= Number(bank[0].time) && timestamp < Number(bank[bank.length - 1].time) + step) {
             moveToTimestamp(timestamp);
             return;
         }
@@ -877,8 +974,6 @@ const Chart: React.FC<{
         } finally {
             jumpInFlightRef.current = false;
             handleCalendarLoadingEnd();
-            // 점프 중에는 끝 근처 확인을 건너뛰었으므로 목표 위치에서 한 번 확인
-            scheduleEdgeCheck();
         }
     };
 
@@ -992,6 +1087,7 @@ const Chart: React.FC<{
             drag.down = true;
             drag.session++;
             drag.target = onPane ? target : null;
+            resizingRef.current = e.button === 0 && !onPane;
             drag.x0 = drag.x = e.clientX;
             drag.y0 = drag.y = e.clientY;
             drag.moved = false;
@@ -1000,6 +1096,7 @@ const Chart: React.FC<{
             const wasDragging = drag.down && drag.moved;
             drag.down = false;
             drag.target = null;
+            resizingRef.current = false;
             // 끄는 동안 미뤄 둔 창 옮기기를 손을 뗀 지금 (화면이 멈춰 있으면 화면 변경 알림이 오지 않음)
             if (wasDragging) {
                 scheduleEdgeCheck();
@@ -1149,10 +1246,8 @@ const Chart: React.FC<{
             // 컨테이너 크기가 유효할 때만 차트 크기 업데이트
             if (chartContainerRef.current.clientWidth > 0 && chartContainerRef.current.clientHeight > 0) {
                 try {
-                    chartRef.current.applyOptions({
-                        width: chartContainerRef.current.clientWidth,
-                        height: chartContainerRef.current.clientHeight,
-                    });
+                    // 바로 계산하게 함 → 끝을 지나친 만큼을 이 프레임에 그리기 전에 되돌림 (stopAtEnds)
+                    chartRef.current.resize(chartContainerRef.current.clientWidth, chartContainerRef.current.clientHeight, true);
                 } catch {
                     // 크기 적용 실패는 무시 (다음 크기 변경 때 다시 적용)
                 }
@@ -1169,52 +1264,48 @@ const Chart: React.FC<{
         // 현재 심볼 정보를 전역 변수로 설정
         (window as any).symbol = symbol;
 
-        // 전체 기간을 먼저 받고(수 ms) 초기 로딩 — 파일 수로 전체 로딩 여부를 정하고 슬라이더 범위를 잡음
-        let metaRequested = false;
-        const snapshotKey = chartSnapshotKey(result, resultVersion, symbol, timeframe, config);
+        let loadStarted = false;
+        const abort = new AbortController();
+        const viewKey = chartViewKey(result, resultVersion, symbol);
+        const snapshotKeyOf = (name: string) => chartSnapshotKey(result, resultVersion, symbol, name, config);
         restoreRangeRef.current = null;
 
-        const startInitialLoad = () => {
-            if (metaRequested) {
-                return;
-            }
-            metaRequested = true;
+        // 받아 둔 구간으로 열기 (첫 로딩과 같은 흐름 · 타이밍)
+        const openSnapshot = (snap: ChartSnapshot | ChartView) => {
+            metaRef.current = snap.meta;
+            setChartMeta(snap.meta);
+            restoreRangeRef.current = snap.range;
+            restorePlaceRef.current = 'asked' in snap ? snap.asked : lastViews.get(viewKey)?.asked ?? null;
+            restoreBankRef.current = snap.bank;
 
-            // 받아 둔 구간이 있으면 서버 요청 없이 그대로 (첫 로딩과 같은 흐름 · 타이밍)
-            const snap = takeChartSnapshot(snapshotKey);
-            if (snap) {
-                metaRef.current = snap.meta;
-                setChartMeta(snap.meta);
-                restoreRangeRef.current = snap.range;
-                restoreBankRef.current = snap.bank;
+            setIsLoading(true);
+            isLoadingRef.current = true;
+            setHasError(false);
+            pendingIndicatorRequestsRef.current = {};
+            candleDataUpdatedRef.current = false;
+            indicatorRequestInProgressRef.current = false;
+            setIsTimeSliderLocked(true);
+            currentRequestTypeRef.current = "initial";
+            latestRequestIdRef.current = null;
 
-                setIsLoading(true);
-                isLoadingRef.current = true;
-                setHasError(false);
-                pendingIndicatorRequestsRef.current = {};
-                candleDataUpdatedRef.current = false;
-                indicatorRequestInProgressRef.current = false;
-                setIsTimeSliderLocked(true);
-                currentRequestTypeRef.current = "initial";
-                latestRequestIdRef.current = null;
+            // 화면 전환 렌더가 끝난 다음 처리 (네트워크 응답과 같은 비동기 순서)
+            setTimeout(() => processResponseRef.current?.({
+                action: "loadChartDataResponse",
+                fileRequestType: "initial",
+                symbol,
+                result,
+                resultVersion,
+                candleData: snap.candles,
+                indicatorResults: Object.entries(snap.indicators).map(([indicatorName, data]) => ({
+                    indicatorName,
+                    data
+                }))
+            }), 0);
+        };
 
-                // 화면 전환 렌더가 끝난 다음 처리 (네트워크 응답과 같은 비동기 순서)
-                setTimeout(() => processResponseRef.current?.({
-                    action: "loadChartDataResponse",
-                    fileRequestType: "initial",
-                    symbol,
-                    result,
-                    resultVersion,
-                    candleData: snap.candles,
-                    indicatorResults: Object.entries(snap.indicators).map(([indicatorName, data]) => ({
-                        indicatorName,
-                        data
-                    }))
-                }), 0);
-                return;
-            }
-
-            fetchChartMeta(symbol, result, resultVersion).then(meta => {
+        // 전체 기간을 먼저 받고(수 ms) 초기 로딩 — 파일 수로 전체 로딩 여부를 정하고 슬라이더 범위를 잡음
+        const openFromStart = () => {
+            fetchChartMeta(symbol, shownRef.current, result, resultVersion).then(meta => {
                 if (isUnmountingRef.current) {
                     return;
                 }
@@ -1222,6 +1313,54 @@ const Chart: React.FC<{
                 metaRef.current = meta;
                 setChartMeta(meta);
                 loadChartData({initial: true});
+            });
+        };
+
+        const startInitialLoad = () => {
+            if (loadStarted) {
+                return;
+            }
+            loadStarted = true;
+
+            // 받아 둔 구간이 있으면 서버 요청 없이 그대로
+            const name = shownRef.current;
+            const kept = takeOpenable(snapshotKeyOf(name), viewKey, name);
+            if (kept) {
+                openSnapshot(kept);
+                return;
+            }
+
+            const place = lastViews.get(viewKey)?.asked ?? null;
+            if (name === tradingTimeframe && !place) {
+                openFromStart();
+                return;
+            }
+
+            // 보던 심볼이면 보던 자리, 전략의 타임프레임이 아닌 봉으로 처음 여는 심볼이면 데이터의 처음부터
+            requestBars(name, place, abort.signal).then(next => {
+                if (abort.signal.aborted) {
+                    return;
+                }
+
+                const candles = initialWindow(next.bank.bars, null);
+                openSnapshot((place && openAt(next, name, place, true)) ??
+                    {...next, candles, indicators: clipIndicators(next.bank.ind, candles), range: null});
+            }).catch((error: Error) => {
+                if (abort.signal.aborted) {
+                    return;
+                }
+                if (name === tradingTimeframe) {
+                    openFromStart();
+                    return;
+                }
+
+                // 고른 봉으로 열지 못하면 이유를 알리고 전략의 타임프레임으로
+                notify(error.message);
+                shownRef.current = tradingTimeframe;
+                setShown(tradingTimeframe);
+                onTimeframeChange(tradingTimeframe);
+                loadStarted = false;
+                startInitialLoad();
             });
         };
 
@@ -1298,20 +1437,7 @@ const Chart: React.FC<{
         };
 
         // 창에 맞춘 지표 값 (메모리 데이터를 창 시각 범위로 자름)
-        const windowIndicators = (bars: CandleData[]): IndicatorDataMap => {
-            const out: IndicatorDataMap = {};
-            if (bars.length === 0) {
-                return out;
-            }
-
-            const from = Number(bars[0].time);
-            const to = Number(bars[bars.length - 1].time);
-            Object.entries(bankRef.current.ind).forEach(([name, data]) => {
-                out[name] = clipByTime(data, from, to);
-            });
-
-            return out;
-        };
+        const windowIndicators = (bars: CandleData[]) => clipIndicators(bankRef.current.ind, bars);
 
         // 창을 다 바꾼 뒤: 화면 위 요소들(상단 정보 · 슬라이더 · 마커)이 보는 구간 갱신
         const commitWindow = (bars: CandleData[], indicators: IndicatorDataMap) => {
@@ -1526,14 +1652,109 @@ const Chart: React.FC<{
                 return;
             }
 
-            const from = Number(bars[0].time);
-            const to = Number(bars[bars.length - 1].time);
-            const ind: IndicatorDataMap = {};
-            Object.entries(bank.ind).forEach(([name, data]) => {
-                ind[name] = clipByTime(data, from, to);
-            });
-            setBank({bars, ind});
+            setBank({bars, ind: clipIndicators(bank.ind, bars)});
         };
+
+        // 받아 둔 구간 · 보던 위치 보관 (정상 로딩이 끝난 경우만)
+        const keepSnapshot = () => {
+            if (dataCacheRef.current.length === 0 || isLoadingRef.current || hasErrorRef.current || !chartRef.current) {
+                return;
+            }
+
+            let range: BarRange | null = null;
+            let asked: ChartPlace | undefined;
+            try {
+                const lr = chartRef.current.timeScale().getVisibleLogicalRange();
+                range = lr ? {from: lr.from, to: lr.to} : null;
+                asked = placeNow()?.asked;
+            } catch {
+                // 차트 제거 중
+            }
+
+            const name = shownRef.current;
+            saveChartSnapshot(snapshotKeyOf(name), {
+                candles: dataCacheRef.current,
+                indicators: {...indicatorCacheRef.current},
+                bank: {bars: bankRef.current.bars, ind: {...bankRef.current.ind}},
+                meta: metaRef.current,
+                range
+            });
+            if (asked) {
+                lastViews.set(viewKey, {timeframe: name, asked});
+            }
+        };
+
+        /* 타임프레임 바꾸기: 차트 · 시리즈는 그대로 두고 봉 · 지표 · 화면 위치를 한 번에 바꿈 (빈 화면 · 스피너 없음)
+         *   화면 위 요소들(상단 정보 · 슬라이더 · 거래 표시)도 같은 프레임에 바뀌게 React 갱신까지 여기서 끝냄 */
+        const swapBars = (name: string, {bank, meta, candles, indicators, range, asked}: ChartView) => {
+            keepSnapshot();
+
+            // 앞 봉으로 하던 일은 여기서 끝냄: 받는 중인 요청 · 창 옮기기 · 끌기
+            latestRequestIdRef.current = ++requestIdRef.current;
+            pendingRequestRef.current = false;
+            failedAtRef.current = -Infinity;
+            if (timeoutTimerRef.current) {
+                clearTimeout(timeoutTimerRef.current);
+                timeoutTimerRef.current = null;
+            }
+            jobGen++;
+            activeJobGen = null;
+            lastViewTime = null;
+            moveDir = 0;
+            const scrolling = drag.down && drag.target !== null && drag.target.isConnected && drag.moved;
+            if (scrolling) {
+                releaseChartDrag();
+            }
+
+            const blank = candles.map(({time}) => ({time: Number(time), value: null}));
+            suppressEdgeRef.current = true;
+            try {
+                candleStickRendererRef.current?.updateMain(candles);
+                candleStickRendererRef.current?.updateVolume(candles);
+                Object.entries(window.indicatorSeriesRefs ?? {}).forEach(([indicator, series]) => {
+                    // 값이 없는 지표도 앞 봉의 시각이 시간축에 남지 않게 비움
+                    const data = indicators[indicator];
+                    series.updateData(data?.length ? data : blank, {reset: true, sync: true});
+                });
+            } finally {
+                suppressEdgeRef.current = false;
+            }
+
+            // 봉마다 가격 폭이 다르므로 손으로 늘리고 줄인 가격 축은 풀어 줌
+            chart.panes().forEach((_, pane) => chart.priceScale('right', pane).applyOptions({autoScale: true}));
+
+            const now = chart.timeScale().getVisibleLogicalRange();
+            const sameWidth = now !== null && Math.abs((now.to - now.from) - (range.to - range.from)) < 1e-3;
+            const moved = sameWidth && shiftViewNow(range.from - now.from);
+            if (!moved) {
+                chart.timeScale().setVisibleLogicalRange(range);
+                viewSettlingRef.current = {from: range.from, until: performance.now() + 100};
+            }
+
+            shownRef.current = name;
+            metaRef.current = meta;
+            indicatorMapRef.current = indicators;
+            settle(asked, candles, range);
+            flushSync(() => {
+                setShown(name);
+                setChartMeta(meta);
+                setHasError(false);
+                setBank(bank);
+                commitWindow(candles, indicators);
+            });
+
+            if (scrolling) {
+                const session = drag.session;
+                const press = () => session === drag.session && pressChartDrag();
+                if (moved) {
+                    press();
+                } else {
+                    requestAnimationFrame(press);
+                }
+            }
+            scheduleEdgeCheck();
+        };
+        swapBarsRef.current = swapBars;
 
         // 처음 · 점프로 받은 구간에서 차트에 올릴 창 (보는 곳 주변만): 처음은 맨 앞, 점프는 목표 시각 주변
         const initialWindow = (bars: CandleData[], target: number | null): CandleData[] => {
@@ -1760,7 +1981,7 @@ const Chart: React.FC<{
                         const lastCandle = dataCacheRef.current[dataCacheRef.current.length - 1];
                         const fromTime = firstCandle ? new Date(firstCandle.time * 1000).toISOString() : 'N/A';
                         const toTime = lastCandle ? new Date(lastCandle.time * 1000).toISOString() : 'N/A';
-                        console.error('[차트][지표 데이터 없음] 심볼:', symbol, ', 타임프레임:', timeframe, ', 데이터범위:', fromTime, '~', toTime);
+                        console.error('[차트][지표 데이터 없음] 심볼:', symbol, ', 타임프레임:', shownRef.current, ', 데이터범위:', fromTime, '~', toTime);
                         hasIndicatorError = true;
                     }
 
@@ -1792,6 +2013,19 @@ const Chart: React.FC<{
 
                     if (!isInitialLoadResponse && !isCalendarDateRequest && !candleDataReceived) {
                         setIsTimeSliderLocked(false); // 더 받을 데이터가 없어도 슬라이더 잠금 해제
+                    }
+
+                    if (msg.error && !isInitialLoadResponse) {
+                        // 받지 못함: 이유를 알리고 잠시 뒤에 다시
+                        if (isCalendarDateRequest || performance.now() > failedAtRef.current + FAILING_MS) {
+                            notify(msg.error);
+                        }
+                        failedAtRef.current = performance.now();
+                        setTimeout(scheduleEdgeCheck, RETRY_MS);
+                    } else if (!isInitialLoadResponse) {
+                        failedAtRef.current = -Infinity;
+                        setNotice(prev => prev.on ? {...prev, on: false} : prev);
+                        metaRef.current = withEnds(metaRef.current, msg, candleDataReceived ? msg.candleData : bankRef.current.bars);
                     }
 
                     if (isInitialLoadResponse || (!candleDataReceived && msg.candleData?.length === 0)) { // 초기로드 응답이거나, 스크롤 시 빈 데이터 응답이어도 로딩 해제
@@ -1982,26 +2216,11 @@ const Chart: React.FC<{
         }
 
         return () => {
-            // 받아 둔 구간 · 보던 위치 보관 (정상 로딩이 끝난 경우만)
-            if (dataCacheRef.current.length > 0 && !isLoadingRef.current && !hasErrorRef.current && chartRef.current) {
-                let range: { from: number; to: number } | null = null;
-                try {
-                    const lr = chartRef.current.timeScale().getVisibleLogicalRange();
-                    range = lr ? {from: lr.from, to: lr.to} : null;
-                } catch {
-                    // 차트 제거 중
-                }
-
-                saveChartSnapshot(snapshotKey, {
-                    candles: dataCacheRef.current,
-                    indicators: {...indicatorCacheRef.current},
-                    bank: {bars: bankRef.current.bars, ind: {...bankRef.current.ind}},
-                    meta: metaRef.current,
-                    range
-                });
-            }
+            keepSnapshot();
 
             isUnmountingRef.current = true;
+            abort.abort();
+            swapBarsRef.current = null;
             processResponseRef.current = null;
             shiftViewNowRef.current = null;
             removeInteractionRef.current?.();
@@ -2068,7 +2287,7 @@ const Chart: React.FC<{
             setIsCandleReady(false);
             setChartVisible(true);
         };
-    }, [symbol, timeframe, priceStep, pricePrecision, secondsPerBar, ws, config]);
+    }, [symbol, priceStep, pricePrecision, ws, config]);
 
     // isLoading 상태를 감시하는 useEffect에 추가
     useEffect(() => {
@@ -2116,8 +2335,9 @@ const Chart: React.FC<{
     const target = picked?.symbol === symbol ? picked : null;
     const [firstArrival, setFirstArrival] = useState(target !== null);
     const arriving = firstArrival && target !== null;
-    const [marked, setMarked] = useState<number | null>(null);
+    const [marked, setMarked] = useState<TradeSpot | null>(null);
     const unmark = useCallback(() => setMarked(null), []);
+    const showingRef = useRef(false);
     const targetRef = useRef<TradeSpot | null>(null);
     const showTrade = async (trade: TradeSpot) => {
         // 스피너가 걷힌 뒤 두 프레임에 걸쳐 첫 화면 위치를 잡으므로 그 뒤에. 다른 구간을 받는 중이면 끝날 때까지 기다림
@@ -2156,14 +2376,99 @@ const Chart: React.FC<{
         }
 
         targetRef.current = target;
-        setMarked(target.no);
+        setMarked(target);
+        showingRef.current = true;
         void showTradeRef.current(target).finally(() => {
+            showingRef.current = false;
             if (!isUnmountingRef.current) {
                 setFirstArrival(false);
                 onArrive?.();
             }
         });
     }, [target, isLoading, showSpinner, isChartInitialized, onArrive]);
+
+    /*──────────────────────────── 타임프레임 바꾸기 ────────────────────────────*/
+    // 지금 보는 자리. 고르고 넘어온 거래가 화면에 있으면 그 거래를 가운데로 (봉이 짧아져 거래가 화면보다 길어지면 진입 봉)
+    const placeFor = (name: string): ChartPlace | null => {
+        const place = placeNow();
+        if (!place) {
+            return null;
+        }
+
+        const {seen, asked} = place;
+        const half = seen.bars / 2 * timeframeSeconds(shownRef.current);
+        if (!marked || marked.exit < seen.time - half || marked.entry > seen.time + half) {
+            return asked;
+        }
+
+        const fits = (marked.exit - marked.entry) / timeframeSeconds(name) * 1.5 <= asked.bars;
+
+        return {...asked, time: fits ? (marked.entry + marked.exit) / 2 : marked.entry};
+    };
+    const placeForRef = useRef(placeFor);
+    placeForRef.current = placeFor;
+
+    const isChanging = timeframe !== shown;
+    useEffect(() => {
+        onTimeframeLoading(isChanging);
+
+        return () => onTimeframeLoading(false);
+    }, [isChanging, onTimeframeLoading]);
+
+    // 고른 봉을 다 받을 때까지 앞 봉을 그대로 두고, 그때 보고 있는 자리에서 한 번에 바꿈
+    const ready = !isLoading && !showSpinner && isChartInitialized && !arriving;
+    useEffect(() => {
+        if (timeframe === shown || !ready) {
+            return;
+        }
+
+        const abort = new AbortController();
+        const change = async () => {
+            // 스피너가 걷힌 뒤 두 프레임에 걸쳐 첫 화면 위치를 잡으므로 그 뒤에
+            await frames(3);
+
+            let next: OpenedBars | null = takeChartSnapshot(chartSnapshotKey(result, resultVersion, symbol, timeframe, config));
+            let received = 0;
+            for (; ;) {
+                // 그리는 차례(프레임 콜백) 밖에서 바꿈: 안에서 바꾸면 거래 표시가 한 프레임 비어 보임
+                await new Promise(resolve => setTimeout(resolve));
+                if (abort.signal.aborted) {
+                    return;
+                }
+
+                // 다른 구간을 받아 옮기는 중 · 슬라이더나 축을 끄는 중 · 거래로 옮기는 중이면 끝날 때까지 기다림
+                if (movingRef.current || sliderDraggingRef.current || resizingRef.current || showingRef.current) {
+                    await frames(1);
+                    continue;
+                }
+
+                const place = placeForRef.current(timeframe);
+                if (!place) {
+                    return;
+                }
+
+                // 받는 동안 멀리 옮겨 화면을 채우지 못하면 그 자리로 다시 받음 (세 번 받아도 모자라면 있는 만큼)
+                const opened = next && openAt(next, timeframe, place, received > 2);
+                if (opened) {
+                    swapBarsRef.current?.(timeframe, opened);
+                    return;
+                }
+
+                next = await requestBars(timeframe, place, abort.signal);
+                received++;
+            }
+        };
+
+        setNotice(prev => ({...prev, on: false}));
+        change().catch((error: Error) => {
+            if (!abort.signal.aborted) {
+                notify(error.message);
+                onTimeframeChange(shown);
+            }
+        });
+
+        return () => abort.abort();
+    }, [timeframe, shown, ready]);
 
     // 지표 로딩 완료 감지해서 isLoading 상태 업데이트
     useEffect(() => {
@@ -2241,6 +2546,24 @@ const Chart: React.FC<{
         let pendingRangeCheck = false;
         const THROTTLE_TIME = 1000; // 1초 스로틀링
 
+        // 첫 봉 · 마지막 봉은 화면 가운데까지만 (타임슬라이더가 끝에 닿는 자리에서 화면도 멈춤)
+        //   차트 라이브러리에는 이 자리에서 멈추는 설정이 없음 → 지나친 만큼 되돌리기를 걸면 같은 프레임의 그리기 직전에 적용됨
+        const stopAtEnds = () => {
+            const timeScale = chartRef.current!.timeScale();
+            const lr = timeScale.getVisibleLogicalRange();
+            const win = dataCacheRef.current;
+            const first = win.length > 0 ? timeScale.timeToIndex(win[0].time as any, false) : null;
+            if (!lr || first === null) {
+                return;
+            }
+
+            const over = overrun(win, metaRef.current, {from: lr.from - Number(first), to: lr.to - Number(first)});
+            if (Math.abs(over) > 1e-3) {
+                timeScale.scrollToPosition(timeScale.scrollPosition() - over, false);
+                viewSettlingRef.current = {from: lr.from - over, until: performance.now() + 100};
+            }
+        };
+
         // 화면이 움직일 때마다: 1) 메모리 안에서 창 옮기기  2) 메모리 끝에 가까워지면 다음 파일을 미리 받음
         //   확인은 라이브러리 알림이 끝난 직후(마이크로태스크)에: 알림은 휠 확대축소 · 끌기 계산 도중에 오는데, 그 안에서 창을 바꾸면
         //   라이브러리가 남은 계산을 옛 봉 번호로 해 화면이 붙인 봉 수만큼 튐 (휠 확대축소 중 수천 봉 튀던 원인)
@@ -2264,16 +2587,17 @@ const Chart: React.FC<{
             }
 
             // 창을 바꾸는 중간 상태 · 처음 로딩 중이면 무시
-            //   슬라이더로 끄는 중에도 무시 (밖으로 나가면 놓을 때 점프). 점프 중에도 무시: 새 구간을 넣은 직후
-            //   목표 시점으로 옮기기 전까지 화면이 잠깐 구간 맨 앞에 있음 (이동이 끝나면 화면 변경으로 다시 확인)
-            if (suppressEdgeRef.current || isLoadingRef.current || sliderDraggingRef.current || jumpInFlightRef.current) {
+            //   슬라이더로 끄는 중에도 무시 (밖으로 나가면 놓을 때 점프). 다른 구간을 받아 옮기는 중(슬라이더 · 달력)에도 무시:
+            //   새 구간을 넣은 직후 목표 시점으로 옮기기 전까지 화면이 잠깐 엉뚱한 곳에 있어, 그 주변으로 창을 옮겨 버림
+            if (suppressEdgeRef.current || isLoadingRef.current || sliderDraggingRef.current || movingRef.current) {
                 return;
             }
 
             try {
+                stopAtEnds();
                 windowCheckRef.current?.();
 
-                if (pendingRequestRef.current) {
+                if (pendingRequestRef.current || performance.now() < failedAtRef.current + RETRY_MS) {
                     return;
                 }
 
@@ -2301,7 +2625,9 @@ const Chart: React.FC<{
                 const meta = metaRef.current;
                 const firstTime = Number(bank[0].time);
                 const lastTime = Number(bank[bank.length - 1].time);
-                const hasNewer = !meta || lastTime < meta.to - secondsPerBar;
+                // 전략의 타임프레임은 마지막 파일의 끝 시각, 그 밖에는 마지막 봉의 시각
+                const slack = shownRef.current === tradingTimeframe ? timeframeSeconds(tradingTimeframe) : 0;
+                const hasNewer = !meta || lastTime < meta.to - slack;
                 const hasOlder = !!meta && firstTime > meta.from;
 
                 // 남은 봉이 적은 쪽부터 (과거: 첫 봉 이전 파일, 최신: 마지막 봉 다음 파일)
@@ -2384,6 +2710,7 @@ const Chart: React.FC<{
         <div style={{position: "relative", width: "100%", height: "100%", overflow: "hidden", isolation: "isolate"}}>
             {/* 로딩 중일 때 스피너 표시 (showSpinner 상태 사용) */}
             {(arriving || (showSpinner && !instantRestore)) && <LoadingSpinner/>}
+            <ServerAlert key={notice.id} serverError={notice.on} message={notice.text}/>
 
             {/* 캘린더 로딩 중일 때 블러 처리된 오버레이와 스피너 */}
             {isCalendarLoading && !arriving && (
@@ -2430,7 +2757,7 @@ const Chart: React.FC<{
                                     candleDataRef={dataCacheRef}
                                     onClose={() => setShowCalendar(false)}
                                     onDateSelected={moveToTimestamp}
-                                    timeframe={timeframe}
+                                    timeframe={shown}
                                     // 저장된 달력 상태 전달 (처음 열 때는 null 전달하여 첫 데이터 사용)
                                     lastSelectedDate={isCalendarFirstOpen ? null : calendarLastSelectedDate}
                                     lastSelectedTime={isCalendarFirstOpen ? '' : (calendarLastSelectedTime || '00:00')}
@@ -2448,7 +2775,7 @@ const Chart: React.FC<{
                                 />
                             )}
                             <IndicatorSeriesContainer
-                                key={`${symbol}::${timeframe}::${result}`}
+                                key={`${symbol}::${result}`}
                                 chart={chartRef.current}
                                 indicatorDataRef={indicatorMapRef}
                                 indicatorVersion={indicatorVersion}
@@ -2476,11 +2803,11 @@ const Chart: React.FC<{
                                 symbol={symbol}
                                 chart={chartRef.current}
                                 candleDataRef={candleViewRef}
-                                candleVersion={candleVersion}
                                 pricePrecision={pricePrecision}
                                 containerRef={chartContainerRef}
                                 config={config}
                                 busy={isLoading}
+                                timeframe={shown}
                             />
                             <TimeAxisTooltip
                                 chart={chartRef.current}
@@ -2492,6 +2819,7 @@ const Chart: React.FC<{
                                 chart={chartRef.current}
                                 containerRef={chartContainerRef}
                                 pricePrecision={pricePrecision}
+                                timeframe={shown}
                             />
                             <TradeMarkers
                                 symbol={symbol}
@@ -2505,7 +2833,7 @@ const Chart: React.FC<{
                                 candleInterval={secondsPerBar}
                                 viewSettlingRef={viewSettlingRef}
                                 timeToLogical={timeToLogical}
-                                marked={marked}
+                                marked={marked?.no ?? null}
                                 onUnmark={unmark}
                             />
                         </>

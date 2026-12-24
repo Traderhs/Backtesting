@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {type ReactNode, useEffect, useState} from 'react';
 import {Filter} from 'lucide-react';
 import {TAB_GROUP, TAB_LABEL} from '@/Components/Shell/nav';
 import {NARROW, useMedia} from '@/Components/Shell/useMedia';
@@ -9,6 +9,7 @@ interface TitleBarProps {
     filterOpen?: boolean;
     filterActive?: boolean;      // 필터가 거래를 걸러 내는 중 (버튼에 금색 점)
     onToggleFilter?: () => void;
+    children?: ReactNode;        // 화면별 동작 (거래 차트의 타임프레임)
 }
 
 /**
@@ -21,7 +22,8 @@ export default function TitleBar({
                                      showFilterButton,
                                      filterOpen,
                                      filterActive,
-                                     onToggleFilter
+                                     onToggleFilter,
+                                     children
                                  }: TitleBarProps) {
     const [isMax, setIsMax] = useState(false);
     const narrow = useMedia(NARROW);    // 좁은 창: 필터 버튼은 아이콘만, 글자는 툴팁으로
@@ -70,7 +72,7 @@ export default function TitleBar({
 
             <span className="bb-sp"/>
 
-            <div id="titlebar-actions-portal" className="flex items-center"/>
+            <div id="titlebar-actions-portal" className="flex items-center min-w-0">{children}</div>
 
             {showFilterButton && (
                 <button type="button" className={`bb-btn ${filterOpen ? 'on' : ''}`}
