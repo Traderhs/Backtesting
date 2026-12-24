@@ -2087,9 +2087,18 @@ void Engine::ProcessOhlc(const BarDataType bar_data_type,
           continue;
         }
 
-        // AFTER 전략의 새 주문이 남은 경로에서 체결되는지 확인
+        // AFTER 전략의 새 주문과 방금 체결된 포지션의 강제 청산이
+        // 남은 경로에서 체결되는지 확인
         // (기존 주문은 이미 체결 목록에 있으므로 중복은 제외)
         const size_t num_remaining = should_fill_orders.size();
+
+        // 마크 가격과 시장 가격의 고저 순서가 다르면 마크 가격은 체결 전에
+        // 지나온 가격일 수 있으므로 강제 청산은 다음 가격에서 확인
+        if (mark_price_type == market_price_type) {
+          order_handler_->CheckLiquidation(bar_data_type, mark_price_symbol_idx,
+                                           mark_price, mark_price_type);
+        }
+
         order_handler_->CheckPendingEntries(market_price_symbol_idx,
                                             market_price, market_price_type);
         order_handler_->CheckPendingExits(market_price_symbol_idx, market_price,
