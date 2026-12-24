@@ -1276,19 +1276,21 @@ void OrderHandler::CheckLiquidation(const BarDataType market_bar_data_type,
 
         case HIGH: {
           // 마크 고가에서 청산 가격까지의 차이를 구하여 실제 시장 가격에서 조정
-          fill_price =
-              market_bar_data->GetBar(symbol_idx, bar_->GetCurrentBarIndex())
-                  .high -
-              fabs(price - liquidation_price);
+          // (마크 가격만 크게 움직여도 시장 바의 범위 안에서 체결)
+          const auto& market_bar =
+              market_bar_data->GetBar(symbol_idx, bar_->GetCurrentBarIndex());
+          fill_price = max(market_bar.high - fabs(price - liquidation_price),
+                           market_bar.low);
           break;
         }
 
         case LOW: {
           // 청산 가격에서 마크 저가까지의 차이를 구하여 실제 시장 가격에서 조정
-          fill_price =
-              market_bar_data->GetBar(symbol_idx, bar_->GetCurrentBarIndex())
-                  .low +
-              fabs(liquidation_price - price);
+          // (마크 가격만 크게 움직여도 시장 바의 범위 안에서 체결)
+          const auto& market_bar =
+              market_bar_data->GetBar(symbol_idx, bar_->GetCurrentBarIndex());
+          fill_price = min(market_bar.low + fabs(liquidation_price - price),
+                           market_bar.high);
           break;
         }
 
