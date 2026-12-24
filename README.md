@@ -39,7 +39,7 @@
   <tr>
     <td width="33%" valign="top">
       <b>Exchange-faithful</b><br/>
-      Isolated margin per entry, mark-price liquidation, funding settlement, leverage brackets, taker/maker fees, quantity and notional limits, and slippage, all modelled on Binance Futures rules.
+      Isolated margin per position, mark-price liquidation, funding settlement, leverage brackets, taker/maker fees, quantity and notional limits, and slippage, all modelled on Binance Futures rules.
     </td>
     <td width="33%" valign="top">
       <b>Intrabar precision</b><br/>
@@ -70,7 +70,7 @@
 
 ## Download
 
-Get **`BackBoard Setup 4.0.0.exe`** from the [latest release](https://github.com/Traderhs/Backtesting/releases/latest).
+Get **`BackBoard Setup 5.0.0.exe`** from the [latest release](https://github.com/Traderhs/Backtesting/releases/latest).
 
 | Requirement | Why |
 |---|---|
@@ -127,12 +127,17 @@ Changes save automatically. **Run** builds the strategy and streams the engine l
   </tr>
 </table>
 
+Any value, point or row that stands for a single trade is clickable, and opens that trade on the trade chart or in the trade list.
+
 ### Trade chart
 
 [![Trade chart](Docs/Images/chart.png)](Docs/Images/chart.png)
 
 Candles, volume and the strategy's own plotted indicators, with every entry and exit marked on the bar where it filled.
 Data streams in as you pan, so the full history of a symbol scrolls smoothly. The time slider and calendar jump anywhere in the range.
+
+**Timeframe switching** covers 19 timeframes from 1 minute to 1 month, whatever the strategy traded on. The screenshot shows one trade of a 1h strategy on 4h bars.
+Bars are built from the data you already have, or downloaded from Binance when it is missing. Indicators are not recalculated: each bar shows the value the strategy knew when that bar closed.
 
 ### Trade filter
 
@@ -167,7 +172,7 @@ Slice a result by strategy, symbol, entry or exit name, direction, time window o
 - **Bar-driven execution.** Strategies run on every trading-bar close. Pending orders are checked along each bar's intrabar price path.
 - **Magnifier bars.** When enabled, each trading bar is replayed through a finer bar stream (for example 1h traded, 1m replayed). This decides the order in which pending orders and liquidations trigger.
 - **Mark price.** Unrealized PnL and liquidation use mark-price bars, falling back to market price where mark data is missing.
-- **Isolated margin.** Each entry owns its margin. A symbol holds one direction at a time (no hedge mode). Leverage is capped by Binance leverage brackets.
+- **Isolated margin.** A symbol holds one direction at a time (no hedge mode), and all its entries form one position that shares its average entry price, margin and liquidation price. Leverage is capped by Binance leverage brackets on the combined notional.
 - **Funding.** Funding is settled on schedule against isolated margin, and receive and pay counts and amounts are recorded per trade.
 - **Costs.** Taker and maker fees, plus percentage or market-impact slippage (`Config::SetSlippage`).
 - **Exchange limits.** Order quantity, step size and minimum notional are validated against `exchange_info.json`.
@@ -175,15 +180,15 @@ Slice a result by strategy, symbol, entry or exit name, direction, time window o
 
 ### Speed
 
-The run shown in the screenshots covered 7 symbols, about 7 years of 1h bars with 1m magnifier bars (roughly 61k trading bars and 3.7M magnifier bars per symbol) and 576 trades:
+The run shown in the screenshots covered 7 symbols, about 7 years of 1h bars with 1m magnifier bars (up to 62k trading bars and 3.7M magnifier bars per symbol) and 576 trades:
 
 | Stage | Time |
 |---|---|
-| Initialization | 0.08 s |
-| Simulation | 1.47 s |
-| Saving results | 0.98 s |
+| Initialization | 0.05 s |
+| Simulation | 0.77 s |
+| Saving results | 0.23 s |
 
-<sub>Measured on a desktop PC. Time depends on the symbol count, date range and strategy logic.</sub>
+<sub>Median of 5 runs on a desktop PC with bar data already in memory: it is loaded on the first run and reused until the symbols or bar settings change. Time depends on the symbol count, date range and strategy logic.</sub>
 
 ### Using the engine directly
 
@@ -377,7 +382,7 @@ Numeric<double> SimpleMovingAverage::Calculate() {
 | `Sources/Clients/` | BackBoard: Electron shell (`Electron/`), local server (`Servers/`), React app (`Apps/`) |
 | `Data/` | Market data: `Continuous Klines/`, `Mark Price Klines/`, `Funding Rates/`, `exchange_info.json`, `leverage_bracket.json` |
 | `Results/<YYYYMMDD_HHMMSS>/` | One folder per run |
-| `BackBoard/` | Editor settings (`editor.json`), symbol logos and runtime engine binaries |
+| `BackBoard/` | Editor settings (`editor.json`), symbol logos, runtime engine binaries, and bars downloaded only for the trade chart (`Continuous Klines/`) |
 
 <details>
 <summary><b>Data contract</b></summary>
@@ -408,7 +413,14 @@ When the engine runs outside BackBoard, the same files are written to `Results/<
 
 ## Building from source
 
-**Engine:** build the CMake project in the repository root with MSVC (C++20). It produces `Backtesting.exe` and `BacktestingCore.dll`.
+**Engine:** in an x64 MSVC developer prompt, with CMake, Ninja and vcpkg (`arrow[parquet]`, `curl`, `nlohmann-json`, `openssl`, `zlib`):
+
+```powershell
+cmake --preset Release
+cmake --build Builds/Release
+```
+
+This produces `Backtesting.exe` and `BacktestingCore.dll`, and copies them with their dependencies to `BackBoard/Cores` and `Sources/Clients/Bundles/Cores`.
 
 **BackBoard:**
 
