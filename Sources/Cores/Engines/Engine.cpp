@@ -1772,10 +1772,12 @@ void Engine::CheckFundingTime() {
     bar_->SetCurrentSymbolIndex(symbol_idx);
 
     // 펀딩 시각이 되면 펀딩
+    // (심볼의 바가 늦게 시작되거나 누락되면 지난 펀딩 기록이 쌓이므로,
+    //  이후에 체결된 진입에서 정산되지 않도록 한 번에 모두 정산)
     // 만약 펀딩 비율 데이터가 종료되었으면 펀딩비는 없음
     // → 데이터 종료 시 펀딩 시각이 MAX 값으로 설정되므로 자동으로 조건 미통과
-    if (const auto funding_time = next_funding_times_[symbol_idx];
-        current_open_time_ >= funding_time) {
+    while (current_open_time_ >= next_funding_times_[symbol_idx]) {
+      const auto funding_time = next_funding_times_[symbol_idx];
       const double next_funding_price = next_funding_mark_prices_[symbol_idx];
       double funding_price;
 
