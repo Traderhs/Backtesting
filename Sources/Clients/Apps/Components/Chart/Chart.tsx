@@ -2401,7 +2401,8 @@ const Chart: React.FC<{
             return asked;
         }
 
-        const fits = (marked.exit - marked.entry) / timeframeSeconds(name) * 1.5 <= asked.bars;
+        // 거래에 맞춰 넓힌 화면은 가격 축의 폭 · 소수점 차이로 거래보다 조금 좁을 수 있음
+        const fits = (marked.exit - marked.entry) / timeframeSeconds(name) * 1.5 <= asked.bars * 1.02;
 
         return {...asked, time: fits ? (marked.entry + marked.exit) / 2 : marked.entry};
     };
