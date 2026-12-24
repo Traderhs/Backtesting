@@ -1383,7 +1383,8 @@ extern "C" {
                 (await getMtime(pchHeaderPath)) > pchMtime || await isDependencyChanged(pchSourcePath, pchMtime);
         }
 
-        // 2. 소스: OBJ가 없거나, 소스 또는 포함 헤더가 OBJ보다 최신이면 다시 컴파일
+        // 2. 소스: OBJ가 없거나, 소스, 포함 헤더, 미리 컴파일된 헤더 중 하나가 OBJ보다 최신이면 다시 컴파일
+        // (미리 컴파일된 헤더만 최신이면 이전 빌드에서 그 소스의 컴파일이 실패한 것이므로, 이전 OBJ를 링크하지 않음)
         let filesToCompile = [];
         const allObjFiles = [];
 
@@ -1397,7 +1398,7 @@ extern "C" {
                 const srcMtime = await getMtime(src);
 
                 needsCompile = objMtime === null || srcMtime === null || srcMtime > objMtime ||
-                    await isDependencyChanged(src, objMtime);
+                    (await getMtime(pchPath)) > objMtime || await isDependencyChanged(src, objMtime);
             }
 
             if (needsCompile) {
