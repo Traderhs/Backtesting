@@ -55,13 +55,9 @@ set(PRIVATE_STRATEGY_SOURCES "D:/Dev/Backtesting-Strategies/Sources")
 
 # Backtesting 설정
 file(GLOB HEADERS   # 해당 경로에서 hpp 파일들을 GLOB (엔진, 전략, 지표 헤더 파일들)
-        "Includes/**/*.hpp"
-        "${PRIVATE_STRATEGY_INCLUDES}/Strategies/*.hpp"
-        "${PRIVATE_STRATEGY_INCLUDES}/Indicators/*.hpp")
+        "Includes/**/*.hpp")
 file(GLOB SOURCES  # 해당 경로에서 cpp 파일들을 GLOB (엔진, 전략, 지표 소스 파일들)
-        "Sources/Cores/**/*.cpp"
-        "${PRIVATE_STRATEGY_SOURCES}/Strategies/*.cpp"
-        "${PRIVATE_STRATEGY_SOURCES}/Indicators/*.cpp")
+        "Sources/Cores/**/*.cpp")
 
 # 실행 파일 용 Main.cpp 제외
 list(FILTER SOURCES EXCLUDE REGEX "Main.cpp$")
@@ -81,7 +77,6 @@ target_precompile_headers(BacktestingCore PRIVATE
 
 target_include_directories(BacktestingCore PRIVATE # Backtesting 타겟에 포함 디렉터리 경로 추가
         ${CMAKE_SOURCE_DIR}/Includes
-        ${PRIVATE_STRATEGY_INCLUDES}
         "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 
 target_link_directories(BacktestingCore PRIVATE
@@ -101,11 +96,27 @@ add_executable(Backtesting "Sources/Cores/Engines/Main.cpp")
 
 target_include_directories(Backtesting PRIVATE
         ${CMAKE_SOURCE_DIR}/Includes
-        ${PRIVATE_STRATEGY_INCLUDES}
         "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
 
 target_link_libraries(Backtesting PRIVATE
         BacktestingCore)
+
+# 전략 및 지표 코드 분석용 타겟 (백테스팅에는 BackBoard가 전략마다 빌드한 DLL을 사용)
+file(GLOB STRATEGY_SOURCES
+        "${PRIVATE_STRATEGY_SOURCES}/Strategies/*.cpp"
+        "${PRIVATE_STRATEGY_SOURCES}/Indicators/*.cpp")
+if (STRATEGY_SOURCES)
+    add_library(Strategies OBJECT EXCLUDE_FROM_ALL ${STRATEGY_SOURCES})
+
+    target_compile_definitions(Strategies PRIVATE STRATEGY_BUILD INDICATOR_BUILD)
+
+    target_include_directories(Strategies PRIVATE
+            ${CMAKE_SOURCE_DIR}/Includes
+            ${PRIVATE_STRATEGY_INCLUDES})
+
+    target_link_libraries(Strategies PRIVATE
+            nlohmann_json::nlohmann_json)
+endif ()
 
 # 프로파일링을 위한 컴파일 옵션
 #target_compile_options(Backtesting PRIVATE
