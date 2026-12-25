@@ -1889,8 +1889,8 @@ void Engine::ProcessOhlc(const BarDataType bar_data_type,
         sequence.may_fill = false;
 
         // 강제 청산 확인 (마크 가격 기준, CheckLiquidation과 같은 조건)
-        // 매수 진입 → 가격이 강제 청산 가격과 같거나 밑일 때
-        // 매도 진입 → 가격이 강제 청산 가격과 같거나 위일 때
+        // 롱 진입 → 가격이 강제 청산 가격과 같거나 밑일 때
+        // 숏 진입 → 가격이 강제 청산 가격과 같거나 위일 때
         if (mark_bar != nullptr) {
           const double mark_low = min(min(mark_bar->open, mark_bar->high),
                                       min(mark_bar->low, mark_bar->close));

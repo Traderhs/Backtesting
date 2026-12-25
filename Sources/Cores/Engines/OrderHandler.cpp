@@ -1251,8 +1251,8 @@ void OrderHandler::CheckLiquidation(const BarDataType market_bar_data_type,
   for (const auto& filled_entry : filled_entries_[symbol_idx]) {
     const auto liquidation_price = filled_entry->GetLiquidationPrice();
 
-    // 매수 진입 → 현재 가격이 강제 청산 가격과 같거나 밑일 때
-    // 매도 진입 → 현재 가격이 강제 청산 가격과 같거나 위일 때
+    // 롱 진입 → 현재 가격이 강제 청산 가격과 같거나 밑일 때
+    // 숏 진입 → 현재 가격이 강제 청산 가격과 같거나 위일 때
     if (const auto entry_direction = filled_entry->GetEntryDirection();
         (entry_direction == LONG && IsLessOrEqual(price, liquidation_price)) ||
         (entry_direction == SHORT &&
@@ -1882,8 +1882,8 @@ void OrderHandler::ExitOppositeFilledEntries(
 
     if (const auto filled_entry_direction = filled_entry->GetEntryDirection();
         target_entry_direction != filled_entry_direction) {
-      if (!MarketExit(filled_entry_direction == LONG ? "매수 청산 (리버스)"
-                                                     : "매도 청산 (리버스)",
+      if (!MarketExit(filled_entry_direction == LONG ? "롱 청산 (리버스)"
+                                                     : "숏 청산 (리버스)",
                       filled_entry->GetEntryName(),
                       filled_entry->GetEntryFilledSize() -
                           filled_entry->GetExitFilledSize())) {
@@ -2288,25 +2288,25 @@ optional<FillInfo> OrderHandler::CheckPendingTrailingEntry(
     bool should_entry = false;
 
     if (entry_direction == LONG) {
-      // 진입 방향이 매수인 경우, 최저가를 추적
+      // 진입 방향이 롱인 경우, 최저가를 추적
       if (IsLess(price, extreme_price)) {
         trailing_entry->SetEntryExtremePrice(price);
         extreme_price = price;
       }
 
-      // 진입 방향이 매수인 경우, 최저가로부터 Trail Point 증가 시 체결 가능
+      // 진입 방향이 롱인 경우, 최저가로부터 Trail Point 증가 시 체결 가능
       if (trail_price = extreme_price + trail_point;
           IsGreaterOrEqual(price, trail_price)) {
         should_entry = true;
       }
     } else if (entry_direction == SHORT) {
-      // 진입 방향이 매도인 경우, 최고가를 추적
+      // 진입 방향이 숏인 경우, 최고가를 추적
       if (IsGreater(price, extreme_price)) {
         trailing_entry->SetEntryExtremePrice(price);
         extreme_price = price;
       }
 
-      // 진입 방향이 매도인 경우, 최고가로부터 Trail Point 감소 시 체결 가능
+      // 진입 방향이 숏인 경우, 최고가로부터 Trail Point 감소 시 체결 가능
       if (trail_price = extreme_price - trail_point;
           IsLessOrEqual(price, trail_price)) {
         should_entry = true;
@@ -2629,25 +2629,25 @@ optional<FillInfo> OrderHandler::CheckPendingTrailingExit(
     bool should_exit = false;
 
     if (exit_direction == LONG) {
-      // 청산 방향이 매수인 경우, 최저가를 추적
+      // 청산 방향이 롱인 경우, 최저가를 추적
       if (IsLess(price, extreme_price)) {
         trailing_exit->SetExitExtremePrice(price);
         extreme_price = price;
       }
 
-      // 청산 방향이 매수인 경우, 최저가로부터 Trail Point 증가 시 청산
+      // 청산 방향이 롱인 경우, 최저가로부터 Trail Point 증가 시 청산
       if (trail_price = extreme_price + trail_point;
           IsGreaterOrEqual(price, trail_price)) {
         should_exit = true;
       }
     } else if (exit_direction == SHORT) {
-      // 청산 방향이 매도인 경우, 최고가를 추적
+      // 청산 방향이 숏인 경우, 최고가를 추적
       if (IsGreater(price, extreme_price)) {
         trailing_exit->SetExitExtremePrice(price);
         extreme_price = price;
       }
 
-      // 청산 방향이 매도인 경우, 최고가로부터 Trail Point 감소 시 청산
+      // 청산 방향이 숏인 경우, 최고가로부터 Trail Point 감소 시 청산
       if (trail_price = extreme_price - trail_point;
           IsLessOrEqual(price, trail_price)) {
         should_exit = true;
@@ -2850,8 +2850,8 @@ void OrderHandler::AddTrade(const shared_ptr<Order>& exit_order,
           .SetSymbolName(symbol_names_[symbol_idx])
           .SetEntryName(exit_order->GetEntryName())
           .SetExitName(exit_order->GetExitName())
-          .SetEntryDirection(exit_order->GetEntryDirection() == LONG ? "매수"
-                                                                     : "매도")
+          .SetEntryDirection(exit_order->GetEntryDirection() == LONG ? "롱"
+                                                                     : "숏")
           .SetEntryTime(UtcTimestampToUtcDatetime(entry_time))
           .SetExitTime(UtcTimestampToUtcDatetime(exit_time))
           // 단순한 차를 쓰는 이유는 체결 시각의 정확성을 보장할 수 없으므로

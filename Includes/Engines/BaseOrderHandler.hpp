@@ -116,7 +116,7 @@ class BACKTESTING_API BaseOrderHandler {
   /// 현재 심볼의 포지션 사이즈를 단순 반환하는 함수.\n\n
   /// 전략 실횅 시점에 무조건 값을 업데이트하기 때문에 전략 내에서는 이 함수로
   /// 값을 사용하면 됨.\n\n
-  /// 양수면 매수 진입, 음수면 매도 진입.
+  /// 양수면 롱 진입, 음수면 숏 진입.
   [[nodiscard]] __forceinline double GetCurrentPositionSize() const {
     return current_position_size_;
   }
@@ -196,7 +196,7 @@ class BACKTESTING_API BaseOrderHandler {
   // 체결해야 하는 주문 목록 (강제 청산 + 청산 + 진입)
   vector<FillInfo> should_fill_orders_;
 
-  /// 현재 심볼의 포지션 사이즈. 양수면 매수 진입, 음수면 매도 진입.
+  /// 현재 심볼의 포지션 사이즈. 양수면 롱 진입, 음수면 숏 진입.
   double current_position_size_;
 
   /// 현재 심볼과 바에서 진입 혹은 청산이 이루어졌는지를 결정하는 플래그
@@ -412,9 +412,9 @@ class BACKTESTING_API BaseOrderHandler {
   /// 지정가 주문에서 현재 가격이 진입 방향에 따라 주문 가격보다 낮아졌거나
   /// 커졌는지 확인하는 함수.
   ///
-  /// 매수 진입의 경우, 가격이 주문 가격과 같거나 낮아지면 조건 만족.
+  /// 롱 진입의 경우, 가격이 주문 가격과 같거나 낮아지면 조건 만족.
   ///
-  /// 매도 진입의 경우, 가격이 주문 가격과 같거나 높아지면 조건 만족.
+  /// 숏 진입의 경우, 가격이 주문 가격과 같거나 높아지면 조건 만족.
   [[nodiscard]] __forceinline static bool IsLimitPriceSatisfied(
       const Direction order_direction, const double price,
       const double order_price) {
@@ -425,9 +425,9 @@ class BACKTESTING_API BaseOrderHandler {
   /// 현재 가격이 터치 방향에 따라 터치 가격보다 커졌거나 작아졌는지 확인하는
   /// 함수.
   ///
-  /// 터치 방향이 매수인 경우, 터치 가격과 같거나 커지면 조건 만족.
+  /// 터치 방향이 롱인 경우, 터치 가격과 같거나 커지면 조건 만족.
   ///
-  /// 터치 방향이 매도인 경우, 터치 가격과 같거나 작아지면 조건 만족.
+  /// 터치 방향이 숏인 경우, 터치 가격과 같거나 작아지면 조건 만족.
   [[nodiscard]] __forceinline static bool IsPriceTouched(
       const Direction touch_direction, const double price,
       const double touch_price) {

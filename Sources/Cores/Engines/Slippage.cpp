@@ -92,8 +92,8 @@ double PercentageSlippage::CalculateSlippagePrice(
   }
 
   // 방향에 따라 슬리피지 적용
-  // 매수 진입: 가격이 올라가므로 불리함
-  // 매도 진입: 가격이 내려가므로 불리함
+  // 롱 진입: 가격이 올라가므로 불리함
+  // 숏 진입: 가격이 내려가므로 불리함
   double slippage_price = direction == LONG
                               ? order_price * (1.0 + slippage_ratio)
                               : order_price * (1.0 - slippage_ratio);

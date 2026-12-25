@@ -28,12 +28,12 @@ void TestStrategy2::ExecuteOnClose() {
 
   if (order->GetCurrentPositionSize() == 0) {
     if (close[0] > sma1[0] && close[1] < sma1[1]) {
-      order->MarketEntry("이평선 매수", Direction::LONG, order_size, 10);
+      order->MarketEntry("이평선 롱", Direction::LONG, order_size, 10);
       return;
     }
 
     if (close[0] < sma1[0] && close[1] > sma1[1]) {
-      order->MarketEntry("이평선 매도", Direction::SHORT, order_size, 10);
+      order->MarketEntry("이평선 숏", Direction::SHORT, order_size, 10);
       return;
     }
   }
@@ -42,20 +42,20 @@ void TestStrategy2::ExecuteOnClose() {
 void TestStrategy2::ExecuteAfterEntry() {
   const auto position_size = order->GetCurrentPositionSize();
   if (position_size > 0) {
-    order->MitExit("이평선 매수 청산 1", "이평선 매수",
+    order->MitExit("이평선 롱 청산 1", "이평선 롱",
                    order->LastEntryPrice() * 1.05, position_size * 0.5);
 
-    order->MitExit("이평선 매수 청산 2", "이평선 매수",
+    order->MitExit("이평선 롱 청산 2", "이평선 롱",
                    order->LastEntryPrice() * 1.1, position_size * 0.5);
 
     return;
   }
 
   if (position_size < 0) {
-    order->MitExit("이평선 매도 청산 1", "이평선 매도",
+    order->MitExit("이평선 숏 청산 1", "이평선 숏",
                    order->LastEntryPrice() * 0.95, abs(position_size * 0.5));
 
-    order->MitExit("이평선 매도 청산 2", "이평선 매도",
+    order->MitExit("이평선 숏 청산 2", "이평선 숏",
                    order->LastEntryPrice() * 0.9, abs(position_size * 0.5));
     return;
   }
