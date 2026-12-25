@@ -68,8 +68,8 @@ export interface SideData {
     symbols: ReturnType<typeof calculateSymbolCountMetrics>;
 }
 
-// 롱 = 매수 진입, 숏 = 매도 진입
-export const isLong = (t: any) => String(t["진입 방향"]) === '매수';
+// 진입 방향이 롱인 거래인지 (아니면 숏)
+export const isLong = (t: any) => String(t["진입 방향"]) === '롱';
 
 export const computeSide = (
     trades: any[],

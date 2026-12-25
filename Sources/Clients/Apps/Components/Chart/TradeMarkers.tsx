@@ -691,7 +691,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
 
             // 마커가 클립 영역 내에 있고 아직 그려지지 않았으면 렌더링 목록에 추가
             if (isInClipArea(markerPosition.x, markerPosition.y) && !renderedTradeNumbers.current.has(tradeNumber)) {
-                const color = markerPosition.entryDirection === "매수" ? C_UP : C_DN;
+                const color = markerPosition.entryDirection === "롱" ? C_UP : C_DN;
                 triangleMarkersToRender.push({x: markerPosition.x, y: markerPosition.y, color, isEntry: true});
                 renderedTradeNumbers.current.add(tradeNumber);
             }
@@ -732,7 +732,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                 groupedExitMarkers.get(key)?.push({trade, candle: nearestCandle});
             }
             if (isInClipArea(markerPosition.x, markerPosition.y)) {
-                const color = markerPosition.entryDirection === "매수" ? C_DN : C_UP;
+                const color = markerPosition.entryDirection === "롱" ? C_DN : C_UP;
                 triangleMarkersToRender.push({x: markerPosition.x, y: markerPosition.y, color, isEntry: false});
             }
         }
@@ -768,14 +768,14 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                     const tradeNumber = Number(trade["거래 번호"]);
                     const direction = String(trade["진입 방향"]);
                     const entryName = String(trade["진입 이름"]);
-                    const basePrice = direction === '매수' ? candle.low : candle.high;
+                    const basePrice = direction === '롱' ? candle.low : candle.high;
                     const y = mainSeries.priceToCoordinate(basePrice);
                     const x = timeScale.timeToCoordinate(candle.time as Time);
                     if (x !== null && y !== null) {
-                        // 매수 진입(아래), 매도 진입(위)
+                        // 롱 진입(아래), 숏 진입(위)
                         allTexts.push({
                             x, y, text: entryName, tradeNumber, candleTime: candle.time,
-                            stackType: direction === '매수' ? 'bottom' : 'top'
+                            stackType: direction === '롱' ? 'bottom' : 'top'
                         });
                     }
                 });
@@ -787,14 +787,14 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                     const tradeNumber = Number(trade["거래 번호"]);
                     const direction = String(trade["진입 방향"]);
                     const exitName = String(trade["청산 이름"]);
-                    const basePrice = direction === '매수' ? candle.high : candle.low;
+                    const basePrice = direction === '롱' ? candle.high : candle.low;
                     const y = mainSeries.priceToCoordinate(basePrice);
                     const x = timeScale.timeToCoordinate(candle.time as Time);
                     if (x !== null && y !== null) {
-                        // 매수 청산(위), 매도 청산(아래)
+                        // 롱 청산(위), 숏 청산(아래)
                         allTexts.push({
                             x, y, text: exitName, tradeNumber, candleTime: candle.time,
-                            stackType: direction === '매수' ? 'top' : 'bottom'
+                            stackType: direction === '롱' ? 'top' : 'bottom'
                         });
                     }
                 });
@@ -1306,7 +1306,7 @@ const TradeMarkers: React.FC<TradeMarkersProps> = ({
                         <div className="bb-ctip-h">
                             <b>거래 #{Number(trade["거래 번호"]).toLocaleString('en-US')}</b>
                             {direction && (
-                                <span className={direction === "매수" ? "tm-dir up" : "tm-dir dn"}>{direction}</span>
+                                <span className={direction === "롱" ? "tm-dir up" : "tm-dir dn"}>{direction}</span>
                             )}
                         </div>
                         <div className="tm-cols">

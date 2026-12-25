@@ -134,7 +134,7 @@ export const num = (v: unknown) => {
     return isFinite(n) ? n : 0;
 };
 
-export const isLong = (t: any) => t['진입 방향'] === '매수';
+export const isLong = (t: any) => t['진입 방향'] === '롱';
 
 export interface Deal {
     no: number;

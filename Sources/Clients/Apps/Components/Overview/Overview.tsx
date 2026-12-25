@@ -393,7 +393,7 @@ function RecentCard({x}: { x: NonNullable<ReturnType<typeof computeExtras>> }) {
                     const net = safeNumber(t["순손익"]);
                     const rate = safeNumber(t["개별 순손익률"]);
                     const totRate = safeNumber(t["전체 순손익률"]);
-                    const long = String(t["진입 방향"]) === '매수';
+                    const long = String(t["진입 방향"]) === '롱';
 
                     return (
                         <li key={`${t["거래 번호"]}-${i}`} {...tradeLink(safeNumber(t["거래 번호"]), 'ov-trade ov-go line')}>

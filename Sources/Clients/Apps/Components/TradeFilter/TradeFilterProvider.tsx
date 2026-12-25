@@ -30,7 +30,7 @@ export const TradeFilterProvider = ({children}: { children: React.ReactNode }) =
         symbols: [],
         entryNames: [],
         exitNames: [],
-        entryDirections: ["매수", "매도"],
+        entryDirections: ["롱", "숏"],
         entryTimeMin: undefined,
         entryTimeMax: undefined,
         exitTimeMin: undefined,

@@ -682,7 +682,7 @@ export function hasActiveFilters(filter: NormFilter): boolean {
         (filter.entryNames && filter.entryNames.length > 0) ||
         (filter.exitNames && filter.exitNames.length > 0) ||
         (filter.entryDirections && filter.entryDirections.length > 0 &&
-            !(filter.entryDirections.length === 2 && filter.entryDirections.includes("매수") && filter.entryDirections.includes("매도"))) ||
+            !(filter.entryDirections.length === 2 && filter.entryDirections.includes("롱") && filter.entryDirections.includes("숏"))) ||
 
         // 시간 필터들
         filter.entryTimeMin !== undefined || filter.entryTimeMax !== undefined ||

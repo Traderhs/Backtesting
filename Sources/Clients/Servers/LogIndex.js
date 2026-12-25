@@ -478,7 +478,7 @@ async function scanFile(idx, src, isAborted) {
 }
 
 // 검색: 글자가 든 줄 번호 (모든 레벨, 영문 대소문자 무시, 구분선 줄 제외). 검색어별로 기억해 둠
-//  화면에는 대괄호가 없으므로 글자 사이의 대괄호는 있어도 일치로 침 ('BTCUSDT 매도 진입' = '[BTCUSDT] [매도 진입]')
+//  화면에는 대괄호가 없으므로 글자 사이의 대괄호는 있어도 일치로 침 ('BTCUSDT 숏 진입' = '[BTCUSDT] [숏 진입]')
 const searchKey = (q) => q.replace(/[[\]]/g, '').toLowerCase();
 async function searchLines(idx, q, isAborted) {
     const word = searchKey(q);

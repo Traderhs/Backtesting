@@ -13,7 +13,7 @@ import {numericFilters} from "./NumericFilters";
 
 export type TimeSide = 'entry' | 'exit';
 
-export const DIRECTIONS = ["매수", "매도"];
+export const DIRECTIONS = ["롱", "숏"];
 
 const ADV_KEYS = ['Years', 'Months', 'Days', 'DayOfWeeks', 'Hours', 'Minutes', 'Seconds'] as const;
 export const ADV_LABELS = ['연도', '월', '일', '요일', '시간', '분', '초'];

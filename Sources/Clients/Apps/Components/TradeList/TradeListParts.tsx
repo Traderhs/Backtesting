@@ -260,7 +260,7 @@ export const lineTone = (row: TradeItem, line: LineDef, initialBalance: number):
         return '';
     }
     if (line === "진입 방향") {
-        return row["진입 방향"] === "매수" ? 'up' : row["진입 방향"] === "매도" ? 'dn' : '';
+        return row["진입 방향"] === "롱" ? 'up' : row["진입 방향"] === "숏" ? 'dn' : '';
     }
     if (line === "청산 이름") {
         return String(row["청산 이름"] || '').startsWith('강제 청산') ? 'dn' : '';

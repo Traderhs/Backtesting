@@ -12,7 +12,7 @@ const EntryDirectionFilter: React.FC<{ counts?: Map<string, number> }> = ({count
     }
 
     // 진입 방향 옵션들
-    const directions = ["매수", "매도"];
+    const directions = ["롱", "숏"];
 
     // 진입 방향 필터 초기화 함수
     const resetFilter = () => {
@@ -62,7 +62,7 @@ const EntryDirectionFilter: React.FC<{ counts?: Map<string, number> }> = ({count
             onToggle={(name, checked) => toggleOption("entryDirections", name, checked, setFilter)}
             onAll={handleSelectAll}
             counts={counts}
-            render={name => <span className={`tf-dir ${name === "매수" ? "buy" : "sell"}`}><span>{name}</span></span>}
+            render={name => <span className={`tf-dir ${name === "롱" ? "buy" : "sell"}`}><span>{name}</span></span>}
         />
     );
 };

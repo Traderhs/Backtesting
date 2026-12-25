@@ -6,7 +6,7 @@ import './LogLine.css';
 /* 로그 한 줄 (전략 에디터 로그 · 백테스팅 로그가 같은 부품을 씀)
    - 시:분:초 · 레벨(점 + 글자) · 메시지 · 파일. 긴 메시지는 자르지 않고 다음 줄로 넘김
    - 메시지 안의 값은 종류마다 다르게 보임
-       심볼       로고 + 흰 글자 칩          주문 이름    청록 칩          방향 [매수] · [매도]  초록 · 빨강 칩
+       심볼       로고 + 흰 글자 칩          주문 이름    청록 칩          방향 [롱] · [숏]  초록 · 빨강 칩
        숫자 · 금액  바탕 없이 밝고 굵은 글자     시각 · 기간   회색 칩          경로       파랑 칩
        그 밖의 이름 (전략 · 지표)  금색 칩
      주문 이름은 전략이 마음대로 짓는 글자라 이름을 보고 방향을 짐작하지 않음. 방향 색은 엔진이 '방향' 이라고 적은 값에만
@@ -35,8 +35,8 @@ const kindOf = (text: string, before: string, afterSymbol: boolean): Kind => {
     if (ORDER_TYPE.test(before)) {
         return 'order';
     }
-    if (before.endsWith('방향 ') && (text === '매수' || text === '매도')) {
-        return text === '매수' ? 'buy' : 'sell';
+    if (before.endsWith('방향 ') && (text === '롱' || text === '숏')) {
+        return text === '롱' ? 'buy' : 'sell';
     }
     if (NUMBER.test(text) || /^\d+\/\d+$/.test(text)) {
         return 'num';
